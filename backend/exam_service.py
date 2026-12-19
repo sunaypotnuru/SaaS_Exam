@@ -1454,7 +1454,7 @@ class ExamService:
             raise ServiceError(403, "Only faculty, Exam Dept, or college Admin can create exam slots.")
         eff_tid = current_tenant_id()
         lab_id = re.sub(
-            r"[^A-Z0-9\-_]", "", str(data.get("exam_lab_id", "")).strip().upper()
+            r"[^A-Z0-9\-_]", "", str(data.get("exam_lab_id") or "").strip().upper()
         )
         if not lab_id:
             raise ServiceError(400, "Exam Lab ID is required.")

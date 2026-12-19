@@ -1161,6 +1161,7 @@ def test_false_positive_anomaly_safeguards(client, fac):
         "/api/faculty/slots",
         headers=fac,
         json={
+            "exam_lab_id": "UAIEXAM-FP-SAFE",
             "exam_title": "False Positive Safeguard Exam",
             "subject_name": "Systems",
             "subject_code": "CS301",
