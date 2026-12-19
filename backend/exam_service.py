@@ -1481,15 +1481,15 @@ class ExamService:
         ok_m, err_m = check_entitlement(tenant_row, req_mod)
         if not ok_m:
             raise ServiceError(403, err_m["detail"])
-        if "sql_dialect" in data and data.get("sql_dialect"):
+        if not is_mcq and "sql_dialect" in data and data.get("sql_dialect"):
             d_low = str(data.get("sql_dialect")).strip().lower()
             d_mod = {"mysql": "sql_mariadb", "mariadb": "sql_mariadb", "postgresql": "sql_postgres", "postgres": "sql_postgres", "sqlite": "sql_sqlite"}.get(d_low)
             if d_mod:
                 ok_d, err_d = check_entitlement(tenant_row, d_mod)
                 if not ok_d:
                     raise ServiceError(403, err_d["detail"])
-        elif not is_module_enabled(tenant_row, "sql_mariadb"):
-            clean["sql_dialect"] = "sqlite" if is_module_enabled(tenant_row, "sql_sqlite") else ""
+        elif is_mcq or not is_module_enabled(tenant_row, "sql_mariadb"):
+            clean["sql_dialect"] = "sqlite"
         if data.get("enable_camera_proctoring") is True:
             ok_c, err_c = check_entitlement(tenant_row, "camera_proctoring")
             if not ok_c:

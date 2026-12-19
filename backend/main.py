@@ -5474,7 +5474,7 @@ def list_slots(user=Depends(faculty_auth)):
 
 @app.post("/api/faculty/slots")
 def create_slot(req: SlotIn, user=Depends(faculty_editor)):
-    data = req.model_dump()
+    data = req.model_dump(exclude_unset=True)
     if not data.get("faculty_in_charge"):
         raise HTTPException(400, "Faculty in charge is required.")
     slot = service.create_slot(data, user)

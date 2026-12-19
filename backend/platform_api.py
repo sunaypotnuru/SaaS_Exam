@@ -861,9 +861,10 @@ def platform_audit(
         tid = tenant_id.strip()
         direct = repo.select("audit_log", where={"tenant_id": tid}, order=[("created_at", True)], limit=lim)
         sv = repo.select("audit_log", where={"support_view_tenant_id": tid}, order=[("created_at", True)], limit=lim)
+        tgt = repo.select("audit_log", where={"target": tid}, order=[("created_at", True)], limit=lim)
         seen = set()
         merged: List[Dict[str, Any]] = []
-        for r in direct + sv:
+        for r in direct + sv + tgt:
             rid = r.get("id")
             if rid in seen:
                 continue
