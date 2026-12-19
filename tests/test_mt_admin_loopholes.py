@@ -170,7 +170,7 @@ def test_backup_tenant_export_includes_profile_and_entitlements(client, tmp_path
     t = client.post(
         "/api/platform/tenants",
         headers=ph,
-        json={"slug": slug, "display_name": "Backup Univ", "gstin": "27AAECA1234F1Z5", "preset": "mcq_only"},
+        json={"slug": slug, "display_name": "Backup Univ", "gstin": "27AAECA1234F1Z6", "preset": "mcq_only"},
     ).json()["tenant"]
     import json
     import sys
@@ -183,7 +183,7 @@ def test_backup_tenant_export_includes_profile_and_entitlements(client, tmp_path
     payload = json.loads(out_file.read_text(encoding="utf-8"))
     t_row = payload["tenant"]
     assert t_row["id"] == t["id"]
-    assert t_row["gstin"] == "27AAECA1234F1Z5"
+    assert t_row["gstin"] == "27AAECA1234F1Z6"
     ent = json.loads(t_row["entitlements"]) if isinstance(t_row["entitlements"], str) else t_row["entitlements"]
     assert ent["coding_lab"] is False
     assert ent["mcq_exams"] is True

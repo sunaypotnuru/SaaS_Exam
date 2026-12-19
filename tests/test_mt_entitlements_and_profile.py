@@ -80,7 +80,7 @@ def test_profile_validation_rules():
             "state_code": "27",
             "postal_code": "400001",
             "country": "India",
-            "gstin": "27ABCDE1234F1Z5",
+            "gstin": "27ABCDE1234F1Z0",
             "pan": "ABCDE1234F",
             "tan": "ABCD12345E",
             "primary_contact_email": "dean@abc.edu.in",
@@ -91,15 +91,16 @@ def test_profile_validation_rules():
             "max_students": 500,
         }
     )
-    assert clean["gstin"] == "27ABCDE1234F1Z5"
+    assert clean["gstin"] == "27ABCDE1234F1Z0"
     assert clean["pan"] == "ABCDE1234F"
 
     # Reject bad GSTIN, invalid state code, PAN mismatch, bad TAN, bad PIN, bad URL, bad dates
     for bad in [
         {"gstin": "INVALIDGSTIN"},
         {"gstin": "98ABCDE1234F1Z5"},  # 98 not valid GST state code
-        {"gstin": "27ABCDE1234F1Z5", "pan": "ZZZZZ9999Z"},
-        {"gstin": "27ABCDE1234F1Z5", "state_code": "29"},
+        {"gstin": "27ABCDE1234F1Z5"},  # bad mod-36 check digit (expected 0)
+        {"gstin": "27ABCDE1234F1Z0", "pan": "ZZZZZ9999Z"},
+        {"gstin": "27ABCDE1234F1Z0", "state_code": "29"},
         {"tan": "1234ABCDE1"},
         {"postal_code": "000123", "country": "India"},
         {"website_url": "javascript:alert(1)"},
@@ -135,7 +136,7 @@ def test_onboarding_profile_persistence_and_privacy_isolation(client):
             "state": "Maharashtra",
             "state_code": "27",
             "postal_code": "411001",
-            "gstin": "27AAECA1234F1Z5",
+            "gstin": "27AAECA1234F1Z6",
             "pan": "AAECA1234F",
             "tan": "PNEC12345E",
             "mou_reference": "MOU-2026-042",
@@ -164,7 +165,7 @@ def test_onboarding_profile_persistence_and_privacy_isolation(client):
     assert inst.status_code == 200, inst.text
     ij = inst.json()
     assert ij["legal_name"] == "Alpha Tech Society"
-    assert ij["gstin"] == "27AAECA1234F1Z5"
+    assert ij["gstin"] == "27AAECA1234F1Z6"
     assert "internal_notes" not in ij
     assert "SECRET_FOUNDER_DEAL_NOTE" not in inst.text
 

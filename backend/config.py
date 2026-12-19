@@ -269,11 +269,21 @@ if not PLATFORM_ADMIN_PASSWORD:
         except OSError:
             pass
 
-# ---- Semester Pay-As-You-Go Billing -------------------------------------------
+# ---- Semester Pay-As-You-Go Billing & GST Invoices ----------------------------
 BILLING_UNIT_PAISE = max(0, env_int("BILLING_UNIT_PAISE", 10000))  # INR 100.00
 GST_RATE_BPS = max(0, env_int("GST_RATE_BPS", 1800))  # 18.00%
 DEFAULT_SEMESTER_CODE = env_str("DEFAULT_SEMESTER_CODE", "2026-ODD").upper() or "2026-ODD"
 BRANDING_DIR = DATA_DIR / "branding"
+SELLER_LEGAL_NAME = env_str("SELLER_LEGAL_NAME", "")
+SELLER_GSTIN = env_str("SELLER_GSTIN", "").upper()
+SELLER_STATE_CODE = env_str("SELLER_STATE_CODE", "27").strip().upper() or "27"
+SELLER_ADDRESS = env_str("SELLER_ADDRESS", "")
+# Placeholder SAC code for IT/SaaS services — verify with CA before issuing live tax invoices
+SELLER_SAC_CODE = env_str("SELLER_SAC_CODE", "998314").strip() or "998314"
+INVOICE_PREFIX = env_str("INVOICE_PREFIX", "EP").strip().upper() or "EP"
+
+# ---- Observability -------------------------------------------------------------
+LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower() or "text"  # "text" | "json"
 
 # ---- Server -----------------------------------------------------------------------
 SERVER_HOST = env_str("HOST", "0.0.0.0")
@@ -303,6 +313,14 @@ MAX_CONCURRENT_COMPILATIONS = env_int(
     "MAX_CONCURRENT_COMPILATIONS", max(4, min(16, (os.cpu_count() or 2) * 2))
 )
 MAX_CONCURRENT_EXECUTIONS = env_int("MAX_CONCURRENT_EXECUTIONS", 32)
+# Per-tenant noisy-neighbor caps (defaults preserve existing single-tenant throughput)
+MAX_CONCURRENT_RUNS_PER_TENANT = max(
+    1, env_int("MAX_CONCURRENT_RUNS_PER_TENANT", MAX_CONCURRENT_EXECUTIONS)
+)
+MAX_INTERACTIVE_PER_TENANT = max(1, env_int("MAX_INTERACTIVE_PER_TENANT", 320))
+MAX_EXPORT_JOBS_PER_TENANT = max(1, env_int("MAX_EXPORT_JOBS_PER_TENANT", 2))
+MAX_CSV_ROWS_PER_UPLOAD = max(1, env_int("MAX_CSV_ROWS_PER_UPLOAD", 5000))
+MAX_CSV_UPLOAD_BYTES = max(1024, env_int("MAX_CSV_UPLOAD_BYTES", 10 * 1024 * 1024))
 EXECUTION_TIMEOUT_SECONDS = max(30.0, env_float("EXECUTION_TIMEOUT_SECONDS", 30.0))
 COMPILE_TIMEOUT_SECONDS = max(
     30.0, env_float("COMPILE_TIMEOUT_SECONDS", 45.0 if os.name == "nt" else 30.0)

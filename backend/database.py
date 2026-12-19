@@ -104,6 +104,7 @@ TENANT_SCOPED_TABLES = frozenset({
     "question_sets",
     "candidates",
     "semester_billing_ledger",
+    "tenant_invoices",
     "code_drafts",
     "code_snapshots",
     "security_telemetry",
@@ -246,6 +247,18 @@ class SupabaseBackend:
             "id", "tenant_id", "semester_code", "student_id",
             "roll_number_snapshot", "first_slot_id", "billable_at",
             "unit_price_paise", "gst_rate_bps",
+        },
+        "invoice_sequences": {"financial_year", "last_number", "updated_at"},
+        "tenant_invoices": {
+            "id", "tenant_id", "invoice_number", "financial_year", "semester_code",
+            "status", "seller_legal_name", "seller_gstin", "seller_state_code",
+            "seller_address", "sac_code", "buyer_legal_name", "buyer_gstin",
+            "buyer_state_code", "buyer_billing_address", "billable_students",
+            "unit_price_paise", "gst_rate_bps", "base_amount_paise",
+            "cgst_paise", "sgst_paise", "igst_paise", "gst_amount_paise",
+            "total_amount_paise", "issued_at", "due_date", "paid_at",
+            "payment_reference", "voided_at", "void_reason", "notes",
+            "created_by", "created_at", "updated_at",
         },
         "faculty_users": {
             "id", "tenant_id", "email", "password_hash", "full_name",
@@ -1833,6 +1846,104 @@ class SQLiteBackend:
             BEFORE DELETE ON semester_billing_ledger
             BEGIN
                 SELECT RAISE(ABORT, 'semester_billing_ledger is append-only; DELETE is prohibited');
+            END
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS invoice_sequences (
+                financial_year TEXT PRIMARY KEY,
+                last_number INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS tenant_invoices (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+                invoice_number TEXT NOT NULL UNIQUE,
+                financial_year TEXT NOT NULL,
+                semester_code TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'DRAFT'
+                    CHECK (status IN ('DRAFT','ISSUED','PAID','VOID')),
+                seller_legal_name TEXT NOT NULL DEFAULT '',
+                seller_gstin TEXT NOT NULL DEFAULT '',
+                seller_state_code TEXT NOT NULL DEFAULT '',
+                seller_address TEXT NOT NULL DEFAULT '',
+                sac_code TEXT NOT NULL DEFAULT '998314',
+                buyer_legal_name TEXT NOT NULL DEFAULT '',
+                buyer_gstin TEXT NOT NULL DEFAULT '',
+                buyer_state_code TEXT NOT NULL DEFAULT '',
+                buyer_billing_address TEXT NOT NULL DEFAULT '',
+                billable_students INTEGER NOT NULL DEFAULT 0 CHECK (billable_students >= 0),
+                unit_price_paise INTEGER NOT NULL DEFAULT 0 CHECK (unit_price_paise >= 0),
+                gst_rate_bps INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0),
+                base_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (base_amount_paise >= 0),
+                cgst_paise INTEGER NOT NULL DEFAULT 0 CHECK (cgst_paise >= 0),
+                sgst_paise INTEGER NOT NULL DEFAULT 0 CHECK (sgst_paise >= 0),
+                igst_paise INTEGER NOT NULL DEFAULT 0 CHECK (igst_paise >= 0),
+                gst_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (gst_amount_paise >= 0),
+                total_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (total_amount_paise >= 0),
+                issued_at TEXT,
+                due_date TEXT NOT NULL DEFAULT '',
+                paid_at TEXT,
+                payment_reference TEXT NOT NULL DEFAULT '',
+                voided_at TEXT,
+                void_reason TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+            )
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created
+            ON tenant_invoices(tenant_id, created_at DESC)
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_tenant_invoices_no_delete
+            BEFORE DELETE ON tenant_invoices
+            BEGIN
+                SELECT RAISE(ABORT, 'tenant_invoices rows cannot be deleted; void the invoice instead.');
+            END
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_tenant_invoices_protect_void
+            BEFORE UPDATE ON tenant_invoices
+            WHEN OLD.status = 'VOID'
+            BEGIN
+                SELECT RAISE(ABORT, 'VOID invoices are permanently immutable.');
+            END
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_tenant_invoices_protect_issued
+            BEFORE UPDATE ON tenant_invoices
+            WHEN OLD.status IN ('ISSUED','PAID') AND (
+                NEW.invoice_number != OLD.invoice_number OR
+                NEW.tenant_id != OLD.tenant_id OR
+                NEW.financial_year != OLD.financial_year OR
+                NEW.semester_code != OLD.semester_code OR
+                NEW.seller_legal_name != OLD.seller_legal_name OR
+                NEW.seller_gstin != OLD.seller_gstin OR
+                NEW.seller_state_code != OLD.seller_state_code OR
+                NEW.seller_address != OLD.seller_address OR
+                NEW.sac_code != OLD.sac_code OR
+                NEW.buyer_legal_name != OLD.buyer_legal_name OR
+                NEW.buyer_gstin != OLD.buyer_gstin OR
+                NEW.buyer_state_code != OLD.buyer_state_code OR
+                NEW.buyer_billing_address != OLD.buyer_billing_address OR
+                NEW.billable_students != OLD.billable_students OR
+                NEW.unit_price_paise != OLD.unit_price_paise OR
+                NEW.gst_rate_bps != OLD.gst_rate_bps OR
+                NEW.base_amount_paise != OLD.base_amount_paise OR
+                NEW.cgst_paise != OLD.cgst_paise OR
+                NEW.sgst_paise != OLD.sgst_paise OR
+                NEW.igst_paise != OLD.igst_paise OR
+                NEW.gst_amount_paise != OLD.gst_amount_paise OR
+                NEW.total_amount_paise != OLD.total_amount_paise OR
+                (OLD.status = 'PAID' AND NEW.status NOT IN ('PAID','VOID')) OR
+                (OLD.status = 'ISSUED' AND NEW.status NOT IN ('ISSUED','PAID','VOID'))
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'Issued/paid invoice financial fields are immutable; void and reissue instead.');
             END
         """)
 

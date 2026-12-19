@@ -27,7 +27,7 @@ ENTITLEMENT_CATALOG: List[Dict[str, str]] = [
         "key": "coding_lab",
         "group": "Assessments",
         "label": "Coding Lab Exams",
-        "description": "Programming exams, editor code runs, test-case grading, and interactive terminal WebSockets.",
+        "description": "Programming exams, editor code runs, test-case grading, and interactive terminal WebSockets. Note: Python 3 AI/ML libraries (NumPy, Pandas, Scikit-Learn, PyTorch, TensorFlow) share the Python 3 runtime with this module — no separate fake toggle is exposed.",
     },
     {
         "key": "mcq_exams",
@@ -129,6 +129,13 @@ ENTITLEMENT_CATALOG: List[Dict[str, str]] = [
 
 ALL_ENTITLEMENT_KEYS: FrozenSet[str] = frozenset(item["key"] for item in ENTITLEMENT_CATALOG)
 ENTITLEMENT_LABELS: Dict[str, str] = {item["key"]: item["label"] for item in ENTITLEMENT_CATALOG}
+ENTITLEMENT_RUNTIME_NOTES: Dict[str, str] = {
+    "ai_ml_python": (
+        "Python 3 AI/ML packages (NumPy, Pandas, SciPy, Scikit-Learn, PyTorch, TensorFlow) "
+        "share the same Python 3 runtime as 'coding_lab' and are therefore governed by 'coding_lab' "
+        "(plus 'gpu_cuda' when CUDA acceleration is requested). No separate toggle is exposed."
+    ),
+}
 
 
 def default_entitlements_all_enabled() -> Dict[str, bool]:
@@ -269,6 +276,27 @@ VALID_INDIA_STATE_CODES: FrozenSet[str] = frozenset(
 )
 
 GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+_GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def compute_gstin_check_digit(first_14: str) -> str:
+    """Compute Indian GSTIN 15th-character mod-36 Luhn-like check digit."""
+    s = (first_14 or "").strip().upper()
+    if len(s) != 14 or any(ch not in _GSTIN_ALPHABET for ch in s):
+        raise ValueError("GSTIN prefix must be 14 alphanumeric characters.")
+    total = 0
+    for idx, ch in enumerate(s):
+        factor = 2 if idx % 2 else 1
+        prod = _GSTIN_ALPHABET.index(ch) * factor
+        total += (prod // 36) + (prod % 36)
+    return _GSTIN_ALPHABET[(36 - (total % 36)) % 36]
+
+
+def is_valid_gstin_checksum(gstin: str) -> bool:
+    s = (gstin or "").strip().upper()
+    if not GSTIN_RE.match(s):
+        return False
+    return s[14] == compute_gstin_check_digit(s[:14])
 PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$")
 TAN_RE = re.compile(r"^[A-Z]{4}[0-9]{5}[A-Z]{1}$")
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
@@ -420,6 +448,8 @@ def validate_profile_patch(
                 raise ValueError("gstin must match the 15-character Indian GSTIN format.")
             if gst[:2] not in VALID_INDIA_STATE_CODES:
                 raise ValueError(f"gstin state prefix '{gst[:2]}' is not a valid Indian GST state/UT code.")
+            if not is_valid_gstin_checksum(gst):
+                raise ValueError("gstin check digit (15th character) is invalid.")
         out["gstin"] = gst
 
     if "pan" in data and data["pan"] is not None:
