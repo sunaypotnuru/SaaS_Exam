@@ -71,6 +71,7 @@ const SECTIONS = [
   ['profile', User, 'Profile'],
   ['security', KeyRound, 'Password'],
   ['branding', Palette, 'Branding & Logo'],
+  ['institution', Building2, 'Institution & Modules'],
   ['billing', CreditCard, 'Billing & Plan'],
   ['notifications', Bell, 'Alerts'],
   ['academic_structure', GraduationCap, 'Academic & Faculty Structure'],
@@ -393,6 +394,93 @@ function Security({ onLogout }) {
           <RotateCcw size={14} /> Reset Deletion Confirmation Dialogs
         </button>
       </div>
+    </div>
+  );
+}
+
+function InstitutionSection() {
+  const { data, loading, reload } = useAsync(() => facultyApi.institution(), []);
+  const t = data || {};
+  const ent = t.entitlements || {};
+  const catalog = t.entitlement_catalog || [];
+  const enabledCount = catalog.filter((m) => ent[m.key] !== false).length;
+  const groups = Array.from(new Set(catalog.map((m) => m.group)));
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <section className="f-card">
+        <div className="f-card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3><Building2 size={18} /> Institutional Profile &amp; Licensed Modules (Read-Only)</h3>
+          <button type="button" className="f-btn sm" onClick={reload}>Refresh</button>
+        </div>
+        <div className="f-info" style={{ marginBottom: 14 }}>
+          Managed by platform administrator. Contact support to update legal details, GSTIN, contract dates, quotas, or enabled modules.
+        </div>
+        {loading && !data ? (
+          <div className="f-center-pad"><div className="spinner" /></div>
+        ) : (
+          <>
+            {t.contract_expired && (
+              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 8, padding: '10px 14px', fontSize: '.84rem', fontWeight: 600, marginBottom: 14 }}>
+                Contract expired ({t.contract_end_date}) — portal is running in READ_ONLY mode. Existing transcripts and exports remain downloadable.
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 18 }}>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+                <div className="f-muted" style={{ fontSize: '.74rem' }}>Legal Entity</div>
+                <div style={{ fontWeight: 700, marginTop: 2 }}>{t.legal_name || t.display_name || '—'}</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>{t.institution_type || 'Institution'} · {t.affiliation_code || 'No AISHE/Code'}</div>
+              </div>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+                <div className="f-muted" style={{ fontSize: '.74rem' }}>Tax &amp; Place of Supply</div>
+                <div style={{ fontWeight: 700, marginTop: 2 }}>{t.gstin || 'Unregistered / Not Set'}</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>State Code: {t.state_code || '—'} · PAN: {t.pan || '—'}</div>
+              </div>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+                <div className="f-muted" style={{ fontSize: '.74rem' }}>Contract Window</div>
+                <div style={{ fontWeight: 700, marginTop: 2 }}>{t.contract_start_date || '—'} → {t.contract_end_date || 'Open'}</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>MOU/PO: {t.mou_reference || '—'}</div>
+              </div>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+                <div className="f-muted" style={{ fontSize: '.74rem' }}>Configured Quotas</div>
+                <div style={{ fontWeight: 700, marginTop: 2 }}>
+                  Students: {t.max_students ?? '∞'} · Faculty: {t.max_faculty ?? '∞'}
+                </div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>Concurrent: {t.max_concurrent_candidates ?? 'Global'} · Seats: {t.seat_quota ?? 'PAYG'}</div>
+              </div>
+            </div>
+            {(t.address_line1 || t.city || t.state) && (
+              <div style={{ fontSize: '.83rem', color: '#334155', marginBottom: 14 }}>
+                <b>Registered Address:</b> {[t.address_line1, t.address_line2, t.city, t.district, t.state, t.postal_code, t.country].filter(Boolean).join(', ')}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '12px 0 10px' }}>
+              <h4 style={{ margin: 0, fontSize: '.94rem' }}>Licensed Modules</h4>
+              <span style={{ fontSize: '.78rem', fontWeight: 700, color: '#1e40af', background: '#dbeafe', padding: '3px 10px', borderRadius: 999 }}>
+                {enabledCount} / {catalog.length} enabled
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+              {groups.map((grp) => (
+                <div key={grp} style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+                  <div style={{ fontSize: '.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#64748b', marginBottom: 8 }}>{grp}</div>
+                  {catalog.filter((m) => m.group === grp).map((m) => {
+                    const on = ent[m.key] !== false;
+                    return (
+                      <div key={m.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid #f1f5f9', fontSize: '.82rem' }}>
+                        <span>{m.label}</span>
+                        <span style={{ fontSize: '.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: on ? '#dcfce7' : '#f1f5f9', color: on ? '#166534' : '#64748b' }}>
+                          {on ? 'ENABLED' : 'LOCKED'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }
@@ -2178,7 +2266,7 @@ function System() {
   );
 }
 
-const ADMIN_ONLY_SECTIONS = new Set(['branding', 'billing', 'academic_structure', 'access', 'system']);
+const ADMIN_ONLY_SECTIONS = new Set(['branding', 'institution', 'billing', 'academic_structure', 'access', 'system']);
 
 export default function SettingsPage({ section, go, user, setUser, onLogout }) {
   const isInvigilator = user?.role === 'INVIGILATOR';
@@ -2230,6 +2318,7 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
         )}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
         {isSuperAdmin && activeSection === 'branding' && <BrandingSection />}
+        {isSuperAdmin && activeSection === 'institution' && <InstitutionSection />}
         {isSuperAdmin && activeSection === 'billing' && <BillingSection />}
         {!isInvigilator && activeSection === 'notifications' && <Notifications />}
         {isSuperAdmin && (activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (

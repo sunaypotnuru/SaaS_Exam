@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { facultyApi, platformApi, tokens } from '../../services/api';
+import TenantOnboardingEditor from './TenantOnboardingEditor';
 
 const STATUS_COLORS = {
   ACTIVE: { bg: '#dcfce7', color: '#166534' },
@@ -167,11 +168,16 @@ export default function PlatformAdminApp() {
     login_bg_color: '#0F172A',
   });
 
-  // Billing / Audit / Health / Support View
+  // Billing / Audit / Health / Support View / Entitlement Catalog
   const [billing, setBilling] = useState(null);
   const [auditRows, setAuditRows] = useState([]);
   const [health, setHealth] = useState(null);
-  const [svData, setSvData] = useState({ dashboard: null, students: [], slots: [] });
+  const [platAdmins, setPlatAdmins] = useState([]);
+  const [newPlatAdmin, setNewPlatAdmin] = useState({ email: '', full_name: '', password: '' });
+  const [svData, setSvData] = useState({ dashboard: null, students: [], slots: [], billing: null, audit: [] });
+  const [entCatalog, setEntCatalog] = useState([]);
+  const [entPresets, setEntPresets] = useState({});
+  const [editorMode, setEditorMode] = useState(null);
 
   const flash = (text, type = 'ok') => {
     setMsg({ type, text });
@@ -206,12 +212,14 @@ export default function PlatformAdminApp() {
   useEffect(() => {
     if (!user) return undefined;
     let cancelled = false;
-    platformApi.tenants()
-      .then((res) => {
+    Promise.all([platformApi.tenants(), platformApi.entitlementCatalog()])
+      .then(([res, cat]) => {
         if (cancelled) return;
         const list = res?.tenants || [];
         setTenants(list);
         setSelectedTid((prev) => prev || (list.length ? list[0].id : ''));
+        setEntCatalog(cat?.modules || []);
+        setEntPresets(cat?.presets || {});
       })
       .catch((e) => {
         if (!cancelled) setMsg({ type: 'err', text: e.message || 'Failed to load tenants.' });
@@ -238,10 +246,11 @@ export default function PlatformAdminApp() {
     } else if (tab === 'billing') {
       platformApi.billingSummary().then(setBilling).catch((e) => flash(e.message, 'err'));
     } else if (tab === 'health') {
-      Promise.all([platformApi.health(), platformApi.audit(200)])
-        .then(([h, a]) => {
+      Promise.all([platformApi.health(), platformApi.audit(200), platformApi.listPlatformAdmins()])
+        .then(([h, a, pa]) => {
           setHealth(h);
           setAuditRows(a?.audit || []);
+          setPlatAdmins(pa?.admins || []);
         })
         .catch((e) => flash(e.message, 'err'));
     } else if (tab === 'support' && selectedTid) {
@@ -249,8 +258,10 @@ export default function PlatformAdminApp() {
         platformApi.supportGet(selectedTid, '/faculty/dashboard'),
         platformApi.supportGet(selectedTid, '/faculty/students'),
         platformApi.supportGet(selectedTid, '/faculty/slots'),
+        platformApi.tenantBilling(selectedTid),
+        platformApi.audit(80, selectedTid),
       ])
-        .then(([d, st, sl]) => setSvData({ dashboard: d, students: st?.students || [], slots: sl?.slots || [] }))
+        .then(([d, st, sl, bil, aud]) => setSvData({ dashboard: d, students: st?.students || [], slots: sl?.slots || [], billing: bil, audit: aud?.audit || [] }))
         .catch((e) => flash(e.message, 'err'));
     }
   }, [user, tab, selectedTid]);
@@ -388,31 +399,76 @@ export default function PlatformAdminApp() {
         )}
 
         {tab === 'tenants' && (
+          <div>
+            {editorMode === 'create' && (
+              <TenantOnboardingEditor
+                mode="create"
+                catalog={entCatalog}
+                presets={entPresets}
+                onClose={() => setEditorMode(null)}
+                onSave={async (payload) => {
+                  const res = await platformApi.createTenant(payload);
+                  await loadTenants();
+                  if (res?.tenant?.id) setSelectedTid(res.tenant.id);
+                  setEditorMode(null);
+                  flash('Institution onboarded with profile & licensed modules.');
+                }}
+              />
+            )}
+            {editorMode === 'edit' && activeTenant && (
+              <TenantOnboardingEditor
+                key={activeTenant.id}
+                mode="edit"
+                initialTenant={activeTenant}
+                catalog={entCatalog}
+                presets={entPresets}
+                onClose={() => setEditorMode(null)}
+                onSave={async (payload) => {
+                  await platformApi.updateTenant(activeTenant.id, payload);
+                }}
+                onSaveEntitlements={async (mods) => {
+                  await platformApi.updateEntitlements(activeTenant.id, { entitlements: mods });
+                  await loadTenants();
+                  setEditorMode(null);
+                  flash('Institution profile & licensed modules saved.');
+                }}
+              />
+            )}
           <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 20 }}>
             <section style={cardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
                 <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Registered Institutions ({tenants.length})</h2>
-                <button type="button" style={btnGhost} onClick={loadTenants}><RefreshCw size={13} /> Refresh</button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" style={btnPrimary} onClick={() => setEditorMode('create')}><Plus size={13} /> Onboard College</button>
+                  {activeTenant && <button type="button" style={btnGhost} onClick={() => setEditorMode('edit')}>Edit Profile &amp; Modules</button>}
+                  <button type="button" style={btnGhost} onClick={loadTenants}><RefreshCw size={13} /> Refresh</button>
+                </div>
               </div>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
                 <thead>
                   <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
                     <th style={thStyle}>Institution</th>
                     <th style={thStyle}>Subdomain</th>
-                    <th style={thStyle}>Semester</th>
+                    <th style={thStyle}>Modules</th>
                     <th style={thStyle}>Rate</th>
                     <th style={thStyle}>Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tenants.map((t) => {
-                    const st = STATUS_COLORS[t.status] || STATUS_COLORS.ACTIVE;
+                    const st = STATUS_COLORS[t.effective_status || t.status] || STATUS_COLORS.ACTIVE;
+                    const ent = t.entitlements || {};
+                    const modOn = entCatalog.length ? entCatalog.filter((m) => ent[m.key] !== false).length : Object.values(ent).filter(Boolean).length;
                     return (
                       <tr key={t.id} style={{ borderBottom: '1px solid #f1f5f9', background: t.id === selectedTid ? '#eff6ff' : 'transparent', cursor: 'pointer' }} onClick={() => setSelectedTid(t.id)}>
-                        <td style={tdStyle}><b>{t.display_name}</b>{t.is_sandbox ? <span style={{ marginLeft: 6, fontSize: '0.7rem', background: '#e2e8f0', padding: '1px 6px', borderRadius: 4 }}>SANDBOX</span> : null}</td>
+                        <td style={tdStyle}>
+                          <b>{t.display_name}</b>
+                          {t.is_sandbox ? <span style={{ marginLeft: 6, fontSize: '0.68rem', background: '#e2e8f0', padding: '1px 6px', borderRadius: 4 }}>SANDBOX</span> : null}
+                          {t.contract_expired ? <span style={{ marginLeft: 6, fontSize: '0.68rem', background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: 4 }}>EXPIRED→RO</span> : null}
+                        </td>
                         <td style={tdStyle}><code>{t.slug}</code></td>
-                        <td style={tdStyle}>{t.active_semester_code}</td>
-                        <td style={tdStyle}>₹{((t.unit_price_paise || 10000) / 100).toFixed(0)} + {((t.gst_rate_bps || 1800) / 100).toFixed(0)}%</td>
+                        <td style={tdStyle}>{modOn}/{entCatalog.length || 17}</td>
+                        <td style={tdStyle}>₹{((t.unit_price_paise ?? 10000) / 100).toFixed(0)} + {((t.gst_rate_bps ?? 1800) / 100).toFixed(0)}%</td>
                         <td style={tdStyle}>
                           <select value={t.status} onClick={(e) => e.stopPropagation()} onChange={(e) => handleStatusChange(t.id, e.target.value)} style={{ background: st.bg, color: st.color, border: 'none', borderRadius: 6, padding: '3px 8px', fontWeight: 700, fontSize: '0.76rem' }}>
                             {['ACTIVE', 'GRACE', 'READ_ONLY', 'SUSPENDED'].map((s) => <option key={s} value={s}>{s}</option>)}
@@ -448,6 +504,7 @@ export default function PlatformAdminApp() {
                 </form>
               )}
             </div>
+          </div>
           </div>
         )}
 
@@ -638,11 +695,96 @@ export default function PlatformAdminApp() {
                 </ul>
               </section>
             </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+              <section style={cardStyle}>
+                <h3 style={{ margin: '0 0 10px' }}>Institutional Profile &amp; Billing Summary</h3>
+                <div style={{ fontSize: '0.82rem', color: '#334155', lineHeight: 1.6 }}>
+                  <div><b>Legal Name:</b> {activeTenant.legal_name || activeTenant.display_name || '—'}</div>
+                  <div><b>GSTIN / State:</b> {activeTenant.gstin || '—'} ({activeTenant.state_code || '—'})</div>
+                  <div><b>Contract:</b> {activeTenant.contract_start_date || '—'} → {activeTenant.contract_end_date || 'Open'} {activeTenant.contract_expired ? '(EXPIRED→RO)' : ''}</div>
+                  <div><b>Primary Contact:</b> {activeTenant.primary_contact_name || '—'} · {activeTenant.primary_contact_email || '—'}</div>
+                  {svData.billing && (
+                    <div style={{ marginTop: 6 }}>
+                      <b>Billing ({svData.billing.active_semester_code}):</b> {svData.billing.billable_students} students · ₹{Number(svData.billing.total_amount_inr || 0).toFixed(2)} incl. GST
+                    </div>
+                  )}
+                </div>
+              </section>
+              <section style={cardStyle}>
+                <h3 style={{ margin: '0 0 10px' }}>Recent Tenant &amp; Support Audit ({svData.audit.length})</h3>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.78rem', maxHeight: 160, overflowY: 'auto' }}>
+                  {svData.audit.slice(0, 20).map((a) => (
+                    <li key={a.id}><b>{a.action}</b> by {a.actor} ({a.actor_role})</li>
+                  ))}
+                  {svData.audit.length === 0 && <li style={{ color: '#64748b' }}>No audit rows yet.</li>}
+                </ul>
+              </section>
+            </div>
           </div>
         )}
 
         {tab === 'health' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section style={cardStyle}>
+              <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Platform SUPER_ADMIN Accounts ({platAdmins.length})</h2>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', marginBottom: 12 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                    <th style={thStyle}>Email</th>
+                    <th style={thStyle}>Name</th>
+                    <th style={thStyle}>Status</th>
+                    <th style={thStyle}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {platAdmins.map((pa) => (
+                    <tr key={pa.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={tdStyle}>{pa.email}</td>
+                      <td style={tdStyle}>{pa.full_name}</td>
+                      <td style={tdStyle}>{pa.is_active ? 'ACTIVE' : 'DISABLED'}</td>
+                      <td style={tdStyle}>
+                        <button
+                          type="button"
+                          style={btnGhost}
+                          onClick={async () => {
+                            try {
+                              await platformApi.updatePlatformAdmin(pa.id, { is_active: !pa.is_active });
+                              const res = await platformApi.listPlatformAdmins();
+                              setPlatAdmins(res?.admins || []);
+                              flash('Platform admin updated.');
+                            } catch (ex) {
+                              flash(ex.message, 'err');
+                            }
+                          }}
+                        >
+                          {pa.is_active ? 'Deactivate' : 'Reactivate'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <form
+                style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    await platformApi.createPlatformAdmin(newPlatAdmin);
+                    setNewPlatAdmin({ email: '', full_name: '', password: '' });
+                    const res = await platformApi.listPlatformAdmins();
+                    setPlatAdmins(res?.admins || []);
+                    flash('Platform SUPER_ADMIN created.');
+                  } catch (ex) {
+                    flash(ex.message, 'err');
+                  }
+                }}
+              >
+                <input required type="email" placeholder="co-founder@domain.in" value={newPlatAdmin.email} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, email: e.target.value })} style={{ ...inputStyle, flex: 1, minWidth: 180 }} />
+                <input required placeholder="Full name" value={newPlatAdmin.full_name} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, full_name: e.target.value })} style={{ ...inputStyle, flex: 1, minWidth: 160 }} />
+                <input required type="password" placeholder="Strong password" value={newPlatAdmin.password} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, password: e.target.value })} style={{ ...inputStyle, flex: 1, minWidth: 160 }} />
+                <button type="submit" style={btnPrimary}>Add SUPER_ADMIN</button>
+              </form>
+            </section>
             <section style={cardStyle}>
               <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Platform Diagnostics</h2>
               <pre style={{ background: '#0f172a', color: '#e2e8f0', padding: 14, borderRadius: 8, fontSize: '0.8rem', overflowX: 'auto' }}>

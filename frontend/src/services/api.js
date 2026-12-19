@@ -748,14 +748,22 @@ export const facultyApi = {
   updateBranding: (body) => f('PUT', '/faculty/settings/branding', body),
   billing: (semesterCode = '') => f('GET', `/faculty/billing${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
   billingLedger: (semesterCode = '') => f('GET', `/faculty/billing/ledger${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+  institution: () => f('GET', '/faculty/institution'),
+  entitlements: () => f('GET', '/faculty/entitlements'),
 };
 
 export const platformApi = {
   health: () => f('GET', '/platform/health'),
+  entitlementCatalog: () => f('GET', '/platform/entitlements/catalog'),
+  listPlatformAdmins: () => f('GET', '/platform/admins'),
+  createPlatformAdmin: (body) => f('POST', '/platform/admins', body),
+  updatePlatformAdmin: (id, body) => f('PATCH', `/platform/admins/${enc(id)}`, body),
   tenants: () => f('GET', '/platform/tenants'),
   createTenant: (body) => f('POST', '/platform/tenants', body),
   getTenant: (id) => f('GET', `/platform/tenants/${enc(id)}`),
   updateTenant: (id, body) => f('PATCH', `/platform/tenants/${enc(id)}`, body),
+  getEntitlements: (id) => f('GET', `/platform/tenants/${enc(id)}/entitlements`),
+  updateEntitlements: (id, body) => f('PUT', `/platform/tenants/${enc(id)}/entitlements`, body),
   getBranding: (id) => f('GET', `/platform/tenants/${enc(id)}/branding`),
   updateBranding: (id, body) => f('PUT', `/platform/tenants/${enc(id)}/branding`, body),
   createAdmin: (id, body) => f('POST', `/platform/tenants/${enc(id)}/admins`, body),
