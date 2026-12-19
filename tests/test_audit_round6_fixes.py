@@ -100,7 +100,7 @@ def test_validate_roll_accepts_safe(good_roll, expected):
 
 def test_add_candidate_rejects_dangerous_roll():
     """Verify ExamService.add_candidate rejects dangerous rolls with HTTP 400."""
-    actor = {"email": "admin@example.test", "role": "SUPER_ADMIN"}
+    actor = {"email": "admin@example.test", "role": "ADMIN"}
     slot = service.create_slot(
         {
             "exam_title": "CS101 Midterm",
@@ -192,7 +192,7 @@ def test_enroll_from_directory_skips_invalid_rolls(monkeypatch):
     """Verify enroll_from_directory ignores invalid rolls present in legacy database."""
     from database import repo
 
-    actor = {"email": "admin@example.test", "role": "SUPER_ADMIN"}
+    actor = {"email": "admin@example.test", "role": "ADMIN"}
     slot = service.create_slot(
         {
             "exam_title": "Legacy Test Exam",

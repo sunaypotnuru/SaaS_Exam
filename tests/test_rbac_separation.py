@@ -16,7 +16,7 @@ def test_rbac_complete_separation(client):
     assert r.status_code == 200
     admin_token = r.json()["token"]
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
-    assert r.json()["faculty"]["role"] == "SUPER_ADMIN"
+    assert r.json()["faculty"]["role"] == "ADMIN"
 
     # Create a FACULTY user via super admin
     fac_email = "faculty.owner@example.test"
@@ -364,9 +364,9 @@ def test_rbac_complete_separation(client):
     # -------------------------------------------------------------
     # 6. ACADEMIC & FACULTY STRUCTURE + SYSTEM HEALTH (SUPER_ADMIN ONLY)
     # -------------------------------------------------------------
-    # Super Admin CAN read system health
+    # Tenant ADMIN, Faculty & Invigilator CANNOT read platform system health (moved to /api/platform/health)
     r = client.get("/api/faculty/system", headers=admin_hdr)
-    assert r.status_code == 200
+    assert r.status_code == 403
 
     # Faculty & Invigilator CANNOT read system health
     assert client.get("/api/faculty/system", headers=fac_hdr).status_code == 403

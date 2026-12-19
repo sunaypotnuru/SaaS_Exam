@@ -166,7 +166,7 @@ def test_slot_paper_test_non_dict_json(client, fac):
             "finish_password": "fp-pass",
             "duration_mins": 60,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
 
     # Send a JSON array instead of a JSON object

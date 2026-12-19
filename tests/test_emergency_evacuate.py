@@ -65,6 +65,7 @@ def test_evacuate_registered_candidate_rejected(evac_env):
     slot, cand = evac_env
     faculty_user = {
         "email": "faculty@uai.edu",
+        "tenant_id": slot.get("tenant_id") or "tenant-default",
         "role": "FACULTY",
         "full_name": "Dr. Invigilator",
     }
@@ -80,6 +81,7 @@ def test_evacuate_active_candidate_flow(evac_env):
     slot, cand = evac_env
     faculty_user = {
         "email": "faculty@uai.edu",
+        "tenant_id": slot.get("tenant_id") or "tenant-default",
         "role": "FACULTY",
         "full_name": "Dr. Invigilator",
     }
@@ -183,6 +185,7 @@ def test_api_cand_evacuate_endpoint(evac_env):
     slot, cand = evac_env
     faculty_user = {
         "email": "faculty@uai.edu",
+        "tenant_id": slot.get("tenant_id") or "tenant-default",
         "role": "FACULTY",
         "full_name": "Dr. Invigilator",
     }
@@ -215,6 +218,7 @@ def test_evacuate_submitted_and_locked_states(evac_env):
     slot, cand = evac_env
     faculty_user = {
         "email": "faculty@uai.edu",
+        "tenant_id": slot.get("tenant_id") or "tenant-default",
         "role": "FACULTY",
         "full_name": "Dr. Invigilator",
     }

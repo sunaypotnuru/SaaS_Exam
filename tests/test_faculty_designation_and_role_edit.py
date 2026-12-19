@@ -123,13 +123,19 @@ def test_edit_faculty_role_changes(client, auth_roles):
     target2 = next((u for u in res2.json().get("users", []) if u["email"] == email), None)
     assert target2["role"] == "FACULTY"
     
-    # Promote from FACULTY to SUPER_ADMIN
+    # College ADMIN cannot escalate a tenant user to platform SUPER_ADMIN (Option B lock)
     res3 = client.put(f"/api/faculty/users/{email}", headers=admin_hdr, json={
         "role": "SUPER_ADMIN"
     })
-    assert res3.status_code == 200
-    target3 = next((u for u in res3.json().get("users", []) if u["email"] == email), None)
-    assert target3["role"] == "SUPER_ADMIN"
+    assert res3.status_code == 403
+
+    # Promote from FACULTY to tenant ADMIN
+    res4 = client.put(f"/api/faculty/users/{email}", headers=admin_hdr, json={
+        "role": "ADMIN"
+    })
+    assert res4.status_code == 200
+    target4 = next((u for u in res4.json().get("users", []) if u["email"] == email), None)
+    assert target4["role"] == "ADMIN"
 
 def test_self_demotion_and_disable_protection(client, auth_roles):
     admin_hdr = auth_roles["admin_hdr"]

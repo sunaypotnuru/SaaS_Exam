@@ -279,11 +279,11 @@ def test_student_portal_self_service_password_and_profile_photo(client, fac):
     assert ch_ok.status_code == 200, ch_ok.text
     assert ch_ok.json()["updated_enrollments"] >= 1
 
-    # Admin directory shows updated password_plain & profile_pic_b64
+    # Admin directory never exposes plaintext password_plain; profile_pic_b64 is synced
     stu_dir = client.get("/api/faculty/students?year=4th Year", headers=fac)
     assert stu_dir.status_code == 200
     rec = next(s for s in stu_dir.json()["students"] if s["roll_number"] == roll)
-    assert rec["password_plain"] == new_pw
+    assert "password_plain" not in rec
     assert rec["profile_pic_b64"] == TINY_PNG_DATA_URL
 
     # Old password fails, new password logs into portal AND into enrolled exam slot

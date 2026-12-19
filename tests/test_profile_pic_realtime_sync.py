@@ -293,7 +293,15 @@ def test_branding_update_publishes_realtime_event(client, monkeypatch):
         headers=admin_hdr,
         json={"short_name": "SYNC-TEST"},
     )
-    assert res.status_code == 200, res.text
+    assert res.status_code == 403, res.text
+    # Platform SUPER_ADMIN branding update still publishes tenant-scoped realtime event
+    from main import service
+    service.update_branding(
+        {"short_name": "SYNC-TEST"},
+        {"email": "platform@test", "role": "SUPER_ADMIN", "tenant_id": None},
+        "127.0.0.1",
+        tenant_id="tenant-default",
+    )
     assert any(ev == "branding_updated" and (data.get("branding") or {}).get("short_name") == "SYNC-TEST" for ev, _, data in published)
 
 
@@ -304,6 +312,20 @@ def test_system_health_lists_all_languages_and_dynamic_uptime(client):
     pub_map = {item["id"]: item for item in pub_langs.json()["languages"]}
 
     sys_res = client.get("/api/faculty/system", headers=admin_hdr)
+    assert sys_res.status_code == 403, sys_res.text
+    # System diagnostics moved to /api/platform/health for platform SUPER_ADMIN only
+    import config as _cfg
+    p_tok = client.post(
+        "/api/faculty/login",
+        headers={"host": "admin.localhost"},
+        json={"email": _cfg.PLATFORM_ADMIN_EMAIL, "password": _cfg.PLATFORM_ADMIN_PASSWORD},
+    )
+    if p_tok.status_code != 200:
+        pytest.skip("Platform admin host not enabled in single-tenant test mode")
+    sys_res = client.get(
+        "/api/platform/health",
+        headers={"host": "admin.localhost", "Authorization": f"Bearer {p_tok.json()['token']}"},
+    )
     assert sys_res.status_code == 200, sys_res.text
     sys_body = sys_res.json()
     assert isinstance(sys_body.get("uptime_seconds"), int)

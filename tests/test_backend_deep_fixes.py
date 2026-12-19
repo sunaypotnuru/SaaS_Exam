@@ -92,7 +92,7 @@ def test_database_update_empty_values(tmp_path):
     db = SQLiteBackend(str(db_file))
     db.insert(
         "academic_subjects",
-        [{"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"}],
+        [{"id": "sub1", "tenant_id": "tenant-default", "subject_code": "CS101", "subject_name": "CS 1"}],
     )
     # Empty values must return existing row without syntax error
     rows = db.update("academic_subjects", values={}, where={"id": "sub1"})
@@ -202,6 +202,7 @@ async def test_run_tests_ignores_non_runnable_notes(tmp_path, monkeypatch):
         "exam_slots",
         {
             "id": slot_id,
+            "tenant_id": "tenant-default",
             "exam_lab_id": "UAIEXAM-RUNNABLE",
             "exam_title": "Runnable Test",
             "entry_password": "p",
@@ -284,6 +285,7 @@ def test_timing_and_max_violations_none_safe():
         "exam_slots",
         {
             "id": slot_id,
+            "tenant_id": "tenant-default",
             "exam_lab_id": "UAIEXAM-SNONE",
             "exam_title": "None Test",
             "entry_password": "p",

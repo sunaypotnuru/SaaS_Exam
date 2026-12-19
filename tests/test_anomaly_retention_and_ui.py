@@ -138,6 +138,7 @@ def test_deleted_slot_anomalies_purged_from_dashboard_and_radar(client, fac):
         "security_telemetry",
         {
             "id": "tel-deleted-slot-01",
+            "tenant_id": "tenant-default",
             "slot_id": slot_id,
             "roll_number": "DELRAD001",
             "event_type": "TAB_SWITCH",

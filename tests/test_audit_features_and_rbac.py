@@ -348,6 +348,8 @@ def test_sqlite_legacy_faculty_role_check_migration():
             sb.insert(
                 "faculty_users",
                 {
+                    "id": "fac-controller-test",
+                    "tenant_id": "tenant-default",
                     "email": "controller@test.edu",
                     "password_hash": "h3",
                     "full_name": "Exam Controller",
@@ -1014,7 +1016,7 @@ def test_scheduled_auto_launch_and_cross_admin_oversight_audit(client, fac):
         client.post(
             "/api/faculty/users",
             headers=fac,
-            json={"email": admin2_email, "password": pw, "full_name": "Second Admin", "role": "SUPER_ADMIN"},
+            json={"email": admin2_email, "password": pw, "full_name": "Second Admin", "role": "ADMIN"},
         ).status_code
         == 200
     )

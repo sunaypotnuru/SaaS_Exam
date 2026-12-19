@@ -302,9 +302,10 @@ def test_health_check_monitor_status():
     assert res.status_code == 200
     data = res.json()
     assert data["status"] in ("ok", "degraded")
-    assert "version" in data
-    assert "database" in data
-    assert "monitor" in data
+    assert "time" in data
+    # Internal diagnostics moved off public /api/health to /api/platform/health
+    for private_key in ("version", "database", "monitor"):
+        assert private_key not in data
 
 
 def test_unsubmit_api_endpoint(client, fac):
@@ -439,7 +440,7 @@ def test_slot_passwords_reveal(client, fac):
         "duration_mins": 60,
     }
     slot = service.create_slot(
-        slot_data, {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"}
+        slot_data, {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"}
     )
     res = client.post(f"/api/faculty/slots/{slot['id']}/passwords/reveal", headers=fac)
     assert res.status_code == 200
@@ -508,7 +509,7 @@ def test_export_job_202_async_workflow(client, fac):
             "faculty_in_charge": "T",
             "duration_mins": 60,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
 
     res = client.post(f"/api/faculty/slots/{slot['id']}/export-job", headers=fac)
@@ -556,7 +557,7 @@ def test_evaluate_all_async_workflow(client, fac):
             "faculty_in_charge": "T",
             "duration_mins": 60,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
 
     res = client.post(
@@ -593,7 +594,7 @@ def test_export_job_error_state(client, fac, monkeypatch):
             "faculty_in_charge": "T",
             "duration_mins": 60,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
 
     def _failing_build(sid):
@@ -638,7 +639,7 @@ def test_evaluate_all_async_error_state(client, fac, monkeypatch):
             "faculty_in_charge": "T",
             "duration_mins": 60,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
     cand = service.add_candidate(
         slot["id"],
@@ -648,9 +649,9 @@ def test_evaluate_all_async_error_state(client, fac, monkeypatch):
             "password": "p",
             "assigned_set": "SET_A",
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
-    service.launch_slot(slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"})
+    service.launch_slot(slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"})
     slot = service.require_slot(slot["id"])
     cand = service.start_exam(slot, cand)
     service.seal_submission(slot, cand, mode="MANUAL")

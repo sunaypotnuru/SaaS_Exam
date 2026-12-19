@@ -221,6 +221,7 @@ def test_internal_choice_and_best_n_scoring(service, mcq_slot):
     # Enroll a test candidate
     cand_row = {
         "id": f"{mcq_slot['id']}:ROLL-MCQ-001",
+        "tenant_id": "tenant-default",
         "slot_id": mcq_slot["id"],
         "roll_number": "ROLL-MCQ-001",
         "full_name": "Student Best N",
@@ -302,6 +303,7 @@ def test_mcq_choice_group_or_pairing(service, mcq_slot):
 
     cand_row = {
         "id": f"{mcq_slot['id']}:ROLL-OR-001",
+        "tenant_id": "tenant-default",
         "slot_id": mcq_slot["id"],
         "roll_number": "ROLL-OR-001",
         "full_name": "Student OR",
@@ -328,6 +330,7 @@ def test_mcq_choice_group_or_pairing(service, mcq_slot):
 def test_mcq_student_paper_fallback_to_master(service, mcq_slot):
     cand_row = {
         "id": f"{mcq_slot['id']}:ROLL-FALLBACK-001",
+        "tenant_id": "tenant-default",
         "slot_id": mcq_slot["id"],
         "roll_number": "ROLL-FALLBACK-001",
         "full_name": "Student Fallback",
@@ -494,6 +497,7 @@ def test_mcq_multi_choice_propagation_and_scoring(service):
                     "id": f"{slot['id']}:{roll}",
                     "slot_id": slot["id"],
                     "roll_number": roll,
+                    "tenant_id": "tenant-default",
                     "full_name": name,
                     "assigned_set": "SET_A",
                     "password_hash": "dummyhash",

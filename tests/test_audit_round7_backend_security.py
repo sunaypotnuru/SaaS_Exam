@@ -41,7 +41,7 @@ def test_slot_and_cand():
             "duration_mins": 120,
             "num_sets": 2,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
     cand = service.add_candidate(
         slot["id"],
@@ -51,7 +51,7 @@ def test_slot_and_cand():
             "password": "cand-password",
             "assigned_set": "SET_A",
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
     slot = service.launch_slot(
         slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"}
@@ -74,14 +74,14 @@ def test_faculty_editor_strictly_enforces_roles():
     faculty_user = {"email": "fac@test.com", "role": "FACULTY"}
     assert faculty_editor(faculty_user) == faculty_user
 
-    admin_user = {"email": "admin@test.com", "role": "SUPER_ADMIN"}
+    admin_user = {"email": "admin@test.com", "role": "ADMIN", "tenant_id": "tenant-default"}
     assert faculty_editor(admin_user) == admin_user
     assert super_admin_auth(admin_user) == admin_user
 
 
 def test_super_admin_self_demotion_prevention(client, test_slot_and_cand):
     # Verify Super Admin cannot accidentally demote their own account role via /api/faculty/users
-    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tid": "tenant-default", "tv": 1}, 3600)
     headers = {"Authorization": f"Bearer {admin_token}"}
     res = client.post(
         "/api/faculty/users",
@@ -192,7 +192,7 @@ def test_grade_submission_bounds_validation(test_slot_and_cand):
     cand = service.start_exam(slot, cand)
     service.seal_submission(slot, cand, mode="MANUAL")
     # CRITICAL-002: Use super admin actor who has access to the slot
-    actor = {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"}
+    actor = {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"}
 
     # Negative marks rejected
     with pytest.raises(ServiceError) as exc1:
@@ -305,7 +305,7 @@ def test_invigilator_unassigned_slot_access_denied(client, test_slot_and_cand):
         "email",
     )
 
-    token = sign_token("faculty", {"email": inv_email, "tv": 1}, 3600)
+    token = sign_token("faculty", {"email": inv_email, "tid": "tenant-default", "tv": 1}, 3600)
     headers = {"Authorization": f"Bearer {token}"}
 
     # Slot must not be visible in list_slots
@@ -427,7 +427,7 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(
     )
     service._invalidate_slot(slot)
 
-    token = sign_token("faculty", {"email": inv_email, "tv": 1}, 3600)
+    token = sign_token("faculty", {"email": inv_email, "tid": "tenant-default", "tv": 1}, 3600)
     headers = {"Authorization": f"Bearer {token}"}
 
     # Invigilator CAN access slot details & candidate list, but must NOT see password_plain in cand_files
@@ -550,7 +550,7 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(
 
 def test_super_admin_unrestricted_scope(client, test_slot_and_cand):
     slot, _ = test_slot_and_cand
-    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tid": "tenant-default", "tv": 1}, 3600)
     headers = {"Authorization": f"Bearer {admin_token}"}
 
     # Super Admin can view slot even if not in assigned_invigilators
@@ -632,6 +632,8 @@ def test_public_and_super_admin_branding(client):
     repo.upsert(
         "faculty_users",
         {
+            "id": "fac-brand-test",
+            "tenant_id": "tenant-default",
             "email": faculty_email,
             "password_hash": "dummy",
             "full_name": "Prof Brand",
@@ -639,10 +641,10 @@ def test_public_and_super_admin_branding(client):
             "is_active": True,
             "token_version": 1,
         },
-        on_conflict="email",
+        on_conflict="id",
     )
 
-    faculty_token = sign_token("faculty", {"email": faculty_email, "tv": 1}, 3600)
+    faculty_token = sign_token("faculty", {"email": faculty_email, "tid": "tenant-default", "tv": 1}, 3600)
 
     forbidden_payload = {"institution_name": "Hacked University"}
     res = client.put(
@@ -652,40 +654,61 @@ def test_public_and_super_admin_branding(client):
     )
     assert res.status_code == 403
 
-    # 3. Super admin can update branding
+    # 3. Tenant ADMIN cannot mutate locked branding (Option B lock -> 403)
     repo.upsert(
         "faculty_users",
         {
+            "id": "fac-admin-brand-test",
+            "tenant_id": "tenant-default",
             "email": SUPER_ADMIN_EMAIL,
             "password_hash": hash_password(
                 SUPER_ADMIN_PASSWORD, validate_strength=False
             ),
-            "full_name": "Super Admin",
-            "role": "SUPER_ADMIN",
+            "full_name": "College Admin",
+            "role": "ADMIN",
             "is_active": True,
             "token_version": 1,
         },
-        on_conflict="email",
+        on_conflict="id",
     )
 
-    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tid": "tenant-default", "tv": 1}, 3600)
     new_branding = {
         "institution_name": "Metropolitan Technical University",
         "portal_title": "MTU Online Examinations",
         "short_name": "MTU",
-        "logo_url": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        "logo_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     }
     res = client.put(
         "/api/faculty/settings/branding",
         json=new_branding,
         headers={"Authorization": f"Bearer {admin_token}"},
     )
-    assert res.status_code == 200
-    updated = res.json()
+    assert res.status_code == 403
+
+    # Platform SUPER_ADMIN CAN update branding (SVG rejected, PNG accepted)
+    from exam_service import service as _svc
+    svg_rejected = False
+    try:
+        _svc.update_branding(
+            {"logo_url": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},
+            {"email": "platform@test", "role": "SUPER_ADMIN", "tenant_id": None},
+            "127.0.0.1",
+            tenant_id="tenant-default",
+        )
+    except ServiceError as exc:
+        svg_rejected = exc.status == 400
+    assert svg_rejected
+    updated = _svc.update_branding(
+        new_branding,
+        {"email": "platform@test", "role": "SUPER_ADMIN", "tenant_id": None},
+        "127.0.0.1",
+        tenant_id="tenant-default",
+    )
     assert updated["institution_name"] == "Metropolitan Technical University"
     assert updated["portal_title"] == "MTU Online Examinations"
     assert updated["short_name"] == "MTU"
-    assert updated["logo_url"] == "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+    assert updated["logo_url"].startswith("data:image/png;base64,")
 
     # Public branding reflects update
     res = client.get("/api/public/branding")
@@ -713,7 +736,7 @@ def test_public_and_super_admin_branding(client):
 def test_custom_roll_and_exam_lab_id_prefixes(client):
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Admin",
     }
 
@@ -769,7 +792,7 @@ def test_custom_roll_and_exam_lab_id_prefixes(client):
 
 def test_faculty_cand_run_code(client, test_slot_and_cand):
     slot, cand = test_slot_and_cand
-    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tv": 1}, 3600)
+    admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tid": "tenant-default", "tv": 1}, 3600)
 
     # 1. Start exam and save draft code for candidate
     cand = service.start_exam(slot, cand)

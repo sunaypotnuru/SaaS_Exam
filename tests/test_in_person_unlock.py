@@ -7,7 +7,7 @@ from config import SUPER_ADMIN_PASSWORD
 def test_is_authorized_faculty_override_superadmin():
     is_override, role_desc = _is_authorized_faculty_override(SUPER_ADMIN_PASSWORD, {})
     assert is_override is True
-    assert "Super Administrator" in role_desc
+    assert "College Administrator" in role_desc
 
 
 def test_is_authorized_faculty_override_empty():

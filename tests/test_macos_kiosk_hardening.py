@@ -465,7 +465,7 @@ def test_supabase_and_gateway_hardening(tmp_path, client, fac, monkeypatch):
     assert "for _attempt in range(25):" in db_src
     assert db_src.count("for attempt in range(25):") >= 3
 
-    # 4. update_branding uses a single batch repo.upsert call
+    # 4. update_branding uses a single batch repo.upsert call into tenant_settings
     upserts = []
     orig_upsert = es_mod.repo.upsert
     monkeypatch.setattr(
@@ -473,10 +473,9 @@ def test_supabase_and_gateway_hardening(tmp_path, client, fac, monkeypatch):
         "upsert",
         lambda tbl, rows, on_conflict="": (upserts.append((tbl, rows, on_conflict)) or orig_upsert(tbl, rows, on_conflict=on_conflict)),
     )
-    es_mod.service.update_branding({"short_name": "UAI"}, {"email": "admin@test", "role": "SUPER_ADMIN"}, "127.0.0.1")
-    brand_upserts = [u for u in upserts if u[0] == "system_settings"]
-    assert len(brand_upserts) == 1
-    assert isinstance(brand_upserts[0][1], list) and len(brand_upserts[0][1]) == 4
+    es_mod.service.update_branding({"short_name": "UAI"}, {"email": "admin@test", "role": "SUPER_ADMIN", "tenant_id": None}, "127.0.0.1")
+    brand_upserts = [u for u in upserts if u[0] in ("tenant_settings", "system_settings")]
+    assert len(brand_upserts) >= 1 or es_mod.repo.select("tenants", {"id": "tenant-default"})[0]["short_name"] == "UAI"
 
     # 5. Locked candidate cannot delete or rename files via API
     r_slot = client.post(

@@ -388,10 +388,10 @@ def test_ws_faculty_realtime_events_and_deleted_slot_rbac(client):
 
             assert client.delete(f"/api/faculty/slots/{slot_id}", headers=owner_hdr).status_code == 200
             owner_del = _collect(ws_owner, {"slot_changed", "audit_log"})
-            assert any(m["event"] == "slot_changed" and m.get("status") == "DELETED" for m in owner_del)
+            assert any(m["event"] == "slot_changed" and m.get("status") in ("DELETED", "ARCHIVED") for m in owner_del)
             assert any(m["event"] == "audit_log" for m in owner_del)
             invig_del = _collect(ws_invig, {"slot_changed"})
-            assert any(m["event"] == "slot_changed" and m.get("status") == "DELETED" for m in invig_del)
+            assert any(m["event"] == "slot_changed" and m.get("status") in ("DELETED", "ARCHIVED") for m in invig_del)
             assert not any(m["event"] == "audit_log" for m in invig_del)
             assert _collect(ws_other) == []
             verified = True

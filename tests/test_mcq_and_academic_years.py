@@ -38,7 +38,7 @@ def test_lab_slot_viva_pause_conditional():
     """Verify that LAB slots allow disabling viva pause and conditionally enforce passwords."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
 
@@ -79,7 +79,7 @@ def test_mcq_slot_creation_and_jumbling():
     """Verify MCQ slot creation, deterministic anti-cheating question and option jumbling, and absence of answer keys."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
     lab_id = f"TEST-MCQ-{int(time.time())}"
@@ -176,7 +176,7 @@ def test_mcq_auto_grading_and_negative_marking():
     """Verify that student MCQ responses are auto-graded correctly with negative marking deductions."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
     lab_id = f"TEST-GRADE-{int(time.time())}"
@@ -251,7 +251,7 @@ def test_student_state_exposes_mcq_and_viva_flags():
     """Verify that student_state payload correctly communicates exam_type and viva pause allowances."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
     lab_id = f"TEST-STATE-{int(time.time())}"
@@ -284,7 +284,7 @@ def test_viva_endpoint_rejections_for_mcq_and_disabled_slots():
     """Verify that student /api/student/viva endpoint rejects MCQ exams and LAB exams with allow_viva_pause=False."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
 
@@ -357,26 +357,16 @@ def test_viva_endpoint_rejections_for_mcq_and_disabled_slots():
 
 
 def test_faculty_system_metrics_endpoint(client, fac):
-    """Verify that /api/faculty/system returns real-time metrics, db health, and academic years."""
+    """Verify tenant /api/faculty/system is restricted (403) while platform diagnostics live at /api/platform/health."""
     r_sys = client.get("/api/faculty/system", headers=fac)
-    assert r_sys.status_code == 200
-    data = r_sys.json()
-    assert "metrics" in data
-    m = data["metrics"]
-    assert "cpu_percent" in m
-    assert "memory" in m
-    assert "disk" in m
-    assert "database_status" in data
-    assert "db_latency_ms" in data
-    assert "years" in data
-    assert "5th Year" not in data["years"]
+    assert r_sys.status_code == 403
 
 
 def test_mcq_paper_api_leak_protection_and_set_expansion(client, fac):
     """Verify that student /api/student/paper protects answer keys and expanding sets populates MCQ templates."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
     mcq_slot = service.create_slot(
@@ -473,7 +463,7 @@ def test_faculty_cand_pause_gating(client, fac):
     """Verify that faculty /api/faculty/slots/{slot_id}/candidates/{roll}/pause rejects MCQ and disabled slots."""
     admin_actor = {
         "email": SUPER_ADMIN_EMAIL,
-        "role": "SUPER_ADMIN",
+        "role": "ADMIN",
         "full_name": "Super Admin",
     }
     mcq_slot = service.create_slot(

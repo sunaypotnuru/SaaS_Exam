@@ -456,11 +456,12 @@ def test_concluded_exam_live_proctoring_actions_banned(client):
     from security import sign_token
 
     email = "prof_concluded@universalai.in"
-    actor = {"email": email, "role": "FACULTY", "full_name": "Prof Concluded"}
-    _faculty_cache[email] = (
+    actor = {"email": email, "role": "FACULTY", "full_name": "Prof Concluded", "tenant_id": "tenant-default"}
+    _faculty_cache[("tenant-default", email)] = (
         time.time(),
         {
             "email": email,
+            "tenant_id": "tenant-default",
             "full_name": "Prof Concluded",
             "role": "FACULTY",
             "is_active": True,
@@ -468,7 +469,7 @@ def test_concluded_exam_live_proctoring_actions_banned(client):
             "department": "CS",
         },
     )
-    token = sign_token("faculty", {"email": email, "tv": 1}, 86400)
+    token = sign_token("faculty", {"email": email, "tid": "tenant-default", "tv": 1}, 86400)
     auth_headers = {"Authorization": f"Bearer {token}"}
 
     slot_data = {

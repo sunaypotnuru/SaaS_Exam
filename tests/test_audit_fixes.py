@@ -150,8 +150,8 @@ def test_sqlite_update_conflict_raises_conflict_error(tmp_path):
     db.insert(
         "academic_subjects",
         [
-            {"id": "sub1", "subject_code": "CS101", "subject_name": "CS 1"},
-            {"id": "sub2", "subject_code": "CS102", "subject_name": "CS 2"},
+            {"id": "sub1", "tenant_id": "tenant-default", "subject_code": "CS101", "subject_name": "CS 1"},
+            {"id": "sub2", "tenant_id": "tenant-default", "subject_code": "CS102", "subject_name": "CS 2"},
         ],
     )
     with pytest.raises(ConflictError):

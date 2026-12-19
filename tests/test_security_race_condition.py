@@ -55,7 +55,7 @@ def test_slot_and_cand():
             "duration_mins": 60,
             "num_sets": 1,
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
 
     cand = service.add_candidate(
@@ -66,7 +66,7 @@ def test_slot_and_cand():
             "password": "race-password",
             "assigned_set": "SET_A",
         },
-        {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"},
+        {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
 
     slot = service.launch_slot(
