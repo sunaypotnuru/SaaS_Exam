@@ -2293,8 +2293,13 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
                     return True, "College Administrator"
                 name = u.get("full_name") or u.get("email") or "Faculty"
                 return True, f"{role} ({name})"
-        if not admin_rotated and SUPER_ADMIN_PASSWORD and _hmac.compare_digest(
-            pw.encode("utf-8"), SUPER_ADMIN_PASSWORD.encode("utf-8")
+        if (
+            not admin_rotated
+            and slot_tid == "tenant-default"
+            and SUPER_ADMIN_PASSWORD
+            and _hmac.compare_digest(
+                pw.encode("utf-8"), SUPER_ADMIN_PASSWORD.encode("utf-8")
+            )
         ):
             return True, "College Administrator"
     except Exception:
@@ -2565,6 +2570,7 @@ def student_in_person_unlock(
         "role": "IN_PERSON_OVERRIDE",
         "full_name": actor_desc or "In-Person Invigilator",
         "email": "in-person@invigilator",
+        "_in_person_unlock": True,
     }
     unlocked_cand = service.set_lock(
         ctx.slot["id"],

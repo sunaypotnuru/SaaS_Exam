@@ -7527,7 +7527,13 @@ th{{background:#f1f5f9;}}
         reason: str = "",
     ) -> Dict[str, Any]:
         slot = self.require_slot(slot_id)
-        self._assert_actor_slot_access(slot, actor)
+        if not (
+            not locked
+            and actor
+            and actor.get("role") == "IN_PERSON_OVERRIDE"
+            and actor.get("_in_person_unlock") is True
+        ):
+            self._assert_actor_slot_access(slot, actor)
         clean_roll = (roll or "").strip().upper()
         with self.lock_for(slot["id"], clean_roll):
             cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
