@@ -32,6 +32,7 @@ from database import ConflictError, repo, utcnow
 from entitlements import (
     ENTITLEMENT_CATALOG,
     ENTITLEMENT_PRESETS,
+    ENTITLEMENT_RUNTIME_NOTES,
     PROFILE_FIELDS,
     default_entitlements_all_enabled,
     effective_tenant_status,
@@ -276,6 +277,35 @@ def get_entitlements_catalog(user=Depends(_platform_guard)):
     return {
         "modules": ENTITLEMENT_CATALOG,
         "presets": ENTITLEMENT_PRESETS,
+        "runtime_notes": ENTITLEMENT_RUNTIME_NOTES,
+    }
+
+
+@router.get("/metrics")
+def platform_metrics(user=Depends(_platform_guard)):
+    """Aggregate platform observability metrics (NO emails, roll numbers, or secrets)."""
+    from main_state import get_http_metrics_snapshot
+    ws_counts = hub.connection_counts()
+    sandbox_snap = sandbox.tenant_concurrency_snapshot()
+    # Active candidate counts grouped strictly by tenant_id (zero PII)
+    tenants = repo.select("tenants", columns="id,slug,status", order=[("slug", False)])
+    per_tenant: List[Dict[str, Any]] = []
+    for t in tenants:
+        tid = t["id"]
+        per_tenant.append({
+            "tenant_id": tid,
+            "slug": t.get("slug") or "",
+            "status": t.get("status") or "ACTIVE",
+            "active_candidates": repo.count("candidates", {"tenant_id": tid, "status": "ACTIVE"}),
+            "active_runs": sandbox_snap["active_runs_by_tenant"].get(tid, 0),
+            "active_interactive": sandbox_snap["active_interactive_by_tenant"].get(tid, 0),
+        })
+    return {
+        "http": get_http_metrics_snapshot(),
+        "websockets": ws_counts,
+        "dropped_events": hub.dropped_events,
+        "tenants": per_tenant,
+        "time": utcnow(),
     }
 
 
@@ -879,6 +909,130 @@ def platform_billing_summary(
         "total_inr": round((tot_base + tot_gst) / 100.0, 2),
         "tenants": items,
     }
+
+
+# -----------------------------------------------------------------------------
+# GST Invoices (DRAFT -> ISSUED -> PAID / VOID; DELETE permanently blocked)
+# -----------------------------------------------------------------------------
+class InvoiceCreateReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    semester_code: Optional[str] = None
+    due_date: str = ""
+    notes: str = ""
+    financial_year: Optional[str] = None
+
+
+class InvoicePaidReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_reference: str = ""
+
+
+class InvoiceVoidReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    void_reason: str
+
+
+@router.get("/tenants/{tenant_id}/invoices")
+def list_platform_tenant_invoices(tenant_id: str, user=Depends(_platform_guard)):
+    if not get_tenant_by_id(tenant_id):
+        raise HTTPException(404, "Tenant not found.")
+    from invoice_service import list_tenant_invoices
+    return {"invoices": list_tenant_invoices(tenant_id)}
+
+
+@router.post("/tenants/{tenant_id}/invoices", status_code=201)
+def create_platform_tenant_invoice(
+    tenant_id: str, req: InvoiceCreateReq, user=Depends(_platform_guard)
+):
+    from invoice_service import generate_draft_invoice
+    try:
+        inv = generate_draft_invoice(
+            tenant_id,
+            req.semester_code,
+            user["email"],
+            due_date=req.due_date,
+            notes=req.notes,
+            financial_year=req.financial_year,
+        )
+    except ValueError as exc:
+        raise HTTPException(404 if "not found" in str(exc).lower() else 400, str(exc))
+    from exam_service import service
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "INVOICE_DRAFT_CREATED",
+        "",
+        inv["id"],
+        {"tenant_id": tenant_id, "invoice_number": inv["invoice_number"], "total_amount_paise": inv["total_amount_paise"]},
+    )
+    return {"invoice": inv}
+
+
+@router.post("/invoices/{invoice_id}/issue")
+def issue_platform_invoice(invoice_id: str, user=Depends(_platform_guard)):
+    from invoice_service import transition_invoice
+    try:
+        inv = transition_invoice(invoice_id, "ISSUED")
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    from exam_service import service
+    service.audit(
+        user["email"], "SUPER_ADMIN", "INVOICE_ISSUED", "", inv["id"],
+        {"tenant_id": inv["tenant_id"], "invoice_number": inv["invoice_number"]},
+    )
+    return {"invoice": inv}
+
+
+@router.post("/invoices/{invoice_id}/mark-paid")
+def mark_paid_platform_invoice(
+    invoice_id: str, req: InvoicePaidReq, user=Depends(_platform_guard)
+):
+    from invoice_service import transition_invoice
+    try:
+        inv = transition_invoice(invoice_id, "PAID", payment_reference=req.payment_reference)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    from exam_service import service
+    service.audit(
+        user["email"], "SUPER_ADMIN", "INVOICE_MARKED_PAID", "", inv["id"],
+        {"tenant_id": inv["tenant_id"], "invoice_number": inv["invoice_number"], "payment_reference": req.payment_reference},
+    )
+    return {"invoice": inv}
+
+
+@router.post("/invoices/{invoice_id}/void")
+def void_platform_invoice(
+    invoice_id: str, req: InvoiceVoidReq, user=Depends(_platform_guard)
+):
+    from invoice_service import transition_invoice
+    try:
+        inv = transition_invoice(invoice_id, "VOID", void_reason=req.void_reason)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    from exam_service import service
+    service.audit(
+        user["email"], "SUPER_ADMIN", "INVOICE_VOIDED", "", inv["id"],
+        {"tenant_id": inv["tenant_id"], "invoice_number": inv["invoice_number"], "void_reason": req.void_reason},
+    )
+    return {"invoice": inv}
+
+
+@router.get("/invoices/{invoice_id}/print")
+def print_platform_invoice(invoice_id: str, user=Depends(_platform_guard)):
+    from invoice_service import get_invoice, render_invoice_html
+    inv = get_invoice(invoice_id)
+    if not inv:
+        raise HTTPException(404, "Invoice not found.")
+    return Response(
+        content=render_invoice_html(inv),
+        media_type="text/html; charset=utf-8",
+    )
 
 
 @router.get("/audit")

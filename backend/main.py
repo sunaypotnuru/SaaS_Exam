@@ -72,6 +72,7 @@ from config import (
     DATA_DIR,
     FACULTY_TOKEN_HOURS,
     HEARTBEAT_TIMEOUT_SECONDS,
+    LOG_FORMAT,
     MAX_CSV_ROWS_PER_UPLOAD,
     MAX_CSV_UPLOAD_BYTES,
     MAX_EXPORT_JOBS_PER_TENANT,
@@ -128,7 +129,7 @@ from exam_service import (
     set_codes,
     validate_profile_pic_b64,
 )
-from main_state import BOOT_TIME, presence
+from main_state import BOOT_TIME, presence, record_http_metric
 from security import (
     AccountLockout,
     RateLimiter,
@@ -399,9 +400,30 @@ async def request_timing_middleware(request: Request, call_next):
     try:
         response = await call_next(request)
         duration = time.monotonic() - start_time
+        duration_ms = round(duration * 1000.0, 2)
+        record_http_metric(response.status_code, duration_ms)
 
-        # Log based on response status and duration
-        if duration > 5.0:
+        if LOG_FORMAT == "json":
+            _log_payload = {
+                "ts": utcnow(),
+                "level": "ERROR" if response.status_code >= 500 else ("WARNING" if (duration > 5.0 or response.status_code >= 400) else "INFO"),
+                "event": "http_request",
+                "request_id": request_id,
+                "method": method,
+                "path": path,
+                "status_code": response.status_code,
+                "duration_ms": duration_ms,
+                "tenant_id": res_tid or None,
+                "is_platform": res_is_platform,
+                "actor_role": getattr(request.state, "actor_role", None),
+            }
+            if response.status_code >= 500:
+                logger.error(json.dumps(_log_payload))
+            elif duration > 5.0 or response.status_code >= 400:
+                logger.warning(json.dumps(_log_payload))
+            else:
+                logger.debug(json.dumps(_log_payload))
+        elif duration > 5.0:
             logger.warning(
                 f"[REQ {request_id}] SLOW: {method} {path} - {response.status_code} in {duration:.3f}s"
             )
@@ -5422,6 +5444,27 @@ def faculty_billing_ledger(semester_code: Optional[str] = None, user=Depends(sup
     return compute_billing_summary(eff_tid, semester_code=semester_code)
 
 
+@app.get("/api/faculty/billing/invoices")
+def faculty_billing_invoices(user=Depends(super_admin)):
+    eff_tid = effective_tenant_id()
+    if not eff_tid:
+        raise HTTPException(400, "No active institution selected.")
+    from invoice_service import list_tenant_invoices
+    return {"invoices": list_tenant_invoices(eff_tid)}
+
+
+@app.get("/api/faculty/billing/invoices/{invoice_id}/print")
+def faculty_print_invoice(invoice_id: str, user=Depends(super_admin)):
+    eff_tid = effective_tenant_id()
+    if not eff_tid:
+        raise HTTPException(400, "No active institution selected.")
+    from invoice_service import get_invoice, render_invoice_html
+    inv = get_invoice(invoice_id)
+    if not inv or str(inv.get("tenant_id") or "") != eff_tid:
+        raise HTTPException(404, "Invoice not found.")
+    return Response(content=render_invoice_html(inv), media_type="text/html; charset=utf-8")
+
+
 @app.get("/api/faculty/institution")
 def faculty_get_institution(user=Depends(super_admin)):
     """Safe read-only institutional profile + licensed modules for College ADMIN (excludes internal_notes!)."""
@@ -5438,11 +5481,13 @@ def faculty_get_entitlements(user=Depends(faculty_auth)):
     tenant = get_tenant_by_id(eff_tid)
     if not tenant:
         raise HTTPException(404, "Institution not found.")
+    from entitlements import ENTITLEMENT_RUNTIME_NOTES
     return {
         "tenant_id": eff_tid,
         "effective_status": effective_tenant_status(tenant),
         "entitlements": parse_entitlements(tenant.get("entitlements"), default_if_empty=True),
         "modules": ENTITLEMENT_CATALOG,
+        "runtime_notes": ENTITLEMENT_RUNTIME_NOTES,
     }
 
 

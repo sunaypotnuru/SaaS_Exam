@@ -82,6 +82,13 @@ class EventHub:
         with self._lock:
             return len(self._students.get(key, ()))
 
+    def connection_counts(self) -> Dict[str, int]:
+        """Return aggregate active WebSocket counts (no PII)."""
+        with self._lock:
+            fac = len(self._faculty)
+            stu = sum(len(s) for s in self._students.values())
+        return {"faculty_ws": fac, "student_ws": stu, "total_ws": fac + stu}
+
     # ---- publishing -------------------------------------------------------------
     def _put(self, sub: _Subscriber, msg: Dict[str, Any]) -> None:
         try:

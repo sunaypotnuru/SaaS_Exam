@@ -219,3 +219,40 @@ class Presence:
 
 
 presence = Presence()
+
+
+# -----------------------------------------------------------------------------
+# Aggregate in-process HTTP metrics (zero PII / tokens / emails)
+# -----------------------------------------------------------------------------
+_http_metrics_lock = threading.Lock()
+_http_requests_total = 0
+_http_errors_4xx = 0
+_http_errors_5xx = 0
+_http_latency_ms_sum = 0.0
+_http_latency_ms_max = 0.0
+
+
+def record_http_metric(status_code: int, duration_ms: float) -> None:
+    global _http_requests_total, _http_errors_4xx, _http_errors_5xx
+    global _http_latency_ms_sum, _http_latency_ms_max
+    with _http_metrics_lock:
+        _http_requests_total += 1
+        if 400 <= status_code < 500:
+            _http_errors_4xx += 1
+        elif status_code >= 500:
+            _http_errors_5xx += 1
+        _http_latency_ms_sum += duration_ms
+        if duration_ms > _http_latency_ms_max:
+            _http_latency_ms_max = duration_ms
+
+
+def get_http_metrics_snapshot() -> Dict[str, Any]:
+    with _http_metrics_lock:
+        total = _http_requests_total
+        return {
+            "requests_total": total,
+            "errors_4xx": _http_errors_4xx,
+            "errors_5xx": _http_errors_5xx,
+            "latency_ms_avg": round(_http_latency_ms_sum / total, 2) if total else 0.0,
+            "latency_ms_max": round(_http_latency_ms_max, 2),
+        }
