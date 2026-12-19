@@ -46,11 +46,56 @@ CREATE TABLE IF NOT EXISTS public.tenants (
     active_semester_code TEXT NOT NULL DEFAULT '2026-ODD',
     is_sandbox           BOOLEAN NOT NULL DEFAULT FALSE,
     custom_domain        TEXT UNIQUE,
+    -- Institutional Onboarding & Reference Profile (no personal gov IDs)
+    legal_name                  TEXT NOT NULL DEFAULT '',
+    institution_type            TEXT NOT NULL DEFAULT '' CHECK (institution_type IN ('', 'UNIVERSITY', 'AUTONOMOUS_COLLEGE', 'AFFILIATED_COLLEGE', 'INSTITUTE', 'COACHING', 'OTHER')),
+    affiliation_body            TEXT NOT NULL DEFAULT '',
+    affiliation_code            TEXT NOT NULL DEFAULT '',
+    website_url                 TEXT NOT NULL DEFAULT '',
+    address_line1               TEXT NOT NULL DEFAULT '',
+    address_line2               TEXT NOT NULL DEFAULT '',
+    city                        TEXT NOT NULL DEFAULT '',
+    district                    TEXT NOT NULL DEFAULT '',
+    state                       TEXT NOT NULL DEFAULT '',
+    state_code                  TEXT NOT NULL DEFAULT '',
+    postal_code                 TEXT NOT NULL DEFAULT '',
+    country                     TEXT NOT NULL DEFAULT 'India',
+    primary_contact_name        TEXT NOT NULL DEFAULT '',
+    primary_contact_designation TEXT NOT NULL DEFAULT '',
+    primary_contact_email       TEXT NOT NULL DEFAULT '',
+    primary_contact_phone       TEXT NOT NULL DEFAULT '',
+    tech_contact_name           TEXT NOT NULL DEFAULT '',
+    tech_contact_email          TEXT NOT NULL DEFAULT '',
+    tech_contact_phone          TEXT NOT NULL DEFAULT '',
+    billing_contact_name        TEXT NOT NULL DEFAULT '',
+    billing_contact_email       TEXT NOT NULL DEFAULT '',
+    billing_contact_phone       TEXT NOT NULL DEFAULT '',
+    billing_same_as_address     BOOLEAN NOT NULL DEFAULT TRUE,
+    billing_address             TEXT NOT NULL DEFAULT '',
+    gstin                       TEXT NOT NULL DEFAULT '',
+    pan                         TEXT NOT NULL DEFAULT '',
+    tan                         TEXT NOT NULL DEFAULT '',
+    mou_reference               TEXT NOT NULL DEFAULT '',
+    contract_start_date         TEXT NOT NULL DEFAULT '',
+    contract_end_date           TEXT NOT NULL DEFAULT '',
+    auto_expire_to_read_only    BOOLEAN NOT NULL DEFAULT FALSE,
+    onboarding_status           TEXT NOT NULL DEFAULT 'LIVE' CHECK (onboarding_status IN ('PENDING_REVIEW', 'APPROVED', 'LIVE', 'SUSPENDED', 'CHURNED')),
+    approved_by                 TEXT NOT NULL DEFAULT '',
+    approved_at                 TIMESTAMPTZ,
+    internal_notes              TEXT NOT NULL DEFAULT '',
+    max_students                INTEGER CHECK (max_students IS NULL OR max_students >= 0),
+    max_faculty                 INTEGER CHECK (max_faculty IS NULL OR max_faculty >= 0),
+    max_concurrent_candidates   INTEGER CHECK (max_concurrent_candidates IS NULL OR max_concurrent_candidates >= 0),
+    max_storage_mb              INTEGER CHECK (max_storage_mb IS NULL OR max_storage_mb >= 0),
+    entitlements                JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_tenants_slug ON public.tenants(slug);
 CREATE INDEX IF NOT EXISTS idx_tenants_status ON public.tenants(status);
+CREATE INDEX IF NOT EXISTS idx_tenants_onboarding_status ON public.tenants(onboarding_status);
+CREATE INDEX IF NOT EXISTS idx_tenants_gstin ON public.tenants(gstin) WHERE gstin <> '';
+CREATE INDEX IF NOT EXISTS idx_tenants_contract_end ON public.tenants(contract_end_date) WHERE contract_end_date <> '';
 
 -- -----------------------------------------------------------------------------
 -- Per-tenant settings (college-editable academic config & faculty avatars)
