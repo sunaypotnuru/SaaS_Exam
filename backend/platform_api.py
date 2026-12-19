@@ -42,6 +42,7 @@ from entitlements import (
 )
 from events import hub
 from main_state import presence
+import polyglot_sandbox as sandbox
 from security import hash_password
 from tenant_context import (
     ALLOWED_PLAN_TYPES,
@@ -56,6 +57,7 @@ from tenant_context import (
 )
 
 APP_VER = "2.0.0"
+BOOT_TIME = time.time()
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
 
@@ -263,6 +265,8 @@ def platform_health(user=Depends(_platform_guard)):
         "tenants_count": repo.count("tenants"),
         "active_slots_count": repo.count("exam_slots", {"status": "LAUNCHED"}),
         "entitlement_modules_count": len(ENTITLEMENT_CATALOG),
+        "uptime_seconds": max(0, int(now_ts - BOOT_TIME)),
+        "languages": sandbox.available_languages(),
         "time": utcnow(),
     }
 
