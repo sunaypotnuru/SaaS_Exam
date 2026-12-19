@@ -469,7 +469,7 @@ function BillingSection() {
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
                 <div className="f-muted" style={{ fontSize: '.78rem' }}>Billable Students</div>
                 <div style={{ fontWeight: 750, fontSize: '1.1rem', marginTop: 4 }}>{used}{quota != null ? ` / ${quota}` : ''}</div>
-                <div style={{ fontSize: '.74rem', color: '#64748b' }}>₹{((s.unit_price_paise || 10000) / 100).toFixed(2)} + {((s.gst_rate_bps || 1800) / 100).toFixed(0)}% GST</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>₹{((s.unit_price_paise ?? 10000) / 100).toFixed(2)} + {((s.gst_rate_bps ?? 1800) / 100).toFixed(0)}% GST</div>
               </div>
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
                 <div className="f-muted" style={{ fontSize: '.78rem' }}>Base + GST</div>

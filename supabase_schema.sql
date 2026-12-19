@@ -454,6 +454,17 @@ CREATE TRIGGER trg_billing_ledger_no_delete
     FOR EACH ROW EXECUTE FUNCTION public.prevent_billing_ledger_mutation();
 
 -- -----------------------------------------------------------------------------
+-- Idempotent legacy column migrations (must run before aggregation views)
+-- -----------------------------------------------------------------------------
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64 TEXT;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64 TEXT;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at TIMESTAMPTZ;
+
+-- -----------------------------------------------------------------------------
 -- Aggregation views (security_invoker so caller RLS applies if non-service role)
 -- -----------------------------------------------------------------------------
 DROP VIEW IF EXISTS public.v_candidate_summary;

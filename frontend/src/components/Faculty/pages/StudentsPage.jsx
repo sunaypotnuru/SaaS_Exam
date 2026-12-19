@@ -647,7 +647,12 @@ export default function StudentsPage({ user }) {
                 type="button"
                 className="f-btn"
                 onClick={() => {
-                  const lines = ['Roll Number,Temporary Password', ...oneTimeCreds.map((c) => `"${String(c.roll_number).replace(/"/g, '""')}","${String(c.password).replace(/"/g, '""')}"`)];
+                  const esc = (v) => {
+                    let str = String(v ?? '');
+                    if (/^\s*[=+\-@\t\r]/.test(str)) str = "'" + str;
+                    return `"${str.replace(/"/g, '""')}"`;
+                  };
+                  const lines = ['Roll Number,Temporary Password', ...oneTimeCreds.map((c) => `${esc(c.roll_number)},${esc(c.password)}`)];
                   const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');

@@ -233,6 +233,15 @@ CREATE INDEX IF NOT EXISTS idx_billing_tenant_sem ON public.semester_billing_led
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_time ON public.audit_log(tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_support_view ON public.audit_log(support_view_tenant_id, created_at DESC);
 
+-- 6b. Ensure legacy columns referenced by views exist on older single-tenant DBs
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64 TEXT;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64 TEXT;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at TIMESTAMPTZ;
+ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at TIMESTAMPTZ;
+
 -- 7. Views
 DROP VIEW IF EXISTS public.v_candidate_summary;
 DROP VIEW IF EXISTS public.v_slot_overview;
