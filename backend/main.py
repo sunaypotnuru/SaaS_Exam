@@ -2732,15 +2732,25 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     )
     service.assert_can_work(fresh_slot, fresh_cand, "reset database")
     dialect = fresh_slot.get("sql_dialect", "mysql")
+    slot_tid = str(fresh_slot.get("tenant_id") or "")
     try:
         sql_engines.reset(
             dialect,
             fresh_slot["id"],
             fresh_cand["roll_number"],
-            sandbox.workspace_dir(fresh_slot["id"], fresh_cand["roll_number"]),
+            sandbox.workspace_dir(fresh_slot["id"], fresh_cand["roll_number"], tenant_id=slot_tid),
+            tenant_id=slot_tid,
         )
     except Exception as exc:
         raise HTTPException(503, f"SQL lab engine unavailable: {exc}")
+    service.audit(
+        fresh_cand["roll_number"],
+        "STUDENT",
+        "SQL_WORKSPACE_RESET",
+        fresh_slot["id"],
+        fresh_cand["roll_number"],
+        {"dialect": dialect},
+    )
     service.log_event(
         fresh_slot,
         fresh_cand,
@@ -4968,15 +4978,22 @@ def faculty_me(user=Depends(faculty_auth)):
 def faculty_logout(user=Depends(faculty_auth)):
     email = str(user.get("email") or "").strip().lower()
     if email:
-        rows = repo.select("faculty_users", {"email": email}, limit=1)
+        user_tid = user.get("tenant_id")
+        if user_tid is None:
+            rows = [
+                r for r in repo.select("faculty_users", {"email": email}, limit=10)
+                if not r.get("tenant_id")
+            ]
+        else:
+            rows = repo.select("faculty_users", {"tenant_id": user_tid, "email": email}, limit=1)
         if rows:
             next_tv = int(rows[0].get("token_version") or 1) + 1
             repo.update(
                 "faculty_users",
                 {"token_version": next_tv, "updated_at": utcnow()},
-                {"email": email},
+                {"id": rows[0]["id"]},
             )
-            _invalidate_faculty_cache(email)
+            _invalidate_faculty_cache(email, tenant_id=user_tid)
     service.audit(email, user.get("role", "FACULTY"), "FACULTY_LOGOUT")
     return {"success": True}
 
@@ -5530,17 +5547,23 @@ def enroll(slot_id: str, req: EnrollReq, user=Depends(faculty_editor)):
     clean_rolls = [
         r.strip().upper() for r in (req.roll_numbers or []) if r and r.strip()
     ]
+    slot_tid = slot.get("tenant_id") or current_tenant_id()
     if clean_rolls:
         unique_rolls = list(dict.fromkeys(clean_rolls))
         total_matching = 0
         for i in range(0, len(unique_rolls), 200):
             chunk = unique_rolls[i : i + 200]
-            dir_rows = repo.select("academic_students", {"roll_number": chunk}, columns="roll_number")
+            dir_rows = repo.select(
+                "academic_students",
+                {"tenant_id": slot_tid, "roll_number": chunk},
+                columns="roll_number",
+            )
             total_matching += len(dir_rows)
     else:
-        where = directory_where(req.year, req.department)
+        where = dict(directory_where(req.year, req.department) or {})
+        where["tenant_id"] = slot_tid
         matching_students = repo.select(
-            "academic_students", where or None, columns="roll_number"
+            "academic_students", where, columns="roll_number"
         )
         total_matching = len(matching_students)
     existing_cands = repo.select(
@@ -5797,6 +5820,7 @@ def cand_warn(slot_id: str, roll: str, req: WarningIn, user=Depends(faculty_auth
     msg_id = f"w-{secrets.token_hex(6)}"
     msg_row = {
         "id": msg_id,
+        "tenant_id": slot.get("tenant_id") or current_tenant_id(),
         "slot_id": slot["id"],
         "roll_number": roll.upper(),
         "message": f"⚠️ OFFICIAL WARNING: {warn_text}",
@@ -6143,7 +6167,7 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
     try:
         stu_pic_rows = repo.select(
             "academic_students",
-            {"roll_number": cand["roll_number"]},
+            {"tenant_id": slot.get("tenant_id") or current_tenant_id(), "roll_number": cand["roll_number"]},
             columns="profile_pic_b64",
             limit=1,
         )
@@ -6280,6 +6304,14 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="run_candidate_code")
+    await run_in_threadpool(
+        service.audit,
+        user["email"],
+        user["role"],
+        "CANDIDATE_CODE_RUN",
+        slot["id"],
+        roll.upper(),
+    )
     cand = await run_in_threadpool(service.get_candidate, slot["id"], roll, True)
     if not cand:
         raise HTTPException(404, "Candidate not found in slot.")
@@ -6424,6 +6456,14 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="test_question_paper")
+    await run_in_threadpool(
+        service.audit,
+        user["email"],
+        user["role"],
+        "PAPER_TEST_RUN",
+        slot["id"],
+        set_code.upper(),
+    )
     qs = await run_in_threadpool(
         repo.select,
         "question_sets",
@@ -7100,7 +7140,14 @@ def _build_export_zip_file(slot_id: str) -> str:
                 ext = "sqlite" if dialect == "sqlite" else "sql"
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(sql_tasks))) as pool:
                     fut_map = {
-                        pool.submit(sql_engines.dump, dialect, sid, r, sandbox.workspace_dir(sid, r)): (aset, r)
+                        pool.submit(
+                        sql_engines.dump,
+                        dialect,
+                        sid,
+                        r,
+                        sandbox.workspace_dir(sid, r, tenant_id=slot.get("tenant_id") or ""),
+                        slot.get("tenant_id") or "",
+                    ): (aset, r)
                         for aset, r in sql_tasks
                     }
                     for fut in concurrent.futures.as_completed(fut_map):
@@ -8565,191 +8612,218 @@ def _monitor_tick(scan_deadlines: bool) -> None:
     slot_cands_cache: Dict[str, Dict[str, Dict[str, Any]]] = {}
     keys_snapshot = list(presence.keys())
     active_slot_ids = set()
-    for sid, _ in keys_snapshot:
-        sl = service.get_slot(sid, use_cache=True)
-        if sl and sl["status"] == "LAUNCHED":
-            active_slot_ids.add(sid)
+
+    def _split_presence_key(raw_sid: str) -> Tuple[str, str]:
+        s = str(raw_sid or "").strip()
+        if "|" in s:
+            t_part, s_part = s.split("|", 1)
+            return t_part, s_part
+        return "", s
+
+    for raw_sid, _ in keys_snapshot:
+        p_tid, s_id = _split_presence_key(raw_sid)
+        toks = set_request_context(tenant_id=p_tid) if p_tid else None
+        try:
+            sl = service.get_slot(s_id, use_cache=True)
+            if sl and sl["status"] == "LAUNCHED":
+                active_slot_ids.add((p_tid or sl.get("tenant_id") or "", s_id))
+        finally:
+            if toks is not None:
+                reset_request_context(toks)
     _monitor_cols = (
         "id,slot_id,roll_number,full_name,assigned_set,status,is_paused,"
         "pause_started_at,paused_total_secs,extra_mins,start_time,end_time,"
         "is_locked,lock_reason,violation_points,strike_reset_at,agent_info,"
         "active_session_id,last_seen_at,agent_last_seen_at"
     )
-    for sid in active_slot_ids:
+    for _p_tid, s_id in active_slot_ids:
         try:
             cands_list = repo.select(
-                "candidates", {"slot_id": sid}, limit=10000, columns=_monitor_cols
+                "candidates", {"slot_id": s_id}, limit=10000, columns=_monitor_cols
             )
-            slot_cands_cache[sid] = {
+            slot_cands_cache[s_id] = {
                 str(c.get("roll_number") or "").upper(): c for c in cands_list
             }
         except Exception:
-            slot_cands_cache[sid] = {}
+            slot_cands_cache[s_id] = {}
 
     for key in keys_snapshot:
-        slot_id, roll = key
-        slot = service.get_slot(slot_id, use_cache=True)
-        if not slot or slot["status"] != "LAUNCHED":
-            if not slot or slot["status"] in ("COMPLETED", "ARCHIVED", "DELETED"):
-                presence.clear_slot(slot_id)
-            continue
-        cand = (slot_cands_cache.get(slot_id) or {}).get(roll.upper())
-        if cand is None:
-            cand = service.get_candidate(slot_id, roll, fresh=True)
-        cand_info = (
-            cand.get("agent_info")
-            if cand and isinstance(cand.get("agent_info"), dict)
-            else {}
-        )
-        is_cand_evac = presence.is_evacuated(slot_id, roll) or bool(
-            cand_info.get("evacuated")
-        )
-        is_session_reset = bool(cand_info.get("session_reset"))
-        _ended_statuses = (
-            "SUBMITTED",
-            "COMPLETED",
-            "FORCE_SUBMITTED",
-            "FINISHED",
-            "EVALUATED",
-            "GRADED",
-            "ABSENT",
-            "REMOVED",
-            "TERMINATED",
-            "EVICTED",
-            "DISQUALIFIED",
-        )
-        if (
-            not cand
-            or cand.get("status") in _ended_statuses
-            or is_cand_evac
-            or is_session_reset
-        ):
-            if (cand and cand.get("status") in _ended_statuses) or is_session_reset or is_cand_evac:
-                presence.clear_candidate(slot_id, roll)
-            continue
-        if cand.get("status") != "ACTIVE" or cand.get("is_paused"):
-            continue  # Candidate is still REGISTERED or paused for viva/inspection; do not penalise
-        p = presence.get(slot_id, roll)
-        fresh_cand_cached: Optional[Dict[str, Any]] = None
-        prev_b = presence.get_reported_browser(slot_id, roll, default=True)
-        started = parse_ts(cand.get("start_time"))
-        just_started = (
-            bool(started)
-            and (datetime.now(timezone.utc) - started).total_seconds()
-            < HEARTBEAT_TIMEOUT_SECONDS
-        )
-        if just_started and not p["browser_online"]:
-            continue  # the exam page is still opening its live connection; do not penalise
-        if p["browser_online"] != prev_b and not boot_grace:
-            if (
-                not p["browser_online"]
-                and p["browser_last_seen"]
-                and (time.time() - p["browser_last_seen"]) < HEARTBEAT_TIMEOUT_SECONDS
-            ):
+        raw_sid, roll = key
+        p_tid, slot_id = _split_presence_key(raw_sid)
+        toks = set_request_context(tenant_id=p_tid) if p_tid else None
+        try:
+            slot = service.get_slot(slot_id, use_cache=True)
+            if not slot or slot["status"] != "LAUNCHED":
+                if not slot or slot["status"] in ("COMPLETED", "ARCHIVED", "DELETED"):
+                    presence.clear_slot(slot_id)
                 continue
-            fresh_cand_cached = service.get_candidate(slot_id, roll, fresh=True)
-            if not fresh_cand_cached or fresh_cand_cached.get("status") in _ended_statuses:
-                presence.clear_candidate(slot_id, roll)
-                continue
-            if fresh_cand_cached.get("status") != "ACTIVE" or fresh_cand_cached.get("is_paused"):
-                continue
-            presence.set_reported_browser(slot_id, roll, p["browser_online"])
-            if not p["browser_online"]:
-                service.log_event(
-                    slot,
-                    cand,
-                    "HEARTBEAT_LOST",
-                    {
-                        "detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."
-                    },
-                    source="SERVER",
-                )
-            else:
-                service.log_event(
-                    slot,
-                    cand,
-                    "HEARTBEAT_RESTORED",
-                    {"detail": "Exam browser reconnected."},
-                    source="SERVER",
-                )
-            hub.publish_faculty(
-                "presence", slot_id, roll_number=roll, online=p["browser_online"]
+            cand = (slot_cands_cache.get(slot_id) or {}).get(roll.upper())
+            if cand is None:
+                cand = service.get_candidate(slot_id, roll, fresh=True)
+            cand_info = (
+                cand.get("agent_info")
+                if cand and isinstance(cand.get("agent_info"), dict)
+                else {}
             )
-        elif p["browser_online"]:
-            presence.set_reported_browser(slot_id, roll, True)
-        seen_agent = p["agent_last_seen"] is not None
-        if (
-            (slot.get("require_agent") or seen_agent)
-            and not boot_grace
-            and not is_cand_evac
-        ):
-            rep_a = presence.get_reported_agent(slot_id, roll)
-            if rep_a is None:
-                rep_a = p["agent_online"] if seen_agent else True
-                presence.set_reported_agent(slot_id, roll, rep_a)
-            if p["agent_online"] != rep_a:
-                fresh_cand_a = (
-                    fresh_cand_cached
-                    if fresh_cand_cached is not None
-                    else service.get_candidate(slot_id, roll, fresh=True)
-                )
-                if not fresh_cand_a or fresh_cand_a.get("status") in _ended_statuses:
+            is_cand_evac = presence.is_evacuated(slot_id, roll) or bool(
+                cand_info.get("evacuated")
+            )
+            is_session_reset = bool(cand_info.get("session_reset"))
+            _ended_statuses = (
+                "SUBMITTED",
+                "COMPLETED",
+                "FORCE_SUBMITTED",
+                "FINISHED",
+                "EVALUATED",
+                "GRADED",
+                "ABSENT",
+                "REMOVED",
+                "TERMINATED",
+                "EVICTED",
+                "DISQUALIFIED",
+            )
+            if (
+                not cand
+                or cand.get("status") in _ended_statuses
+                or is_cand_evac
+                or is_session_reset
+            ):
+                if (cand and cand.get("status") in _ended_statuses) or is_session_reset or is_cand_evac:
+                    presence.clear_candidate(slot_id, roll)
+                continue
+            if cand.get("status") != "ACTIVE" or cand.get("is_paused"):
+                continue  # Candidate is still REGISTERED or paused for viva/inspection; do not penalise
+            p = presence.get(slot_id, roll)
+            fresh_cand_cached: Optional[Dict[str, Any]] = None
+            prev_b = presence.get_reported_browser(slot_id, roll, default=True)
+            started = parse_ts(cand.get("start_time"))
+            just_started = (
+                bool(started)
+                and (datetime.now(timezone.utc) - started).total_seconds()
+                < HEARTBEAT_TIMEOUT_SECONDS
+            )
+            if just_started and not p["browser_online"]:
+                continue  # the exam page is still opening its live connection; do not penalise
+            if p["browser_online"] != prev_b and not boot_grace:
+                if (
+                    not p["browser_online"]
+                    and p["browser_last_seen"]
+                    and (time.time() - p["browser_last_seen"]) < HEARTBEAT_TIMEOUT_SECONDS
+                ):
+                    continue
+                fresh_cand_cached = service.get_candidate(slot_id, roll, fresh=True)
+                if not fresh_cand_cached or fresh_cand_cached.get("status") in _ended_statuses:
                     presence.clear_candidate(slot_id, roll)
                     continue
-                if fresh_cand_a.get("status") != "ACTIVE" or fresh_cand_a.get("is_paused"):
+                if fresh_cand_cached.get("status") != "ACTIVE" or fresh_cand_cached.get("is_paused"):
                     continue
-                presence.set_reported_agent(slot_id, roll, p["agent_online"])
-                if not p["agent_online"]:
-                    browser_still_alive = bool(p["browser_online"])
-                    if browser_still_alive:
-                        agent_off_details = {
-                            "detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed while exam browser remained active.",
-                            "browser_online": True,
-                        }
-                    else:
-                        agent_off_details = {
-                            "detail": f"Workstation offline (both browser and agent lost connection after {AGENT_TIMEOUT_SECONDS}s — network drop or sleep).",
-                            "browser_online": False,
-                            "simultaneous_disconnect": True,
-                        }
+                presence.set_reported_browser(slot_id, roll, p["browser_online"])
+                if not p["browser_online"]:
                     service.log_event(
                         slot,
                         cand,
-                        "AGENT_OFFLINE",
-                        agent_off_details,
+                        "HEARTBEAT_LOST",
+                        {
+                            "detail": f"No heartbeat for {HEARTBEAT_TIMEOUT_SECONDS}s (browser closed, crashed, or network cut)."
+                        },
                         source="SERVER",
                     )
-                    if slot.get("require_agent", REQUIRE_AGENT_DEFAULT):
-                        try:
-                            sandbox.terminate_candidate_sessions(slot_id, roll)
-                        except Exception:
-                            pass
-                    hub.send_student(slot_id, roll, "agent_status", online=False)
+                else:
+                    service.log_event(
+                        slot,
+                        cand,
+                        "HEARTBEAT_RESTORED",
+                        {"detail": "Exam browser reconnected."},
+                        source="SERVER",
+                    )
                 hub.publish_faculty(
-                    "presence",
-                    slot_id,
-                    roll_number=roll,
-                    agent_online=p["agent_online"],
+                    "presence", slot_id, tenant_id=p_tid or slot.get("tenant_id") or "", roll_number=roll, online=p["browser_online"]
                 )
+            elif p["browser_online"]:
+                presence.set_reported_browser(slot_id, roll, True)
+            seen_agent = p["agent_last_seen"] is not None
+            if (
+                (slot.get("require_agent") or seen_agent)
+                and not boot_grace
+                and not is_cand_evac
+            ):
+                rep_a = presence.get_reported_agent(slot_id, roll)
+                if rep_a is None:
+                    rep_a = p["agent_online"] if seen_agent else True
+                    presence.set_reported_agent(slot_id, roll, rep_a)
+                if p["agent_online"] != rep_a:
+                    fresh_cand_a = (
+                        fresh_cand_cached
+                        if fresh_cand_cached is not None
+                        else service.get_candidate(slot_id, roll, fresh=True)
+                    )
+                    if not fresh_cand_a or fresh_cand_a.get("status") in _ended_statuses:
+                        presence.clear_candidate(slot_id, roll)
+                        continue
+                    if fresh_cand_a.get("status") != "ACTIVE" or fresh_cand_a.get("is_paused"):
+                        continue
+                    presence.set_reported_agent(slot_id, roll, p["agent_online"])
+                    if not p["agent_online"]:
+                        browser_still_alive = bool(p["browser_online"])
+                        if browser_still_alive:
+                            agent_off_details = {
+                                "detail": f"No agent heartbeat for {AGENT_TIMEOUT_SECONDS}s — watchdog closed or killed while exam browser remained active.",
+                                "browser_online": True,
+                            }
+                        else:
+                            agent_off_details = {
+                                "detail": f"Workstation offline (both browser and agent lost connection after {AGENT_TIMEOUT_SECONDS}s — network drop or sleep).",
+                                "browser_online": False,
+                                "simultaneous_disconnect": True,
+                            }
+                        service.log_event(
+                            slot,
+                            cand,
+                            "AGENT_OFFLINE",
+                            agent_off_details,
+                            source="SERVER",
+                        )
+                        if slot.get("require_agent", REQUIRE_AGENT_DEFAULT):
+                            try:
+                                sandbox.terminate_candidate_sessions(slot_id, roll)
+                            except Exception:
+                                pass
+                        hub.send_student(slot_id, roll, "agent_status", online=False)
+                    hub.publish_faculty(
+                        "presence",
+                        slot_id,
+                        tenant_id=p_tid or slot.get("tenant_id") or "",
+                        roll_number=roll,
+                        agent_online=p["agent_online"],
+                    )
+        finally:
+            if toks is not None:
+                reset_request_context(toks)
     if scan_deadlines and live_slots:
         import concurrent.futures
 
         def _timeout_submit(sl: Dict[str, Any], c_row: Dict[str, Any]) -> None:
-            if sl.get("exam_type") == "MCQ":
-                service.submit_student_mcq_exam(
-                    sl["id"],
-                    c_row["roll_number"],
-                    mode="TIMEOUT",
-                    submitted_by="system-deadline",
-                )
-            else:
-                full_cand = service.get_candidate(sl["id"], c_row["roll_number"], fresh=True) or c_row
-                service.seal_submission(
-                    sl,
-                    full_cand,
-                    mode="TIMEOUT",
-                    submitted_by="system-deadline",
-                )
+            s_tid = str(sl.get("tenant_id") or "")
+            t_toks = set_request_context(tenant_id=s_tid) if s_tid else None
+            try:
+                if sl.get("exam_type") == "MCQ":
+                    service.submit_student_mcq_exam(
+                        sl["id"],
+                        c_row["roll_number"],
+                        mode="TIMEOUT",
+                        submitted_by="system-deadline",
+                    )
+                else:
+                    full_cand = service.get_candidate(sl["id"], c_row["roll_number"], fresh=True) or c_row
+                    service.seal_submission(
+                        sl,
+                        full_cand,
+                        mode="TIMEOUT",
+                        submitted_by="system-deadline",
+                    )
+            finally:
+                if t_toks is not None:
+                    reset_request_context(t_toks)
 
         for sid, slot in live_slots.items():
             active_cands = repo.select(

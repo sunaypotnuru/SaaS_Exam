@@ -62,6 +62,7 @@ from security import agent_key, hash_password, hmac_hex, verify_password
 from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
 from tenant_context import (
     _REQ_TENANT_ID as _REQ_TENANT_CTX,
+    check_seat_quota_available,
     current_support_tenant_id,
     current_tenant_id,
     effective_tenant_id,
@@ -70,6 +71,8 @@ from tenant_context import (
     invalidate_tenant_cache,
     is_platform_context,
     record_billable_student_if_needed,
+    reset_request_context,
+    set_request_context,
     validate_branding_patch,
 )
 
@@ -773,16 +776,19 @@ class ExamService:
                 return None
             return dict(acl)
 
-    def invalidate_student_pic_cache(self, rolls: Optional[Any] = None) -> None:
+    def invalidate_student_pic_cache(self, rolls: Optional[Any] = None, tenant_id: str = "") -> None:
         """Clear cached student avatars so profile photo edits propagate immediately."""
         with self._cache_lock:
             if rolls is None:
                 self._pic_cache.clear()
                 return
+            eff_tid = tenant_id or effective_tenant_id()
             for r in rolls:
                 clean = str(r or "").strip().upper()
                 if clean:
                     self._pic_cache.pop(clean, None)
+                    if eff_tid:
+                        self._pic_cache.pop(f"{eff_tid}|{clean}", None)
 
     # ------------------------------------------------------------------ utils
     def trigger_slot_audio_grace(
@@ -1527,7 +1533,9 @@ class ExamService:
 
         if clean.get("subject_id") and not clean.get("subject_name"):
             subj = repo.select(
-                "academic_subjects", {"id": clean["subject_id"]}, limit=1
+                "academic_subjects",
+                {"tenant_id": current_tenant_id(), "id": clean["subject_id"]},
+                limit=1,
             )
             if subj:
                 clean["subject_name"] = subj[0]["subject_name"]
@@ -1536,15 +1544,19 @@ class ExamService:
         tenant = get_tenant_by_id(eff_tid) or {}
         if tenant.get("status") == "READ_ONLY":
             raise ServiceError(403, "This institution is in READ_ONLY billing mode. New exam slots cannot be created.")
+        # Prevent billing bypass: ONLY platform SUPER_ADMIN (`tenant_id is None`) may mark slots as test or override semester_code
+        is_plat_sa = bool(actor and actor.get("role") == "SUPER_ADMIN" and actor.get("tenant_id") is None)
         now = utcnow()
         slot_id = _id("slot")
         row = {
             "id": slot_id,
             "tenant_id": eff_tid,
             "semester_code": str(
-                data.get("semester_code") or tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE
+                (data.get("semester_code") if is_plat_sa else None)
+                or tenant.get("active_semester_code")
+                or DEFAULT_SEMESTER_CODE
             ).strip().upper(),
-            "is_test": bool(data.get("is_test", False)),
+            "is_test": bool(data.get("is_test", False)) if is_plat_sa else False,
             "is_archived": False,
             "exam_lab_id": lab_id,
             "status": "DRAFT",
@@ -1850,9 +1862,17 @@ class ExamService:
         return updated_slot
 
     def launch_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
-        if actor and actor.get("role") not in ("FACULTY", "EXAM_DEPT", "ADMIN"):
+        is_auto_sys = bool(actor and actor.get("role") == "SYSTEM" and actor.get("_auto_scheduled"))
+        if actor and not is_auto_sys and actor.get("role") not in ("FACULTY", "EXAM_DEPT", "ADMIN"):
             raise ServiceError(403, "Invigilators cannot launch exam slots.")
         slot = self.require_slot(slot_id)
+        slot_tid = str(slot.get("tenant_id") or current_tenant_id())
+        tenant = get_tenant_by_id(slot_tid) or {}
+        if str(tenant.get("status") or "ACTIVE").upper() in ("READ_ONLY", "SUSPENDED"):
+            raise ServiceError(
+                403,
+                f"This institution is in {tenant.get('status')} mode. Launching exam slots is disabled.",
+            )
         with self.slot_lock_for(slot["id"]):
             slot = self.require_slot(slot["id"])
             self._assert_actor_slot_access(slot, actor, require_owner=True)
@@ -1936,6 +1956,11 @@ class ExamService:
             sid = slot["id"]
             stamp = f"{slot.get('updated_at') or ''}:{raw_sched}"
             owner_email = str(slot.get("created_by") or slot.get("faculty_email") or "system-scheduler").strip().lower()
+            slot_tid = str(slot.get("tenant_id") or "")
+            t_rec = get_tenant_by_id(slot_tid) if slot_tid else None
+            if t_rec and str(t_rec.get("status") or "ACTIVE").upper() in ("READ_ONLY", "SUSPENDED"):
+                continue
+            toks = set_request_context(tenant_id=slot_tid) if slot_tid else None
             try:
                 self.launch_slot(
                     sid,
@@ -1957,7 +1982,10 @@ class ExamService:
                         slot.get("exam_lab_id") or sid,
                         details={"reason": exc.detail, "scheduled_start": raw_sched},
                     )
-                    hub.publish_faculty("slot_changed", sid, auto_launch_blocked=exc.detail)
+                    hub.publish_faculty("slot_changed", sid, tenant_id=slot_tid, auto_launch_blocked=exc.detail)
+            finally:
+                if toks is not None:
+                    reset_request_context(toks)
         return launched_ids
 
     def complete_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
@@ -2184,9 +2212,10 @@ class ExamService:
             pass
 
         def _cleanup_sql():
+            slot_tid = str(slot.get("tenant_id") or "")
             for r in rolls:
                 try:
-                    sql_engines.drop_candidate_everywhere(slot["id"], r)
+                    sql_engines.drop_candidate_everywhere(slot["id"], r, tenant_id=slot_tid)
                 except Exception as exc:
                     print(f"[SQL CLEANUP WARNING] {slot['id']}/{r}: {exc}")
 
@@ -3612,6 +3641,8 @@ class ExamService:
             rows = [dict(r) for r in cached[1]] if not need_summary else _fetch_summary()
             telem_by_roll = cached_telem[1] if not need_telem else _fetch_telem()
 
+        slot_for_pic = self.get_slot(clean_sid, use_cache=True)
+        pic_tid = str((slot_for_pic or {}).get("tenant_id") or effective_tenant_id())
         pic_by_roll: Dict[str, str] = {}
         unique_rolls = list({str(r.get("roll_number") or "").strip().upper() for r in rows if r.get("roll_number")})
         if unique_rolls:
@@ -3619,7 +3650,8 @@ class ExamService:
             missing_rolls: List[str] = []
             with self._cache_lock:
                 for ur in unique_rolls:
-                    hit = self._pic_cache.get(ur)
+                    ck = f"{pic_tid}|{ur}"
+                    hit = self._pic_cache.get(ck)
                     if hit and (now_pic - hit[0]) < 60.0:
                         if hit[1]:
                             pic_by_roll[ur] = hit[1]
@@ -3630,7 +3662,7 @@ class ExamService:
                     fetched_pics: Dict[str, str] = {}
                     for i in range(0, len(missing_rolls), 200):
                         chunk = missing_rolls[i : i + 200]
-                        for s in repo.select("academic_students", {"roll_number": chunk}, columns="roll_number,profile_pic_b64"):
+                        for s in repo.select("academic_students", {"tenant_id": pic_tid, "roll_number": chunk}, columns="roll_number,profile_pic_b64"):
                             sr = str(s.get("roll_number") or "").strip().upper()
                             if sr:
                                 fetched_pics[sr] = s.get("profile_pic_b64") or ""
@@ -3640,7 +3672,7 @@ class ExamService:
                             self._pic_cache.clear()
                         for ur in missing_rolls:
                             val = fetched_pics.get(ur, "")
-                            self._pic_cache[ur] = (stamp, val)
+                            self._pic_cache[f"{pic_tid}|{ur}"] = (stamp, val)
                             if val:
                                 pic_by_roll[ur] = val
                 except Exception as pic_err:
@@ -3750,7 +3782,8 @@ class ExamService:
             raise ServiceError(400, str(exc))
         name = str(data.get("full_name") or "").strip()
         password = str(data.get("password") or "").strip()
-        directory = repo.select("academic_students", {"roll_number": roll}, limit=1)
+        slot_tid = str(slot.get("tenant_id") or effective_tenant_id())
+        directory = repo.select("academic_students", {"tenant_id": slot_tid, "roll_number": roll}, limit=1)
         if directory:
             name = name or directory[0]["full_name"]
             # Use password from directory if no new password provided
@@ -3823,6 +3856,7 @@ class ExamService:
         self._assert_actor_slot_access(slot, actor, require_owner=True, action_hint="enroll_candidates")
         if slot["status"] == "COMPLETED":
             raise ServiceError(409, "Exam is completed.")
+        slot_tid = str(slot.get("tenant_id") or effective_tenant_id())
         if rolls is not None:
             clean_rolls = [r.strip().upper() for r in rolls if r and r.strip()]
             if not clean_rolls:
@@ -3833,15 +3867,16 @@ class ExamService:
                 students.extend(
                     repo.select(
                         "academic_students",
-                        {"roll_number": chunk},
+                        {"tenant_id": slot_tid, "roll_number": chunk},
                         order=[("roll_number", False)],
                     )
                 )
         else:
-            where = directory_where(year, department)
+            where = dict(directory_where(year, department) or {})
+            where["tenant_id"] = slot_tid
             students = repo.select(
                 "academic_students",
-                where or None,
+                where,
                 order=[("roll_number", False)],
                 limit=10000,
             )
@@ -3926,15 +3961,16 @@ class ExamService:
 
         presence.clear_candidate(slot["id"], clean_roll)
         purge_workspace(slot["id"], clean_roll)
+        slot_tid = str(slot.get("tenant_id") or "")
         try:
             import shutil as _sh
-            snap_dir = snapshot_manager.get_snapshot_dir(slot["id"], clean_roll, create=False)
+            snap_dir = snapshot_manager.get_snapshot_dir(slot["id"], clean_roll, create=False, tenant_id=slot_tid)
             if snap_dir.exists():
                 _sh.rmtree(snap_dir, ignore_errors=True)
         except Exception:
             pass
         try:
-            sql_engines.drop_candidate_everywhere(slot["id"], clean_roll)
+            sql_engines.drop_candidate_everywhere(slot["id"], clean_roll, tenant_id=slot_tid)
         except Exception:
             pass
         self.audit(
@@ -4477,7 +4513,7 @@ class ExamService:
                 repo.update(
                     "academic_students",
                     {"last_login_at": utcnow(), "updated_at": utcnow()},
-                    {"roll_number": cand["roll_number"]},
+                    {"tenant_id": slot.get("tenant_id") or effective_tenant_id(), "roll_number": cand["roll_number"]},
                 )
             except Exception:
                 pass
@@ -4685,8 +4721,9 @@ class ExamService:
         }
 
     def list_student_portal_exams(self, roll_number: str) -> Dict[str, Any]:
+        eff_tid = effective_tenant_id()
         clean_roll = (roll_number or "").strip().upper()
-        stu_rows = repo.select("academic_students", {"roll_number": clean_roll}, limit=1)
+        stu_rows = repo.select("academic_students", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=1)
         stu_rec = stu_rows[0] if stu_rows else {}
         student_profile = {
             "roll_number": clean_roll,
@@ -4697,7 +4734,7 @@ class ExamService:
             "section": stu_rec.get("section") or "",
             "profile_pic_b64": stu_rec.get("profile_pic_b64") or "",
         }
-        cands = repo.select("candidates", {"roll_number": clean_roll})
+        cands = repo.select("candidates", {"tenant_id": eff_tid, "roll_number": clean_roll})
         if not cands:
             return {"student": student_profile, "live": [], "upcoming": [], "completed": []}
         slot_ids = list({str(c.get("slot_id") or "").strip() for c in cands if c.get("slot_id")})
@@ -4705,11 +4742,11 @@ class ExamService:
         if slot_ids:
             slot_where: Any = {"id": slot_ids[0]} if len(slot_ids) == 1 else [("id", "in", slot_ids)]
             slots_by_id = {
-                s["id"]: s for s in repo.select("exam_slots", slot_where) if s.get("id")
+                s["id"]: s for s in repo.select("exam_slots", slot_where) if s.get("id") and s.get("tenant_id") == eff_tid
             }
         subs_by_slot = {
             sub["slot_id"]: sub
-            for sub in repo.select("final_submissions", {"roll_number": clean_roll})
+            for sub in repo.select("final_submissions", {"tenant_id": eff_tid, "roll_number": clean_roll})
             if sub.get("slot_id")
         }
         live: List[Dict[str, Any]] = []
@@ -5066,7 +5103,11 @@ class ExamService:
                 403, "Marks and transcript have not been published by faculty yet."
             )
 
-        stu_rows = repo.select("academic_students", {"roll_number": clean_roll}, limit=1)
+        stu_rows = repo.select(
+            "academic_students",
+            {"tenant_id": slot.get("tenant_id") or effective_tenant_id(), "roll_number": clean_roll},
+            limit=1,
+        )
         stu_rec = stu_rows[0] if stu_rows else {}
         subs = repo.select(
             "final_submissions",
@@ -5470,11 +5511,12 @@ th{{background:#f1f5f9;}}
 </body></html>"""
 
     def get_student_portal_profile(self, roll_number: str) -> Dict[str, Any]:
+        eff_tid = effective_tenant_id()
         clean_roll = (roll_number or "").strip().upper()
-        stu_rows = repo.select("academic_students", {"roll_number": clean_roll}, limit=1)
+        stu_rows = repo.select("academic_students", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=1)
         stu = stu_rows[0] if stu_rows else {}
         if not stu:
-            cands = repo.select("candidates", {"roll_number": clean_roll}, limit=1)
+            cands = repo.select("candidates", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=1)
             cand = cands[0] if cands else {}
             return {
                 "roll_number": clean_roll,
@@ -5502,17 +5544,18 @@ th{{background:#f1f5f9;}}
         profile_pic_b64: Optional[str] = None,
         ip: str = "",
     ) -> Dict[str, Any]:
+        eff_tid = effective_tenant_id()
         clean_roll = (roll_number or "").strip().upper()
-        stu_rows = repo.select("academic_students", {"roll_number": clean_roll}, limit=1)
+        stu_rows = repo.select("academic_students", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=1)
         if not stu_rows:
             raise ServiceError(404, "Student directory profile not found.")
         upd: Dict[str, Any] = {"updated_at": utcnow()}
         if profile_pic_b64 is not None:
             upd["profile_pic_b64"] = validate_profile_pic_b64(profile_pic_b64)
-        repo.update("academic_students", upd, {"roll_number": clean_roll})
-        self.invalidate_student_pic_cache([clean_roll])
+        repo.update("academic_students", upd, {"tenant_id": eff_tid, "roll_number": clean_roll})
+        self.invalidate_student_pic_cache([clean_roll], tenant_id=eff_tid)
         try:
-            cand_slots = repo.select("candidates", {"roll_number": clean_roll}, columns="slot_id")
+            cand_slots = repo.select("candidates", {"tenant_id": eff_tid, "roll_number": clean_roll}, columns="slot_id")
             with self._cache_lock:
                 for cs in cand_slots:
                     sid = str(cs.get("slot_id") or "").strip()
@@ -5528,7 +5571,7 @@ th{{background:#f1f5f9;}}
             details={"has_photo": bool(upd.get("profile_pic_b64"))},
             ip=ip,
         )
-        hub.publish_faculty("directory_changed", roll_number=clean_roll)
+        hub.publish_faculty("directory_changed", tenant_id=eff_tid, roll_number=clean_roll)
         return self.get_student_portal_profile(clean_roll)
 
     def change_student_portal_password(
@@ -5538,6 +5581,7 @@ th{{background:#f1f5f9;}}
         new_password: str,
         ip: str = "",
     ) -> Dict[str, Any]:
+        eff_tid = effective_tenant_id()
         clean_roll = (roll_number or "").strip().upper()
         cur_pw = current_password or ""
         new_pw = (new_password or "").strip()
@@ -5548,9 +5592,9 @@ th{{background:#f1f5f9;}}
         if cur_pw == new_pw:
             raise ServiceError(400, "New password must differ from your current password.")
 
-        stu_rows = repo.select("academic_students", {"roll_number": clean_roll}, limit=1)
+        stu_rows = repo.select("academic_students", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=1)
         stu = stu_rows[0] if stu_rows else None
-        cands = repo.select("candidates", {"roll_number": clean_roll}, limit=200)
+        cands = repo.select("candidates", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=200)
 
         verified = False
         if stu and stu.get("password_hash") and verify_password(cur_pw, stu["password_hash"]):
@@ -5799,29 +5843,30 @@ th{{background:#f1f5f9;}}
         if not pwd:
             raise ServiceError(400, "Password is required.")
 
-        # 1. Search academic_students directory
+        # 1. Search academic_students directory (scoped to active tenant!)
+        eff_tid = effective_tenant_id()
         matched_student = None
         candidates_dir = repo.select(
-            "academic_students", {"roll_number": clean_uuid.upper()}, limit=1
+            "academic_students", {"tenant_id": eff_tid, "roll_number": clean_uuid.upper()}, limit=1
         )
         if candidates_dir:
             matched_student = candidates_dir[0]
         else:
-            byId = repo.select("academic_students", {"id": clean_uuid}, limit=1)
+            byId = repo.select("academic_students", {"tenant_id": eff_tid, "id": clean_uuid}, limit=1)
             if byId:
                 matched_student = byId[0]
             elif clean_email:
                 byEmail = repo.select(
-                    "academic_students", {"email": clean_email}, limit=1
+                    "academic_students", {"tenant_id": eff_tid, "email": clean_email}, limit=1
                 )
                 if byEmail:
                     matched_student = byEmail[0]
 
-        # 2. Check candidate tables as fallback if not in directory
+        # 2. Check candidate tables as fallback if not in directory (scoped to active tenant!)
         fallback_cands: List[Dict[str, Any]] = []
         if not matched_student:
             fallback_cands = repo.select(
-                "candidates", {"roll_number": clean_uuid.upper()}, limit=5
+                "candidates", {"tenant_id": eff_tid, "roll_number": clean_uuid.upper()}, limit=5
             )
         fallback_cand = fallback_cands[0] if fallback_cands else None
 
@@ -6025,6 +6070,11 @@ th{{background:#f1f5f9;}}
                         412,
                         "Prohibited applications are still closing on your workstation. Please wait a moment until cleanup completes.",
                     )
+            # Enforce SEAT_PACK quota BEFORE transitioning REGISTERED -> ACTIVE
+            eff_tid = slot.get("tenant_id") or current_tenant_id()
+            q_ok, q_msg = check_seat_quota_available(eff_tid, slot, fresh_cand)
+            if not q_ok:
+                raise ServiceError(402, q_msg)
             cand = self._update_candidate(
                 slot["id"],
                 fresh_cand["roll_number"],
@@ -6032,7 +6082,7 @@ th{{background:#f1f5f9;}}
             )
             # Immutable INR 100 + GST semester billing hook (idempotent, NO cascade delete)
             record_billable_student_if_needed(
-                slot.get("tenant_id") or current_tenant_id(),
+                eff_tid,
                 slot,
                 fresh_cand,
             )
@@ -6061,7 +6111,7 @@ th{{background:#f1f5f9;}}
         try:
             stu_rows = repo.select(
                 "academic_students",
-                {"roll_number": cand["roll_number"]},
+                {"tenant_id": slot.get("tenant_id") or effective_tenant_id(), "roll_number": cand["roll_number"]},
                 columns="email,profile_pic_b64",
                 limit=1,
             )
@@ -6450,7 +6500,7 @@ th{{background:#f1f5f9;}}
                 snaps.append(
                     {
                         "id": _id("s"),
-                        "tenant_id": effective_tenant_id(),
+                        "tenant_id": str((self.get_slot(slot_id, use_cache=True) or {}).get("tenant_id") or effective_tenant_id()),
                         "slot_id": slot_id,
                         "roll_number": roll,
                         "file_path": r["file_path"],
@@ -8575,7 +8625,8 @@ th{{background:#f1f5f9;}}
                             dialect,
                             slot["id"],
                             cand["roll_number"],
-                            sandbox.workspace_dir(slot["id"], cand["roll_number"]),
+                            sandbox.workspace_dir(slot["id"], cand["roll_number"], tenant_id=slot.get("tenant_id") or ""),
+                            tenant_id=slot.get("tenant_id") or "",
                         )
                     except Exception as sql_exc:
                         raise ServiceError(503, f"SQL evaluation sandbox unavailable: {sql_exc}") from sql_exc

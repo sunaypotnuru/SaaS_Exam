@@ -207,7 +207,7 @@ def strip_port(host_header: str) -> str:
     if raw.startswith("["):
         end = raw.find("]")
         return raw[: end + 1] if end != -1 else raw
-    return raw.split(":", 1)[0]
+    return raw.split(":", 1)[0].rstrip(".")
 
 
 def _is_ip_or_local(hostname: str) -> bool:
@@ -419,6 +419,53 @@ def format_public_branding(tenant: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 # -----------------------------------------------------------------------------
 # Immutable Semester Billing Ledger
 # -----------------------------------------------------------------------------
+def check_seat_quota_available(
+    tenant_id: str, slot: Dict[str, Any], cand: Dict[str, Any]
+) -> Tuple[bool, str]:
+    """
+    For SEAT_PACK tenants, verify a new billable student does not exceed seat_quota.
+    Already-billed students for (tenant_id, semester_code) and sandbox/test runs are always allowed.
+    """
+    if not tenant_id or slot.get("is_test"):
+        return True, ""
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant or tenant.get("is_sandbox"):
+        return True, ""
+    if str(tenant.get("plan_type") or "PAYG").upper() != "SEAT_PACK":
+        return True, ""
+    quota = tenant.get("seat_quota")
+    if quota is None:
+        return True, ""
+    try:
+        quota_int = int(quota)
+    except (TypeError, ValueError):
+        return True, ""
+    semester_code = str(
+        slot.get("semester_code") or tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE
+    ).strip().upper()
+    roll_norm = str(cand.get("roll_number") or "").strip().upper()
+    student_id = str(cand.get("student_id") or "").strip() or f"roll:{roll_norm}"
+    existing = repo.select(
+        "semester_billing_ledger",
+        {"tenant_id": tenant_id, "semester_code": semester_code, "student_id": student_id},
+        columns="id",
+        limit=1,
+    )
+    if existing:
+        return True, ""
+    used = repo.count(
+        "semester_billing_ledger",
+        {"tenant_id": tenant_id, "semester_code": semester_code},
+    )
+    if used >= quota_int:
+        return (
+            False,
+            f"Institution seat quota ({quota_int} students for {semester_code}) has been reached. "
+            "Contact the platform administrator to expand your SEAT_PACK quota.",
+        )
+    return True, ""
+
+
 def record_billable_student_if_needed(
     tenant_id: str, slot: Dict[str, Any], cand: Dict[str, Any]
 ) -> bool:

@@ -414,8 +414,9 @@ class SqlEngines:
         return conn
 
     # ------------------------------------------------------------------ provisioning
-    def provision(self, dialect: str, slot_id: str, roll: str) -> Dict[str, Any]:
-        key = (dialect, slot_id, roll.upper())
+    def provision(self, dialect: str, slot_id: str, roll: str, tenant_id: str = "") -> Dict[str, Any]:
+        clean_tid = (tenant_id or "").strip()
+        key = (dialect, clean_tid, slot_id, roll.upper()) if clean_tid else (dialect, slot_id, roll.upper())
         with self._lock:
             cached_prov = self._provisioned.get(key)
         if cached_prov is not None:
@@ -424,7 +425,7 @@ class SqlEngines:
             with self._lock:
                 if key in self._provisioned:
                     return self._provisioned[key]
-            db_name, user, password = _names(slot_id, roll)
+            db_name, user, password = _names(slot_id, roll, tenant_id=clean_tid)
 
             # CRITICAL-001 FIX: Validate identifiers before use
             if not _validate_identifier(db_name) or not _validate_identifier(user):
@@ -560,9 +561,10 @@ class SqlEngines:
             return creds
 
     def reset(
-        self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None
+        self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None, tenant_id: str = ""
     ) -> None:
-        db_name, user, _ = _names(slot_id, roll)
+        clean_tid = (tenant_id or "").strip()
+        db_name, user, _ = _names(slot_id, roll, tenant_id=clean_tid)
 
         # CRITICAL-001 FIX: Validate identifiers
         if not _validate_identifier(db_name) or not _validate_identifier(user):
@@ -570,7 +572,8 @@ class SqlEngines:
                 f"SQL identifier validation failed for slot={slot_id}, roll={roll}"
             )
 
-        with self._lock_for((dialect, slot_id, roll.upper())):
+        lock_key = (dialect, clean_tid, slot_id, roll.upper()) if clean_tid else (dialect, slot_id, roll.upper())
+        with self._lock_for(lock_key):
             if dialect == "mysql":
                 conn = self._mysql_admin()
                 try:
@@ -607,10 +610,10 @@ class SqlEngines:
             elif wdir is not None:
                 for ext in ("", "-wal", "-shm"):
                     (wdir / f"lab_workspace.sqlite{ext}").unlink(missing_ok=True)
-            self._provisioned.pop((dialect, slot_id, roll.upper()), None)
+            self._provisioned.pop(lock_key, None)
 
-    def _drop_single_candidate(self, slot_id: str, roll: str) -> None:
-        db_name, user, _ = _names(slot_id, roll)
+    def _drop_single_candidate(self, slot_id: str, roll: str, tenant_id: str = "") -> None:
+        db_name, user, _ = _names(slot_id, roll, tenant_id=tenant_id)
 
         # CRITICAL-001 FIX: Validate identifiers
         if not _validate_identifier(db_name) or not _validate_identifier(user):
@@ -646,12 +649,12 @@ class SqlEngines:
             except Exception as exc:
                 logger.warning(f"Cleanup warning for {roll}: {exc}")
 
-    def drop_candidate_everywhere(self, slot_id: str, roll: str) -> None:
-        self._drop_single_candidate(slot_id, roll)
+    def drop_candidate_everywhere(self, slot_id: str, roll: str, tenant_id: str = "") -> None:
+        self._drop_single_candidate(slot_id, roll, tenant_id=tenant_id)
         upper_roll = str(roll or "").upper()
         if upper_roll and not upper_roll.startswith(("EVAL_", "TEST_", "FACULTY_")):
             for prefix in ("EVAL_", "TEST_", "FACULTY_"):
-                self._drop_single_candidate(slot_id, f"{prefix}{roll}")
+                self._drop_single_candidate(slot_id, f"{prefix}{roll}", tenant_id=tenant_id)
 
     # ------------------------------------------------------------------ execution context
     def context(
@@ -788,9 +791,9 @@ class SqlEngines:
 
     # ------------------------------------------------------------------ evidence
     def dump(
-        self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None
+        self, dialect: str, slot_id: str, roll: str, wdir: Optional[Path] = None, tenant_id: str = ""
     ) -> Optional[bytes]:
-        db_name, user, password = _names(slot_id, roll)
+        db_name, user, password = _names(slot_id, roll, tenant_id=tenant_id)
         try:
             if dialect == "mysql" and MYSQL_DUMP and self.status("mysql")[0]:
                 res = subprocess.run(

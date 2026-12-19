@@ -227,6 +227,7 @@ class SupabaseBackend:
             "custom_domain", "created_at", "updated_at",
         },
         "tenant_settings": {"tenant_id", "key", "value", "updated_at"},
+        "system_settings": {"key", "value", "updated_at"},
         "semester_billing_ledger": {
             "id", "tenant_id", "semester_code", "student_id",
             "roll_number_snapshot", "first_slot_id", "billable_at",
