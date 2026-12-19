@@ -890,7 +890,7 @@ def _set_faculty_avatar(email: str, raw_pic: Any, tenant_id: Optional[str] = Non
         repo.upsert(
             "tenant_settings",
             {"tenant_id": eff_tid, "key": key, "value": clean_pic, "updated_at": utcnow()},
-            ["tenant_id", "key"],
+            "tenant_id,key",
         )
     else:
         repo.upsert(
@@ -7075,7 +7075,7 @@ def _build_export_zip_file(slot_id: str) -> str:
             zf.writestr("EXAM_SUBMISSION_ROSTER.csv", manifest_csv)
             from security import derive_secret
             manifest_sig = hmac.new(
-                derive_secret("evidence-manifest", slot.get("tenant_id") or ""),
+                derive_secret("evidence-manifest", slot.get("tenant_id") or "").encode("utf-8"),
                 manifest_csv.encode("utf-8"),
                 hashlib.sha256,
             ).hexdigest()

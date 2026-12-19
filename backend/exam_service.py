@@ -6595,6 +6595,7 @@ th{{background:#f1f5f9;}}
                 moved.append(
                     {
                         "id": _id("d"),
+                        "tenant_id": slot.get("tenant_id") or effective_tenant_id(),
                         "slot_id": slot["id"],
                         "roll_number": cand["roll_number"],
                         "file_path": np,
