@@ -1,0 +1,679 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  Building2,
+  CreditCard,
+  Eye,
+  LogOut,
+  Palette,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
+import { facultyApi, platformApi, tokens } from '../../services/api';
+
+const STATUS_COLORS = {
+  ACTIVE: { bg: '#dcfce7', color: '#166534' },
+  GRACE: { bg: '#fef3c7', color: '#92400e' },
+  READ_ONLY: { bg: '#dbeafe', color: '#1e40af' },
+  SUSPENDED: { bg: '#fee2e2', color: '#991b1b' },
+};
+
+function readFileAsDataUrl(file, maxBytes = 2_800_000) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('No file selected'));
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      return reject(new Error('Only PNG, JPEG, and WebP images are permitted (SVG is blocked).'));
+    }
+    if (file.size > maxBytes) {
+      return reject(new Error(`Image must be under ${(maxBytes / 1_000_000).toFixed(1)} MB.`));
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function PlatformLogin({ onLogin }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setErr('');
+    setBusy(true);
+    try {
+      const res = await facultyApi.login(email, password);
+      if (res?.faculty?.role !== 'SUPER_ADMIN' || res?.faculty?.tenant_id) {
+        throw new Error('Platform console requires a Founder SUPER_ADMIN account.');
+      }
+      tokens.setFaculty(res.token);
+      onLogin(res.faculty);
+    } catch (ex) {
+      setErr(ex.message || 'Sign in failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg,#0f172a,#1e3a8a)', padding: 24 }}>
+      <form onSubmit={submit} style={{ background: '#fff', borderRadius: 16, padding: 36, width: '100%', maxWidth: 420, boxShadow: '0 24px 60px rgba(0,0,0,0.35)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+          <ShieldCheck size={28} color="#1d4ed8" />
+          <h1 style={{ margin: 0, fontSize: '1.35rem', color: '#0f172a' }}>ExamProctor Platform</h1>
+        </div>
+        <p style={{ margin: '0 0 22px', color: '#64748b', fontSize: '0.88rem' }}>
+          Founder control plane · Multi-tenant governance, branding &amp; billing.
+        </p>
+        {err && (
+          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 8, padding: '10px 12px', fontSize: '0.84rem', marginBottom: 14 }}>
+            {err}
+          </div>
+        )}
+        <label style={{ display: 'block', marginBottom: 14, fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
+          Founder Email
+          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={inputStyle} placeholder="founder@examproctor.in" />
+        </label>
+        <label style={{ display: 'block', marginBottom: 20, fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
+          Password
+          <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} style={inputStyle} placeholder="••••••••" />
+        </label>
+        <button type="submit" disabled={busy} style={{ ...btnPrimary, width: '100%' }}>
+          {busy ? 'Signing in…' : 'Sign in to Platform Plane'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+const inputStyle = {
+  display: 'block',
+  width: '100%',
+  marginTop: 5,
+  padding: '9px 11px',
+  borderRadius: 8,
+  border: '1px solid #cbd5e1',
+  fontSize: '0.88rem',
+  boxSizing: 'border-box',
+};
+
+const btnPrimary = {
+  background: '#1d4ed8',
+  color: '#fff',
+  border: 'none',
+  borderRadius: 8,
+  padding: '9px 16px',
+  fontWeight: 600,
+  fontSize: '0.86rem',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+};
+
+const btnGhost = {
+  background: '#fff',
+  color: '#0f172a',
+  border: '1px solid #cbd5e1',
+  borderRadius: 8,
+  padding: '7px 12px',
+  fontWeight: 600,
+  fontSize: '0.82rem',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+};
+
+export default function PlatformAdminApp() {
+  const [user, setUser] = useState(null);
+  const [booting, setBooting] = useState(true);
+  const [tab, setTab] = useState('tenants');
+  const [tenants, setTenants] = useState([]);
+  const [selectedTid, setSelectedTid] = useState('');
+  const [msg, setMsg] = useState({ type: '', text: '' });
+
+  // Tenant create form
+  const [newTenant, setNewTenant] = useState({
+    slug: '',
+    display_name: '',
+    active_semester_code: '2026-ODD',
+    plan_type: 'PAYG',
+    unit_price_paise: 10000,
+    gst_rate_bps: 1800,
+    is_sandbox: false,
+  });
+
+  // College ADMIN bootstrap form
+  const [adminForm, setAdminForm] = useState({ email: '', full_name: '', password: '' });
+
+  // Branding editor state
+  const [brand, setBrand] = useState({
+    display_name: '',
+    portal_title: 'Online Examination System',
+    short_name: 'EXAM',
+    logo_url: '',
+    favicon_url: '',
+    theme_colors: { primary: '#1D4ED8', accent: '#0EA5E9' },
+    login_bg_mode: 'default',
+    login_bg_url: '',
+    login_bg_color: '#0F172A',
+  });
+
+  // Billing / Audit / Health / Support View
+  const [billing, setBilling] = useState(null);
+  const [auditRows, setAuditRows] = useState([]);
+  const [health, setHealth] = useState(null);
+  const [svData, setSvData] = useState({ dashboard: null, students: [], slots: [] });
+
+  const flash = (text, type = 'ok') => {
+    setMsg({ type, text });
+    setTimeout(() => setMsg({ type: '', text: '' }), 4500);
+  };
+
+  const loadTenants = useCallback(async () => {
+    const res = await platformApi.tenants();
+    const list = res?.tenants || [];
+    setTenants(list);
+    if (!selectedTid && list.length) setSelectedTid(list[0].id);
+  }, [selectedTid]);
+
+  useEffect(() => {
+    if (!tokens.faculty()) {
+      setBooting(false);
+      return;
+    }
+    facultyApi.me()
+      .then((u) => {
+        if (u?.role === 'SUPER_ADMIN' && !u?.tenant_id) setUser(u);
+        else tokens.setFaculty(null);
+      })
+      .catch(() => tokens.setFaculty(null))
+      .finally(() => setBooting(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    loadTenants().catch((e) => flash(e.message, 'err'));
+  }, [user, loadTenants]);
+
+  useEffect(() => {
+    if (!user) return;
+    if (tab === 'branding' && selectedTid) {
+      platformApi.getBranding(selectedTid).then((b) => {
+        setBrand({
+          display_name: b.display_name || '',
+          portal_title: b.portal_title || 'Online Examination System',
+          short_name: b.short_name || 'EXAM',
+          logo_url: b.logo_url || '',
+          favicon_url: b.favicon_url || '',
+          theme_colors: b.theme_colors && Object.keys(b.theme_colors).length ? b.theme_colors : { primary: '#1D4ED8', accent: '#0EA5E9' },
+          login_bg_mode: b.login_bg_mode || 'default',
+          login_bg_url: b.login_bg_url || '',
+          login_bg_color: b.login_bg_color || '#0F172A',
+        });
+      }).catch((e) => flash(e.message, 'err'));
+    } else if (tab === 'billing') {
+      platformApi.billingSummary().then(setBilling).catch((e) => flash(e.message, 'err'));
+    } else if (tab === 'health') {
+      Promise.all([platformApi.health(), platformApi.audit(200)])
+        .then(([h, a]) => {
+          setHealth(h);
+          setAuditRows(a?.audit || []);
+        })
+        .catch((e) => flash(e.message, 'err'));
+    } else if (tab === 'support' && selectedTid) {
+      Promise.all([
+        platformApi.supportGet(selectedTid, '/faculty/dashboard'),
+        platformApi.supportGet(selectedTid, '/faculty/students'),
+        platformApi.supportGet(selectedTid, '/faculty/slots'),
+      ])
+        .then(([d, st, sl]) => setSvData({ dashboard: d, students: st?.students || [], slots: sl?.slots || [] }))
+        .catch((e) => flash(e.message, 'err'));
+    }
+  }, [user, tab, selectedTid]);
+
+  if (booting) {
+    return <div style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>Loading Platform Console…</div>;
+  }
+  if (!user) {
+    return <PlatformLogin onLogin={(u) => setUser(u)} />;
+  }
+
+  const activeTenant = tenants.find((t) => t.id === selectedTid);
+
+  const handleCreateTenant = async (e) => {
+    e.preventDefault();
+    try {
+      await platformApi.createTenant(newTenant);
+      setNewTenant({ ...newTenant, slug: '', display_name: '' });
+      await loadTenants();
+      flash('College tenant provisioned.');
+    } catch (ex) {
+      flash(ex.message, 'err');
+    }
+  };
+
+  const handleStatusChange = async (tid, status) => {
+    try {
+      await platformApi.updateTenant(tid, { status });
+      await loadTenants();
+      flash(`Tenant status set to ${status}.`);
+    } catch (ex) {
+      flash(ex.message, 'err');
+    }
+  };
+
+  const handleCreateAdmin = async (e) => {
+    e.preventDefault();
+    if (!selectedTid) return;
+    try {
+      await platformApi.createAdmin(selectedTid, adminForm);
+      setAdminForm({ email: '', full_name: '', password: '' });
+      flash('College ADMIN created.');
+    } catch (ex) {
+      flash(ex.message, 'err');
+    }
+  };
+
+  const handleSaveBranding = async (e) => {
+    e.preventDefault();
+    if (!selectedTid) return;
+    try {
+      const saved = await platformApi.updateBranding(selectedTid, brand);
+      setBrand((prev) => ({ ...prev, ...saved }));
+      flash('Branding & login background saved (locked for college admins).');
+    } catch (ex) {
+      flash(ex.message, 'err');
+    }
+  };
+
+  const handleUpload = async (field, file, maxBytes) => {
+    try {
+      const url = await readFileAsDataUrl(file, maxBytes);
+      setBrand((prev) => ({
+        ...prev,
+        [field]: url,
+        ...(field === 'login_bg_url' ? { login_bg_mode: 'image' } : {}),
+      }));
+    } catch (ex) {
+      flash(ex.message, 'err');
+    }
+  };
+
+  const tabs = [
+    { id: 'tenants', label: 'Tenants', icon: Building2 },
+    { id: 'branding', label: 'Branding & Login BG', icon: Palette },
+    { id: 'billing', label: 'Billing & Revenue', icon: CreditCard },
+    { id: 'support', label: 'Support View (RO)', icon: Eye },
+    { id: 'health', label: 'Health & Audit', icon: Activity },
+  ];
+
+  return (
+    <div style={{ minHeight: '100vh', background: '#f1f5f9', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#0f172a' }}>
+      <header style={{ background: '#0f172a', color: '#fff', padding: '14px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ShieldCheck size={24} color="#60a5fa" />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>ExamProctor Founder Console</div>
+            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{user.email} · Platform Plane (SUPER_ADMIN)</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {tenants.length > 0 && (
+            <select value={selectedTid} onChange={(e) => setSelectedTid(e.target.value)} style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #334155', background: '#1e293b', color: '#fff', fontSize: '0.82rem' }}>
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>{t.display_name} ({t.slug})</option>
+              ))}
+            </select>
+          )}
+          <button type="button" onClick={() => { tokens.setFaculty(null); setUser(null); }} style={{ ...btnGhost, background: '#1e293b', color: '#f8fafc', borderColor: '#334155' }}>
+            <LogOut size={14} /> Sign Out
+          </button>
+        </div>
+      </header>
+
+      <nav style={{ background: '#fff', borderBottom: '1px solid #e2e8f0', padding: '0 24px', display: 'flex', gap: 4, overflowX: 'auto' }}>
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            style={{
+              padding: '12px 16px',
+              border: 'none',
+              borderBottom: tab === id ? '2px solid #1d4ed8' : '2px solid transparent',
+              background: 'transparent',
+              color: tab === id ? '#1d4ed8' : '#475569',
+              fontWeight: 600,
+              fontSize: '0.86rem',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </nav>
+
+      <main style={{ maxWidth: 1200, margin: '0 auto', padding: 24 }}>
+        {msg.text && (
+          <div style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 8, background: msg.type === 'err' ? '#fef2f2' : '#f0fdf4', color: msg.type === 'err' ? '#991b1b' : '#166534', border: `1px solid ${msg.type === 'err' ? '#fecaca' : '#bbf7d0'}`, fontSize: '0.86rem' }}>
+            {msg.text}
+          </div>
+        )}
+
+        {tab === 'tenants' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 20 }}>
+            <section style={cardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Registered Institutions ({tenants.length})</h2>
+                <button type="button" style={btnGhost} onClick={loadTenants}><RefreshCw size={13} /> Refresh</button>
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                    <th style={thStyle}>Institution</th>
+                    <th style={thStyle}>Subdomain</th>
+                    <th style={thStyle}>Semester</th>
+                    <th style={thStyle}>Rate</th>
+                    <th style={thStyle}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tenants.map((t) => {
+                    const st = STATUS_COLORS[t.status] || STATUS_COLORS.ACTIVE;
+                    return (
+                      <tr key={t.id} style={{ borderBottom: '1px solid #f1f5f9', background: t.id === selectedTid ? '#eff6ff' : 'transparent', cursor: 'pointer' }} onClick={() => setSelectedTid(t.id)}>
+                        <td style={tdStyle}><b>{t.display_name}</b>{t.is_sandbox ? <span style={{ marginLeft: 6, fontSize: '0.7rem', background: '#e2e8f0', padding: '1px 6px', borderRadius: 4 }}>SANDBOX</span> : null}</td>
+                        <td style={tdStyle}><code>{t.slug}</code></td>
+                        <td style={tdStyle}>{t.active_semester_code}</td>
+                        <td style={tdStyle}>₹{((t.unit_price_paise || 10000) / 100).toFixed(0)} + {((t.gst_rate_bps || 1800) / 100).toFixed(0)}%</td>
+                        <td style={tdStyle}>
+                          <select value={t.status} onClick={(e) => e.stopPropagation()} onChange={(e) => handleStatusChange(t.id, e.target.value)} style={{ background: st.bg, color: st.color, border: 'none', borderRadius: 6, padding: '3px 8px', fontWeight: 700, fontSize: '0.76rem' }}>
+                            {['ACTIVE', 'GRACE', 'READ_ONLY', 'SUSPENDED'].map((s) => <option key={s} value={s}>{s}</option>)}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <form style={cardStyle} onSubmit={handleCreateTenant}>
+                <h3 style={{ margin: '0 0 12px', fontSize: '0.98rem' }}><Plus size={15} /> Provision New College</h3>
+                <label style={labelStyle}>Subdomain Slug <input required value={newTenant.slug} onChange={(e) => setNewTenant({ ...newTenant, slug: e.target.value.toLowerCase() })} style={inputStyle} placeholder="collegea" /></label>
+                <label style={labelStyle}>Display Name <input required value={newTenant.display_name} onChange={(e) => setNewTenant({ ...newTenant, display_name: e.target.value })} style={inputStyle} placeholder="College Alpha" /></label>
+                <label style={labelStyle}>Active Semester <input required value={newTenant.active_semester_code} onChange={(e) => setNewTenant({ ...newTenant, active_semester_code: e.target.value })} style={inputStyle} /></label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', margin: '10px 0 14px' }}>
+                  <input type="checkbox" checked={newTenant.is_sandbox} onChange={(e) => setNewTenant({ ...newTenant, is_sandbox: e.target.checked })} />
+                  Sandbox / demo tenant (billing exempt)
+                </label>
+                <button type="submit" style={{ ...btnPrimary, width: '100%' }}>Create Tenant</button>
+              </form>
+
+              {activeTenant && (
+                <form style={cardStyle} onSubmit={handleCreateAdmin}>
+                  <h3 style={{ margin: '0 0 10px', fontSize: '0.98rem' }}>Bootstrap College ADMIN ({activeTenant.slug})</h3>
+                  <label style={labelStyle}>Email <input type="email" required value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })} style={inputStyle} placeholder="controller@college.edu" /></label>
+                  <label style={labelStyle}>Full Name <input required value={adminForm.full_name} onChange={(e) => setAdminForm({ ...adminForm, full_name: e.target.value })} style={inputStyle} /></label>
+                  <label style={labelStyle}>Initial Password <input type="password" required value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })} style={inputStyle} /></label>
+                  <button type="submit" style={{ ...btnPrimary, width: '100%', marginTop: 6 }}>Create College ADMIN</button>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'branding' && activeTenant && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 20 }}>
+            <form style={cardStyle} onSubmit={handleSaveBranding}>
+              <h2 style={{ margin: '0 0 6px', fontSize: '1.05rem' }}>Branding Lockdown — {activeTenant.display_name}</h2>
+              <p style={{ margin: '0 0 16px', fontSize: '0.82rem', color: '#64748b' }}>
+                Exclusive founder controls. College administrators see these fields strictly read-only.
+              </p>
+              <label style={labelStyle}>Institution Name <input value={brand.display_name} onChange={(e) => setBrand({ ...brand, display_name: e.target.value })} style={inputStyle} /></label>
+              <label style={labelStyle}>Portal Title <input value={brand.portal_title} onChange={(e) => setBrand({ ...brand, portal_title: e.target.value })} style={inputStyle} /></label>
+              <label style={labelStyle}>Short Badge <input maxLength={16} value={brand.short_name} onChange={(e) => setBrand({ ...brand, short_name: e.target.value })} style={inputStyle} /></label>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 8 }}>
+                <label style={labelStyle}>
+                  Logo (PNG/JPEG/WebP or https://)
+                  <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
+                    <label style={btnGhost}>
+                      <Upload size={13} /> Upload
+                      <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('logo_url', e.target.files?.[0], 2_000_000)} />
+                    </label>
+                    <button type="button" style={btnGhost} onClick={() => setBrand({ ...brand, logo_url: '' })}>Clear</button>
+                  </div>
+                </label>
+                <label style={labelStyle}>
+                  Favicon (PNG/JPEG/WebP)
+                  <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
+                    <label style={btnGhost}>
+                      <Upload size={13} /> Upload
+                      <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('favicon_url', e.target.files?.[0], 400_000)} />
+                    </label>
+                    <button type="button" style={btnGhost} onClick={() => setBrand({ ...brand, favicon_url: '' })}>Clear</button>
+                  </div>
+                </label>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 8 }}>
+                <label style={labelStyle}>
+                  Primary Theme Color
+                  <input type="color" value={brand.theme_colors?.primary || '#1D4ED8'} onChange={(e) => setBrand({ ...brand, theme_colors: { ...brand.theme_colors, primary: e.target.value.toUpperCase() } })} style={{ display: 'block', width: '100%', height: 36, marginTop: 5, borderRadius: 6, border: '1px solid #cbd5e1' }} />
+                </label>
+                <label style={labelStyle}>
+                  Accent Color
+                  <input type="color" value={brand.theme_colors?.accent || '#0EA5E9'} onChange={(e) => setBrand({ ...brand, theme_colors: { ...brand.theme_colors, accent: e.target.value.toUpperCase() } })} style={{ display: 'block', width: '100%', height: 36, marginTop: 5, borderRadius: 6, border: '1px solid #cbd5e1' }} />
+                </label>
+              </div>
+
+              <hr style={{ margin: '18px 0', border: 'none', borderTop: '1px solid #e2e8f0' }} />
+              <h3 style={{ margin: '0 0 10px', fontSize: '0.96rem' }}>Login Background (Student &amp; Faculty)</h3>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                {['default', 'color', 'image'].map((m) => (
+                  <button key={m} type="button" onClick={() => setBrand({ ...brand, login_bg_mode: m })} style={{ ...btnGhost, background: brand.login_bg_mode === m ? '#eff6ff' : '#fff', borderColor: brand.login_bg_mode === m ? '#1d4ed8' : '#cbd5e1', color: brand.login_bg_mode === m ? '#1d4ed8' : '#334155' }}>
+                    {m === 'default' ? 'Default' : m === 'color' ? 'Color' : 'College Image'}
+                  </button>
+                ))}
+                <button type="button" style={btnGhost} onClick={() => setBrand({ ...brand, login_bg_mode: 'default', login_bg_url: '', login_bg_color: '#0F172A' })}>
+                  <RotateCcw size={13} /> Reset to Default
+                </button>
+              </div>
+
+              {brand.login_bg_mode === 'color' && (
+                <label style={labelStyle}>
+                  Background Color (#RRGGBB)
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 5 }}>
+                    <input type="color" value={brand.login_bg_color || '#0F172A'} onChange={(e) => setBrand({ ...brand, login_bg_color: e.target.value.toUpperCase() })} style={{ width: 52, height: 36 }} />
+                    <input value={brand.login_bg_color} onChange={(e) => setBrand({ ...brand, login_bg_color: e.target.value })} style={{ ...inputStyle, marginTop: 0 }} placeholder="#0F172A" />
+                  </div>
+                </label>
+              )}
+
+              {brand.login_bg_mode === 'image' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={btnGhost}>
+                    <Upload size={13} /> Upload College Background (PNG/JPEG/WebP, &le; 2.8 MB)
+                    <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('login_bg_url', e.target.files?.[0], 2_800_000)} />
+                  </label>
+                  <label style={labelStyle}>
+                    Or paste HTTPS URL
+                    <input value={brand.login_bg_url.startsWith('data:') ? '' : brand.login_bg_url} onChange={(e) => setBrand({ ...brand, login_bg_url: e.target.value })} style={inputStyle} placeholder="https://cdn.example.edu/campus.jpg" />
+                  </label>
+                </div>
+              )}
+
+              <button type="submit" style={{ ...btnPrimary, marginTop: 18 }}>Save Branding &amp; Login Background</button>
+            </form>
+
+            <section style={cardStyle}>
+              <h3 style={{ margin: '0 0 12px', fontSize: '0.96rem' }}>Live Mini Login Preview</h3>
+              <div style={{
+                borderRadius: 12,
+                overflow: 'hidden',
+                border: '1px solid #e2e8f0',
+                display: 'grid',
+                gridTemplateColumns: '1.1fr 1fr',
+                minHeight: 240,
+              }}>
+                <div style={{
+                  padding: 18,
+                  color: '#fff',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                  background: brand.login_bg_mode === 'image' && brand.login_bg_url
+                    ? `linear-gradient(135deg, rgba(15,23,42,0.72), rgba(15,23,42,0.52)), url("${brand.login_bg_url}") center/cover no-repeat`
+                    : brand.login_bg_mode === 'color' && brand.login_bg_color
+                      ? `linear-gradient(145deg, ${brand.login_bg_color}, ${brand.login_bg_color}CC)`
+                      : 'linear-gradient(135deg, #0f172a, #1e3a8a)',
+                }}>
+                  {brand.logo_url && <img src={brand.logo_url} alt="" style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'contain', background: '#fff', padding: 2, marginBottom: 8 }} />}
+                  <div style={{ fontWeight: 700, fontSize: '0.98rem' }}>{brand.display_name || activeTenant.display_name}</div>
+                  <div style={{ fontSize: '0.74rem', opacity: 0.85, marginTop: 4 }}>{brand.portal_title}</div>
+                </div>
+                <div style={{ padding: 18, background: '#fff', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 8 }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>Sign in</div>
+                  <div style={{ height: 26, background: '#f1f5f9', borderRadius: 6 }} />
+                  <div style={{ height: 26, background: '#f1f5f9', borderRadius: 6 }} />
+                  <div style={{ height: 28, background: brand.theme_colors?.primary || '#1d4ed8', borderRadius: 6 }} />
+                </div>
+              </div>
+              <p style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 10 }}>
+                Mode: <b>{brand.login_bg_mode}</b> · SVG uploads are blocked for XSS safety.
+              </p>
+            </section>
+          </div>
+        )}
+
+        {tab === 'billing' && (
+          <section style={cardStyle}>
+            <h2 style={{ margin: '0 0 14px', fontSize: '1.05rem' }}>Platform Revenue Summary (INR 100 + 18% GST / Active Student / Semester)</h2>
+            {billing ? (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 18 }}>
+                  <div style={statBox}><span>Billable Students</span><b>{billing.total_billable_students}</b></div>
+                  <div style={statBox}><span>Base Amount</span><b>₹{Number(billing.total_base_inr || 0).toFixed(2)}</b></div>
+                  <div style={statBox}><span>GST (18%)</span><b>₹{Number(billing.total_gst_inr || 0).toFixed(2)}</b></div>
+                  <div style={statBox}><span>Total Payable</span><b>₹{Number(billing.total_inr || 0).toFixed(2)}</b></div>
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                  <thead>
+                    <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                      <th style={thStyle}>College</th>
+                      <th style={thStyle}>Students</th>
+                      <th style={thStyle}>Base (₹)</th>
+                      <th style={thStyle}>GST (₹)</th>
+                      <th style={thStyle}>Total (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(billing.tenants || []).map((t) => (
+                      <tr key={t.tenant_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <td style={tdStyle}><b>{t.display_name}</b> <code>({t.slug})</code></td>
+                        <td style={tdStyle}>{t.billable_students}</td>
+                        <td style={tdStyle}>{Number(t.base_amount_inr || 0).toFixed(2)}</td>
+                        <td style={tdStyle}>{Number(t.gst_amount_inr || 0).toFixed(2)}</td>
+                        <td style={tdStyle}><b>{Number(t.total_amount_inr || 0).toFixed(2)}</b></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : <div style={{ color: '#64748b' }}>Loading billing summary…</div>}
+          </section>
+        )}
+
+        {tab === 'support' && activeTenant && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', borderRadius: 10, padding: '12px 16px', fontSize: '0.86rem', fontWeight: 600 }}>
+              Read-Only Support View — Audited · Viewing <b>{activeTenant.display_name}</b> ({activeTenant.slug}). All mutations are disabled and every access is logged.
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+              <section style={cardStyle}>
+                <h3 style={{ margin: '0 0 10px' }}>Exam Slots ({svData.slots.length})</h3>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.84rem' }}>
+                  {svData.slots.slice(0, 20).map((s) => (
+                    <li key={s.id}><b>{s.exam_lab_id}</b> — {s.exam_title} ({s.status})</li>
+                  ))}
+                  {svData.slots.length === 0 && <li style={{ color: '#64748b' }}>No slots found.</li>}
+                </ul>
+              </section>
+              <section style={cardStyle}>
+                <h3 style={{ margin: '0 0 10px' }}>Student Directory ({svData.students.length})</h3>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.84rem' }}>
+                  {svData.students.slice(0, 20).map((s) => (
+                    <li key={s.id || s.roll_number}><b>{s.roll_number}</b> — {s.full_name} ({s.year})</li>
+                  ))}
+                  {svData.students.length === 0 && <li style={{ color: '#64748b' }}>No students found.</li>}
+                </ul>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {tab === 'health' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section style={cardStyle}>
+              <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Platform Diagnostics</h2>
+              <pre style={{ background: '#0f172a', color: '#e2e8f0', padding: 14, borderRadius: 8, fontSize: '0.8rem', overflowX: 'auto' }}>
+                {JSON.stringify(health, null, 2)}
+              </pre>
+            </section>
+            <section style={cardStyle}>
+              <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Global Audit Trail &amp; Support View Log ({auditRows.length})</h2>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                    <th style={thStyle}>Time</th>
+                    <th style={thStyle}>Actor</th>
+                    <th style={thStyle}>Role</th>
+                    <th style={thStyle}>Action</th>
+                    <th style={thStyle}>Tenant / Target</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditRows.slice(0, 100).map((a) => (
+                    <tr key={a.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={tdStyle}>{String(a.created_at || '').slice(0, 19).replace('T', ' ')}</td>
+                      <td style={tdStyle}>{a.actor}</td>
+                      <td style={tdStyle}>{a.actor_role}</td>
+                      <td style={tdStyle}><b>{a.action}</b></td>
+                      <td style={tdStyle}>{a.support_view_tenant_id ? `SV:${a.support_view_tenant_id}` : (a.tenant_id || a.target || 'platform')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+const cardStyle = {
+  background: '#fff',
+  borderRadius: 12,
+  border: '1px solid #e2e8f0',
+  padding: 20,
+  boxShadow: '0 1px 3px rgba(15,23,42,0.04)',
+};
+const labelStyle = { display: 'block', marginBottom: 10, fontSize: '0.8rem', fontWeight: 600, color: '#334155' };
+const thStyle = { padding: '8px 6px', fontWeight: 600 };
+const tdStyle = { padding: '9px 6px', verticalAlign: 'middle' };
+const statBox = { background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem', color: '#475569' };

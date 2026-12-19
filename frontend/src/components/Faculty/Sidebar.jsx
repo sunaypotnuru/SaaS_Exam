@@ -62,7 +62,7 @@ export default function Sidebar({ page, go, user, connected, onLogout, mobileOpe
         ['anomalies', Radar, 'Live Anomalies'],
         ['students', Users, 'Student Directory'],
       ]
-    : user?.role === 'SUPER_ADMIN'
+    : user?.role === 'ADMIN'
     ? NAV
     : NAV.filter(([k]) => k !== 'audit');
 

@@ -91,7 +91,7 @@ function FacultyAvatar({ user, size = 38 }) {
 export default function FacultyBrowserPortal({ user, setUser, onLogout }) {
   const rawPlatform = detectPlatform();
   const os = rawPlatform === 'macos' ? 'macos' : (rawPlatform === 'linux' ? 'linux' : 'windows');
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
 
   const [page, setPage] = useState('download');
   const [slotTab, setSlotTab] = useState('live');

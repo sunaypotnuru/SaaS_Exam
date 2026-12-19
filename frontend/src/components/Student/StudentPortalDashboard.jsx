@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
+import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
 import { detectNativeRuntime, detectPlatform, studentApi, syncDesktopChrome, tokens } from '../../services/api';
 import { backdropDismissHandlers } from '../../utils/backdropDismiss';
 import { checkDesktopPermissions, PERMISSION_LABELS, requestDesktopPermissions, warmMediaStreams } from '../../utils/permissionPreflight';
@@ -72,6 +73,7 @@ function AvatarBadge({ student, size = 38 }) {
 
 export default function StudentPortalDashboard() {
   const { branding } = useBranding();
+  const loginBg = useLoginBgStyle(branding);
   const rawPlatform = detectPlatform();
   const os = rawPlatform === 'macos' ? 'macos' : rawPlatform === 'linux' ? 'linux' : 'windows';
   const { isStudentNative } = detectNativeRuntime();
@@ -615,8 +617,8 @@ export default function StudentPortalDashboard() {
   /* ======================= SPLIT AUTH SCREEN (Correlated with Faculty Portal) ======================= */
   if (!tokens.portal()) {
     return (
-      <div className="stu-portal-split">
-        <div className="stu-portal-art">
+      <div className="stu-portal-split" style={loginBg.wrapStyle}>
+        <div className="stu-portal-art" style={loginBg.artStyle}>
           <ExamLogo size={48} showText isLight={false} />
           <h1>{(branding?.short_name || 'ExamProctor')} Student Portal</h1>
           <p>

@@ -1,4 +1,4 @@
-// Shared anomaly alert sound engine across Faculty, Admin, Dean, Exam Dept & Invigilator portals.
+// Shared anomaly alert sound engine across Faculty, Admin, Exam Dept & Invigilator portals.
 
 let _audioCtx = null;
 let _unlocked = false;

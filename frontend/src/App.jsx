@@ -5,8 +5,15 @@ import ErrorBoundary from './components/Common/ErrorBoundary';
 const StudentApp = lazyRetry(() => import('./components/Student/StudentApp'));
 const FacultyView = lazyRetry(() => import('./components/Faculty/FacultyView'));
 const UnlockPortal = lazyRetry(() => import('./components/Student/UnlockPortal'));
+const PlatformAdminApp = lazyRetry(() => import('./components/PlatformAdmin/PlatformAdminApp'));
+
+const isPlatformHost = () => {
+  if (typeof window === 'undefined') return false;
+  return (window.location.hostname || '').toLowerCase().startsWith('admin.');
+};
 
 const getRoute = () => {
+  if (isPlatformHost()) return 'platform';
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
   if (path.startsWith('/unlock')) return 'unlock';
@@ -16,7 +23,7 @@ const getRoute = () => {
   return 'student';
 };
 
-/** Routing: /faculty -> Faculty Command Center; /unlock -> Workstation Recovery; other -> Student kiosk. */
+/** Routing: admin.* -> Platform Founder Console; /faculty -> Faculty Command Center; /unlock -> Recovery; other -> Student kiosk. */
 export default function App() {
   const [route, setRoute] = useState(getRoute);
 
@@ -40,7 +47,9 @@ export default function App() {
           </div>
         }
       >
-        {route === 'unlock' ? (
+        {route === 'platform' ? (
+          <PlatformAdminApp />
+        ) : route === 'unlock' ? (
           <UnlockPortal />
         ) : route === 'faculty' ? (
           <FacultyView />

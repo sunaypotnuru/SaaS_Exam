@@ -86,7 +86,7 @@ export default function DashboardPage({ go, user }) {
     return t.id ? (seen.has(t.id) ? false : seen.add(t.id)) : true;
   }).slice(0, 40);
 
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
 
   return (
     <div className="f-page">

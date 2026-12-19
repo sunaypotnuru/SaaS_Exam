@@ -12,7 +12,7 @@ import { useLiveEvent } from '../../../../hooks/useFacultySocket';
 export default function CandidatesTab({ slot, editor, owner, user }) {
   const toast = useToast();
   const isOwner = owner ?? (
-    user?.role === 'SUPER_ADMIN' || [slot?.created_by, slot?.faculty_email].some(
+    user?.role === 'ADMIN' || [slot?.created_by, slot?.faculty_email].some(
       (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
     ) || (owner === undefined && editor === true && !user)
   );

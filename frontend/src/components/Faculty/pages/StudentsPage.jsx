@@ -388,7 +388,7 @@ export default function StudentsPage({ user }) {
                       <>
                         <button className="f-icon-btn" title="Edit student" onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
                         <button className="f-icon-btn" title="Reset password" onClick={() => resetPw(s)}><KeyRound size={14} /></button>
-                        {user?.role === 'SUPER_ADMIN' && (
+                        {user?.role === 'ADMIN' && (
                           <button className="f-icon-btn danger" title="Remove" onClick={() => del(s)}><Trash2 size={14} /></button>
                         )}
                       </>

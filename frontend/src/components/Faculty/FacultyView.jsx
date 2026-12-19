@@ -3,6 +3,7 @@ import { AlertCircle, Lock, Mail, ArrowRight, Eye, EyeOff, Menu, RefreshCw, Wifi
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
 import { useBranding } from '../../hooks/useBranding';
+import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
 import Sidebar from './Sidebar';
 import DashboardPage from './pages/DashboardPage';
 import SlotsPage from './pages/SlotsPage';
@@ -47,6 +48,7 @@ function useHashRoute() {
 
 function FacultyLogin({ onLogin }) {
   const { branding } = useBranding() || {};
+  const loginBg = useLoginBgStyle(branding);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -86,8 +88,8 @@ function FacultyLogin({ onLogin }) {
     }
   };
   return (
-    <div className="f-login">
-      <div className="f-login-art">
+    <div className="f-login" style={loginBg.wrapStyle}>
+      <div className="f-login-art" style={loginBg.artStyle}>
         <ExamLogo size={56} showText isLight={false} />
         <h1>{branding?.institution_name ? `${branding.institution_name}` : 'Faculty Command Center'}</h1>
         <p>{branding?.institution_name ? 'Faculty Command Center — Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.' : 'Create and run laboratory examinations, monitor every workstation live, and review sealed answer scripts.'}</p>
@@ -224,7 +226,7 @@ function Shell({ user, setUser, onLogout, isFacultyNative = false }) {
   }, [live.connected, user?.role]);
 
   const isInvigilator = user?.role === 'INVIGILATOR';
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
 
   let content;
   if (page === 'dashboard') {

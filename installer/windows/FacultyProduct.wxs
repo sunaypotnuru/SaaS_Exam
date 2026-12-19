@@ -4,14 +4,14 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package Name="ExamProctor Faculty"
-           Manufacturer="Universal Ai University"
+           Manufacturer="ExamProctor"
            Version="$(var.ProductVersion)"
            UpgradeCode="A73812F4-9C41-4807-B1D9-5B1A3309D641"
            Scope="perMachine"
            InstallerVersion="500">
 
     <SummaryInformation Description="ExamProctor Faculty Command Center Desktop Application"
-                        Manufacturer="Universal Ai University" />
+                        Manufacturer="ExamProctor" />
 
     <MajorUpgrade AllowDowngrades="yes"
                   Schedule="afterInstallInitialize" />

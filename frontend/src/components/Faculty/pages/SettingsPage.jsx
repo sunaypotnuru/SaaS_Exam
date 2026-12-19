@@ -80,7 +80,7 @@ const SECTIONS = [
 
 function Profile({ user, setUser, onLogout }) {
   const toast = useToast();
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
   const [editing, setEditing] = useState(false);
   const [designations, setDesignations] = useState(getStoredDesignations);
   const [departments, setDepartments] = useState(getStoredDepartments);
@@ -456,7 +456,8 @@ function BrandingSection({ user }) {
     }
   };
 
-  const admin = user?.role === 'SUPER_ADMIN';
+  // Option B branding lockdown: college roles (including ADMIN) are strictly read-only.
+  const admin = false;
 
   return (
     <div className="f-two-col wide-left">
@@ -464,8 +465,11 @@ function BrandingSection({ user }) {
         <div className="f-card-head">
           <h3><Palette size={18} /> Institution Identity & Branding</h3>
         </div>
+        <div className="f-info" style={{ marginBottom: 14 }}>
+          Managed by platform administrator. Institution name, logo, favicon, theme colors, and login background are read-only here.
+        </div>
         <p className="f-muted" style={{ marginBottom: 16 }}>
-          Customize the logo, university/college name, portal title, and badge shown on the student login screen, kiosk header, and faculty portals.
+          Current logo, university/college name, portal title, badge, and login background shown on the student login screen, kiosk header, and faculty portals.
         </p>
 
         <Field label="Institution Name" hint="Full legal college or university name (e.g. Stanford University, MIT, IIT Bombay)">
@@ -499,7 +503,20 @@ function BrandingSection({ user }) {
           />
         </Field>
 
-        <Field label="Institution Logo" hint="Upload a PNG, JPG, SVG, or WebP emblem (under 2MB).">
+        <Field label="Login Background" hint="Read-only preview of the login screen background configured for this institution.">
+          <div style={{ fontSize: '0.84rem', color: '#475569', padding: '8px 10px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            Mode: <b>{String(branding?.login_bg_mode || 'default').toUpperCase()}</b>
+            {branding?.login_bg_mode === 'color' && branding?.login_bg_color ? (
+              <span> · Color: <code>{branding.login_bg_color}</code></span>
+            ) : null}
+            {branding?.login_bg_mode === 'image' && branding?.login_bg_url ? (
+              <span> · Custom college image active</span>
+            ) : null}
+            <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 4 }}>Managed by platform administrator</div>
+          </div>
+        </Field>
+
+        <Field label="Institution Logo" hint="PNG, JPG, or WebP emblem (managed by platform administrator).">
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
@@ -513,7 +530,7 @@ function BrandingSection({ user }) {
               ref={fileInputRef}
               type="file"
               hidden
-              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              accept="image/png,image/jpeg,image/webp"
               onChange={handleLogoUpload}
             />
             {current.logo_url && (
@@ -545,7 +562,7 @@ function BrandingSection({ user }) {
             </button>
           </div>
         ) : (
-          <p className="f-muted" style={{ marginTop: 14 }}>Only Super Administrators can modify institution branding.</p>
+          <p className="f-muted" style={{ marginTop: 14 }}>Managed by platform administrator. Branding edits are locked on college portals.</p>
         )}
       </form>
 
@@ -654,7 +671,7 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
         designation: designation.trim() || 'Assistant Professor',
         department: department.trim() || 'Computer Science & AI',
         role,
-        can_publish_transcripts: ['SUPER_ADMIN', 'EXAM_DEPT'].includes(role)
+        can_publish_transcripts: ['ADMIN', 'EXAM_DEPT'].includes(role)
           ? true
           : role === 'FACULTY'
             ? !!canPublishTranscripts
@@ -782,7 +799,7 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
               <option value="FACULTY">Faculty</option>
               <option value="EXAM_DEPT">Exam Dept</option>
               <option value="INVIGILATOR">Invigilator</option>
-              <option value="SUPER_ADMIN">Super Admin</option>
+              <option value="ADMIN">College Admin</option>
             </select>
           </Field>
 
@@ -996,12 +1013,12 @@ function Access({ user, setUser }) {
       }
     }).catch(() => {});
   }, []);
-  const admin = user?.role === 'SUPER_ADMIN';
+  const admin = user?.role === 'ADMIN';
 
   const roleBadge = (role, canTr = false) => {
     switch (role) {
-      case 'SUPER_ADMIN':
-        return <span className="f-tag" style={{ background: '#ede9fe', color: '#6d28d9', borderColor: '#ddd6fe', fontWeight: 700 }}>SUPER ADMIN</span>;
+      case 'ADMIN':
+        return <span className="f-tag" style={{ background: '#ede9fe', color: '#6d28d9', borderColor: '#ddd6fe', fontWeight: 700 }}>COLLEGE ADMIN</span>;
       case 'EXAM_DEPT':
         return <span className="f-tag" style={{ background: '#f0fdf4', color: '#15803d', borderColor: '#bbf7d0', fontWeight: 700 }}>EXAM DEPT</span>;
       case 'INVIGILATOR':
@@ -1027,7 +1044,7 @@ function Access({ user, setUser }) {
       setData(await facultyApi.addUser({
         ...f,
         full_name: formattedName,
-        can_publish_transcripts: ['SUPER_ADMIN', 'EXAM_DEPT'].includes(f.role) ? true : (f.role === 'FACULTY' ? !!f.can_publish_transcripts : false),
+        can_publish_transcripts: ['ADMIN', 'EXAM_DEPT'].includes(f.role) ? true : (f.role === 'FACULTY' ? !!f.can_publish_transcripts : false),
       }));
       toast(`Access granted to ${formattedName}`, 'success');
       setF({ ...f, email: '', full_name: '', password: '' });
@@ -1176,7 +1193,7 @@ function Access({ user, setUser }) {
               <option value="FACULTY">Faculty</option>
               <option value="EXAM_DEPT">Exam Dept</option>
               <option value="INVIGILATOR">Invigilator</option>
-              <option value="SUPER_ADMIN">Super Admin</option>
+              <option value="ADMIN">College Admin</option>
             </select>
           </Field>
           {f.role === 'FACULTY' && (
@@ -1261,7 +1278,7 @@ function Verify() {
 
 function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   const toast = useToast();
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
   const [subTab, setSubTab] = useState(initialTab); // 'cohorts' | 'subjects' | 'designations' | 'departments'
   const [confirmModal, setConfirmModal] = useState(null);
 
@@ -2034,7 +2051,7 @@ const ADMIN_ONLY_SECTIONS = new Set(['branding', 'academic_structure', 'access',
 
 export default function SettingsPage({ section, go, user, setUser, onLogout }) {
   const isInvigilator = user?.role === 'INVIGILATOR';
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
 
   const sections = isSuperAdmin
     ? SECTIONS

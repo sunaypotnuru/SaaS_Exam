@@ -746,4 +746,43 @@ export const facultyApi = {
   },
   getBranding: () => f('GET', '/faculty/settings/branding'),
   updateBranding: (body) => f('PUT', '/faculty/settings/branding', body),
+  billing: (semesterCode = '') => f('GET', `/faculty/billing${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+  billingLedger: (semesterCode = '') => f('GET', `/faculty/billing/ledger${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+};
+
+export const platformApi = {
+  health: () => f('GET', '/platform/health'),
+  tenants: () => f('GET', '/platform/tenants'),
+  createTenant: (body) => f('POST', '/platform/tenants', body),
+  getTenant: (id) => f('GET', `/platform/tenants/${enc(id)}`),
+  updateTenant: (id, body) => f('PATCH', `/platform/tenants/${enc(id)}`, body),
+  getBranding: (id) => f('GET', `/platform/tenants/${enc(id)}/branding`),
+  updateBranding: (id, body) => f('PUT', `/platform/tenants/${enc(id)}/branding`, body),
+  createAdmin: (id, body) => f('POST', `/platform/tenants/${enc(id)}/admins`, body),
+  tenantBilling: (id, semesterCode = '') => f('GET', `/platform/tenants/${enc(id)}/billing${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+  billingSummary: (semesterCode = '') => f('GET', `/platform/billing/summary${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+  audit: (limit = 300, tenantId = '') => {
+    const params = [`limit=${enc(limit)}`];
+    if (tenantId) params.push(`tenant_id=${enc(tenantId)}`);
+    return f('GET', `/platform/audit?${params.join('&')}`);
+  },
+  supportGet: async (tenantId, path) => {
+    const tok = tokens.faculty();
+    const res = await fetch(`${API}${path}`, {
+      method: 'GET',
+      headers: {
+        ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        'X-Support-Tenant-Id': tenantId,
+      },
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j?.detail) detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+      } catch { /* ignore */ }
+      throw new ApiError(res.status, detail);
+    }
+    return res.json();
+  },
 };

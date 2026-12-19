@@ -11,10 +11,10 @@ export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, o
   const createdBy = (slot?.created_by || '').trim().toLowerCase();
   const isOwner = isOwnerProp ?? ([slot?.created_by, slot?.faculty_email].some(
     (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
-  ) || (roleUp === 'SUPER_ADMIN' && (!createdBy || createdBy === 'system')));
+  ) || (roleUp === 'ADMIN' && (!createdBy || createdBy === 'system')));
   const isRestricted = roleUp === 'INVIGILATOR' || !editor;
-  const canPublishTranscripts = ['SUPER_ADMIN', 'EXAM_DEPT'].includes(roleUp) || (roleUp === 'FACULTY' && !!user?.can_publish_transcripts);
-  const canPublishMarks = ['SUPER_ADMIN', 'EXAM_DEPT'].includes(roleUp) || !!isOwner;
+  const canPublishTranscripts = ['ADMIN', 'EXAM_DEPT'].includes(roleUp) || (roleUp === 'FACULTY' && !!user?.can_publish_transcripts);
+  const canPublishMarks = ['ADMIN', 'EXAM_DEPT'].includes(roleUp) || !!isOwner;
   const toast = useToast();
   const { data, loading, error, reload } = useAsync(() => (isRestricted ? Promise.resolve({ candidates: [] }) : facultyApi.candidates(slot.id)), [slot.id, isRestricted]);
   const subs = useAsync(() => (isRestricted ? Promise.resolve({ submissions: [] }) : facultyApi.submissions(slot.id)), [slot.id, isRestricted]);

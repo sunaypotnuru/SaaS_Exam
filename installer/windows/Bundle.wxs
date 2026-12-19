@@ -3,7 +3,7 @@
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
 
   <Bundle Name="ExamProctor"
-          Manufacturer="Universal Ai University"
+          Manufacturer="ExamProctor"
           Version="$(var.ProductVersion)"
           UpgradeCode="E42D9804-6F72-4F55-93D8-27A4E0B29F40"
           IconSourceFile="$(var.IconPath)">

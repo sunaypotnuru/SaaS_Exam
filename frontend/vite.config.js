@@ -10,6 +10,7 @@ export default defineConfig({
   base: '/',
   server: {
     port: 5173,
+    allowedHosts: ['.sslip.io', '.test', 'localhost'],
     proxy: {
       '/api': {
         target: `http://127.0.0.1:${apiPort}`,

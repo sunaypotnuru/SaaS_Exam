@@ -4,14 +4,14 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package Name="ExamProctor"
-           Manufacturer="Universal Ai University"
+           Manufacturer="ExamProctor"
            Version="$(var.ProductVersion)"
            UpgradeCode="B947E4D1-82C4-4C93-9B27-A14E209C5F12"
            Scope="perMachine"
            InstallerVersion="500">
 
     <SummaryInformation Description="ExamProctor Secure Examination Desktop &amp; Recovery Service"
-                        Manufacturer="Universal Ai University" />
+                        Manufacturer="ExamProctor" />
 
     <MajorUpgrade AllowDowngrades="yes"
                   Schedule="afterInstallInitialize" />

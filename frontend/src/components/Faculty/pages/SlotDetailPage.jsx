@@ -129,11 +129,11 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
     if (['slot_changed', 'submission', 'submission_removed', 'candidate_changed', 'evaluation', 'candidate_warned', 'incident_reported'].includes(m.event)) refresh();
   }, [slotId]);
   const isInvigilator = user?.role === 'INVIGILATOR';
-  const isInstitutional = ['SUPER_ADMIN', 'EXAM_DEPT'].includes(user?.role);
+  const isInstitutional = ['ADMIN', 'EXAM_DEPT'].includes(user?.role);
   const createdBy = (slot?.created_by || '').trim().toLowerCase();
   const isOwner = [slot?.created_by, slot?.faculty_email].some(
     (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
-  ) || (user?.role === 'SUPER_ADMIN' && (!createdBy || createdBy === 'system'));
+  ) || (user?.role === 'ADMIN' && (!createdBy || createdBy === 'system'));
   const isViewOnlyOversight = isInstitutional && !isOwner;
 
   const accessibleTabs = (isInvigilator || (!isOwner && !isInstitutional))

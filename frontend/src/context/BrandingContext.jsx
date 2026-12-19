@@ -2,10 +2,35 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { publicApi, syncDesktopChrome } from '../services/api';
 import { BrandingContext, DEFAULT_BRANDING } from './brandingConstants';
 
+function _hostKey(suffix = '') {
+  const host = (typeof window !== 'undefined' ? window.location.host : 'default') || 'default';
+  return `uai_branding:${host}${suffix}`;
+}
+
+function _cacheSmallBranding(obj) {
+  try {
+    // Never write multi-MB base64 background images into localStorage (avoids QuotaExceededError).
+    const safe = { ...obj };
+    if (safe.login_bg_url && safe.login_bg_url.length > 4096) {
+      safe.login_bg_url = '';
+    }
+    if (safe.logo_url && safe.logo_url.length > 200000) {
+      safe.logo_url = '';
+    }
+    if (safe.favicon_url && safe.favicon_url.length > 100000) {
+      safe.favicon_url = '';
+    }
+    localStorage.setItem(_hostKey(), JSON.stringify(safe));
+    localStorage.setItem(_hostKey(':ts'), String(Date.now()));
+  } catch {
+    /* ignore quota or storage errors */
+  }
+}
+
 export function BrandingProvider({ children }) {
   const [branding, setBranding] = useState(() => {
     try {
-      const cached = localStorage.getItem('uai_branding');
+      const cached = localStorage.getItem(_hostKey());
       if (cached) return { ...DEFAULT_BRANDING, ...JSON.parse(cached) };
     } catch {
       /* ignore */
@@ -21,16 +46,16 @@ export function BrandingProvider({ children }) {
       if (myGen === genRef.current && data && typeof data === 'object') {
         setBranding((prev) => {
           const next = {
+            ...DEFAULT_BRANDING,
             ...prev,
             ...data,
-            logo_url: (data.logo_url || '').trim() || DEFAULT_BRANDING.logo_url,
+            logo_url: (data.logo_url || '').trim(),
+            favicon_url: (data.favicon_url || '').trim(),
+            login_bg_mode: (data.login_bg_mode || 'default').toLowerCase(),
+            login_bg_url: (data.login_bg_url || '').trim(),
+            login_bg_color: (data.login_bg_color || '').trim(),
           };
-          try {
-            localStorage.setItem('uai_branding', JSON.stringify(next));
-            localStorage.setItem('uai_branding_ts', String(Date.now()));
-          } catch {
-            /* ignore */
-          }
+          _cacheSmallBranding(next);
           return next;
         });
       }
@@ -41,30 +66,21 @@ export function BrandingProvider({ children }) {
 
   useEffect(() => {
     let ignore = false;
-    try {
-      const lastTs = Number(localStorage.getItem('uai_branding_ts') || 0);
-      const hasCached = !!localStorage.getItem('uai_branding');
-      if (hasCached && lastTs && (Date.now() - lastTs) < 60000) {
-        return undefined;
-      }
-    } catch {
-      /* ignore */
-    }
     const myGen = genRef.current;
     publicApi.branding().then((data) => {
       if (!ignore && myGen === genRef.current && data && typeof data === 'object') {
         setBranding((prev) => {
           const next = {
+            ...DEFAULT_BRANDING,
             ...prev,
             ...data,
-            logo_url: (data.logo_url || '').trim() || DEFAULT_BRANDING.logo_url,
+            logo_url: (data.logo_url || '').trim(),
+            favicon_url: (data.favicon_url || '').trim(),
+            login_bg_mode: (data.login_bg_mode || 'default').toLowerCase(),
+            login_bg_url: (data.login_bg_url || '').trim(),
+            login_bg_color: (data.login_bg_color || '').trim(),
           };
-          try {
-            localStorage.setItem('uai_branding', JSON.stringify(next));
-            localStorage.setItem('uai_branding_ts', String(Date.now()));
-          } catch {
-            /* ignore */
-          }
+          _cacheSmallBranding(next);
           return next;
         });
       }
@@ -80,7 +96,7 @@ export function BrandingProvider({ children }) {
     const syncOnVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
-        const lastTs = Number(localStorage.getItem('uai_branding_ts') || 0);
+        const lastTs = Number(localStorage.getItem(_hostKey(':ts')) || 0);
         if (lastTs && (Date.now() - lastTs) < 20000) return;
       } catch {
         /* ignore */
@@ -107,33 +123,50 @@ export function BrandingProvider({ children }) {
     });
   }, [branding?.portal_title, branding?.short_name]);
 
+  // Apply per-tenant theme color CSS variables dynamically
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const logo = (branding?.logo_url || '').trim();
+    const tc = branding?.theme_colors && typeof branding.theme_colors === 'object' ? branding.theme_colors : {};
+    const root = document.documentElement;
+    const map = {
+      primary: '--ep-primary',
+      primary_dark: '--ep-primary-dark',
+      accent: '--ep-accent',
+      sidebar_bg: '--ep-sidebar-bg',
+      surface_bg: '--ep-surface-bg',
+    };
+    Object.entries(map).forEach(([k, cssVar]) => {
+      const val = tc[k];
+      if (val && /^#[0-9a-fA-F]{6}$/.test(val)) {
+        root.style.setProperty(cssVar, val);
+      } else {
+        root.style.removeProperty(cssVar);
+      }
+    });
+  }, [branding?.theme_colors]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const icon = (branding?.favicon_url || branding?.logo_url || '').trim();
     let iconEl = document.querySelector('link[rel="icon"]');
-    if (logo) {
+    if (icon) {
       if (!iconEl) {
         iconEl = document.createElement('link');
         iconEl.setAttribute('rel', 'icon');
         document.head.appendChild(iconEl);
       }
-      iconEl.setAttribute('href', logo);
+      iconEl.setAttribute('href', icon);
       iconEl.removeAttribute('type');
     } else if (iconEl) {
       iconEl.remove();
     }
-  }, [branding?.logo_url]);
+  }, [branding?.favicon_url, branding?.logo_url]);
 
   const setBrandingState = useCallback((newValues) => {
     genRef.current += 1;
     setBranding((prev) => {
       const updated = { ...prev, ...newValues };
-      try {
-        localStorage.setItem('uai_branding', JSON.stringify(updated));
-        localStorage.setItem('uai_branding_ts', String(Date.now()));
-      } catch {
-        /* ignore */
-      }
+      _cacheSmallBranding(updated);
       return updated;
     });
   }, []);

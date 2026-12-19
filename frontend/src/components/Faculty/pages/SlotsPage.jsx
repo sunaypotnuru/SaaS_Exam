@@ -58,7 +58,7 @@ export default function SlotsPage({ go, user }) {
   });
 
   const isInvigilator = user?.role === 'INVIGILATOR';
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isSuperAdmin = user?.role === 'ADMIN';
   const userEmail = (user?.email || '').toLowerCase();
 
   const slotList = useMemo(() => {
