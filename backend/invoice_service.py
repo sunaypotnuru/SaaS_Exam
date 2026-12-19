@@ -143,9 +143,7 @@ def list_tenant_invoices(tenant_id: str) -> List[Dict[str, Any]]:
 
 
 def get_invoice(invoice_id: str) -> Optional[Dict[str, Any]]:
-    rows = repo.select(
-        "tenant_invoices", {"id": invoice_id}, limit=1, platform_global=True
-    )
+    rows = repo.select("tenant_invoices", {"id": invoice_id}, limit=1)
     return dict(rows[0]) if rows else None
 
 
