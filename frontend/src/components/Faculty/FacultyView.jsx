@@ -225,6 +225,8 @@ function Shell({ user, setUser, onLogout, isFacultyNative = false }) {
     });
   }, [live.connected, user?.role]);
 
+  const { branding } = useBranding() || {};
+  const tenantStatus = String(branding?.status || 'ACTIVE').toUpperCase();
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'ADMIN';
 
@@ -322,6 +324,16 @@ function Shell({ user, setUser, onLogout, isFacultyNative = false }) {
             </div>
           </div>
           <div className="f-main-scroll">
+            {tenantStatus === 'GRACE' && (
+              <div style={{ margin: '12px 24px 0', padding: '10px 14px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', fontSize: '.85rem', fontWeight: 600 }}>
+                Billing Grace Period: Your institution has a pending invoice. Exams remain active during grace; please settle billing with the platform administrator to avoid READ_ONLY mode.
+              </div>
+            )}
+            {tenantStatus === 'READ_ONLY' && (
+              <div style={{ margin: '12px 24px 0', padding: '10px 14px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '.85rem', fontWeight: 600 }}>
+                READ_ONLY Billing Mode: Creating or launching new exam slots is paused. Completed transcripts, exports, and evidence bundles remain downloadable.
+              </div>
+            )}
             <ErrorBoundary>{content}</ErrorBoundary>
           </div>
         </main>

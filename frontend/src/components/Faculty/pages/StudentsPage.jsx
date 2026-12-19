@@ -38,8 +38,9 @@ export default function StudentsPage({ user }) {
   const [resetPwStudent, setResetPwStudent] = useState(null);
   const [newPw, setNewPw] = useState('');
   const [showNewPw, setShowNewPw] = useState(true);
+  const [oneTimeCreds, setOneTimeCreds] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
-  const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email} ${s.password_plain || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
 
   useEffect(() => {
     facultyApi.academicYears().then((r) => {
@@ -115,9 +116,12 @@ export default function StudentsPage({ user }) {
         year: targetCohort,
         department: form.department || currentDefaultDept,
       }),
-      () => {
+      (r) => {
         if (targetCohort && targetCohort !== 'ALL') {
           setYear(targetCohort);
+        }
+        if (r?.initial_password) {
+          setOneTimeCreds([{ roll_number: r.student?.roll_number || form.roll_number.toUpperCase(), password: r.initial_password }]);
         }
         return `${form.roll_number} saved into ${targetCohort}`;
       }
@@ -183,6 +187,9 @@ export default function StudentsPage({ user }) {
         if (targetCohort && targetCohort !== 'ALL') {
           setYear(targetCohort);
         }
+        if (r?.initial_credentials?.length) {
+          setOneTimeCreds(r.initial_credentials);
+        }
         return `${r.enrolled_count} saved into ${targetCohort}${r.errors?.length ? `, ${r.errors.length} error(s)` : ''}`;
       }
     );
@@ -195,6 +202,9 @@ export default function StudentsPage({ user }) {
       (r) => {
         if (targetCohort && targetCohort !== 'ALL') {
           setYear(targetCohort);
+        }
+        if (r?.initial_credentials?.length) {
+          setOneTimeCreds(r.initial_credentials);
         }
         return `Imported ${r.enrolled_count} student(s) into ${targetCohort}${r.errors?.length ? ` · ${r.errors.length} row error(s)` : ''}`;
       }
@@ -214,7 +224,13 @@ export default function StudentsPage({ user }) {
     setDialog(null);
     setResetPwStudent(null);
     setNewPw('');
-    act(() => facultyApi.studentPassword(roll, pw), 'Password updated (also for un-submitted exam enrolments)');
+    act(
+      () => facultyApi.studentPassword(roll, pw),
+      (r) => {
+        setOneTimeCreds([{ roll_number: r?.roll_number || roll, password: r?.temporary_password || pw }]);
+        return 'Password updated (also for un-submitted exam enrolments)';
+      }
+    );
   };
   const del = (s) => {
     executeWithConfirm({
@@ -246,14 +262,12 @@ export default function StudentsPage({ user }) {
       if (/^\s*[=+\-@\t\r]/.test(str)) str = "'" + str;
       return `"${str.replace(/"/g, '""')}"`;
     };
-    const headers = ['Roll Number', 'Full Name', 'Password', 'Year', 'Section', 'Department', 'Email'];
+    const headers = ['Roll Number', 'Full Name', 'Year', 'Section', 'Department', 'Email'];
     const csvContent = [headers.join(',')];
     rows.forEach((s) => {
-      const pw = s.password_plain || '';
       csvContent.push([
         esc(s.roll_number),
         esc(s.full_name),
-        esc(pw),
         esc(s.year),
         esc(s.section),
         esc(s.department),
@@ -269,7 +283,7 @@ export default function StudentsPage({ user }) {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-    toast('Student directory exported to CSV with passwords', 'success');
+    toast('Student directory exported to CSV (passwords are never stored in plaintext)', 'success');
   };
 
   return (
@@ -608,6 +622,79 @@ export default function StudentsPage({ user }) {
               </button>
             </div>
           </Field>
+        </Modal>
+      )}
+
+      {oneTimeCreds && oneTimeCreds.length > 0 && (
+        <Modal
+          title={`One-Time Credentials (${oneTimeCreds.length})`}
+          subtitle="Shown once — copy or download CSV slips now. Passwords are stored hashed and cannot be viewed again."
+          width={540}
+          onClose={() => setOneTimeCreds(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="f-btn"
+                onClick={() => {
+                  const text = oneTimeCreds.map((c) => `${c.roll_number},${c.password}`).join('\n');
+                  copyToClipboard(text).then(() => toast('Copied all credentials', 'success')).catch(() => {});
+                }}
+              >
+                <Copy size={14} /> Copy All
+              </button>
+              <button
+                type="button"
+                className="f-btn"
+                onClick={() => {
+                  const lines = ['Roll Number,Temporary Password', ...oneTimeCreds.map((c) => `"${String(c.roll_number).replace(/"/g, '""')}","${String(c.password).replace(/"/g, '""')}"`)];
+                  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'one_time_student_credentials.csv';
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  setTimeout(() => URL.revokeObjectURL(url), 1500);
+                }}
+              >
+                <Download size={14} /> Download CSV
+              </button>
+              <button type="button" className="f-btn f-btn-primary" onClick={() => setOneTimeCreds(null)}>
+                Done — I Saved These
+              </button>
+            </>
+          }
+        >
+          <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', borderRadius: 8, padding: '9px 12px', fontSize: '.82rem', fontWeight: 600, marginBottom: 12 }}>
+            Shown once — copy or print slips now. Once closed, these passwords cannot be recovered (only reset).
+          </div>
+          <div style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}>
+            <table className="f-table" style={{ margin: 0 }}>
+              <thead>
+                <tr><th>Roll Number</th><th>Temporary Password</th><th /></tr>
+              </thead>
+              <tbody>
+                {oneTimeCreds.map((c) => (
+                  <tr key={c.roll_number}>
+                    <td className="mono"><b>{c.roll_number}</b></td>
+                    <td className="mono">{c.password}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="f-icon-btn"
+                        title="Copy password"
+                        onClick={() => copyToClipboard(c.password).then(() => toast(`Copied password for ${c.roll_number}`, 'success')).catch(() => {})}
+                      >
+                        <Copy size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Modal>
       )}
 

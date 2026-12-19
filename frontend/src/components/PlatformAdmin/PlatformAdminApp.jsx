@@ -134,7 +134,7 @@ const btnGhost = {
 
 export default function PlatformAdminApp() {
   const [user, setUser] = useState(null);
-  const [booting, setBooting] = useState(true);
+  const [booting, setBooting] = useState(() => Boolean(tokens.faculty()));
   const [tab, setTab] = useState('tenants');
   const [tenants, setTenants] = useState([]);
   const [selectedTid, setSelectedTid] = useState('');
@@ -182,27 +182,42 @@ export default function PlatformAdminApp() {
     const res = await platformApi.tenants();
     const list = res?.tenants || [];
     setTenants(list);
-    if (!selectedTid && list.length) setSelectedTid(list[0].id);
-  }, [selectedTid]);
-
-  useEffect(() => {
-    if (!tokens.faculty()) {
-      setBooting(false);
-      return;
-    }
-    facultyApi.me()
-      .then((u) => {
-        if (u?.role === 'SUPER_ADMIN' && !u?.tenant_id) setUser(u);
-        else tokens.setFaculty(null);
-      })
-      .catch(() => tokens.setFaculty(null))
-      .finally(() => setBooting(false));
+    setSelectedTid((prev) => prev || (list.length ? list[0].id : ''));
   }, []);
 
   useEffect(() => {
-    if (!user) return;
-    loadTenants().catch((e) => flash(e.message, 'err'));
-  }, [user, loadTenants]);
+    if (!tokens.faculty()) return undefined;
+    let cancelled = false;
+    facultyApi.me()
+      .then((u) => {
+        if (cancelled) return;
+        if (u?.role === 'SUPER_ADMIN' && !u?.tenant_id) setUser(u);
+        else tokens.setFaculty(null);
+      })
+      .catch(() => {
+        if (!cancelled) tokens.setFaculty(null);
+      })
+      .finally(() => {
+        if (!cancelled) setBooting(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let cancelled = false;
+    platformApi.tenants()
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.tenants || [];
+        setTenants(list);
+        setSelectedTid((prev) => prev || (list.length ? list[0].id : ''));
+      })
+      .catch((e) => {
+        if (!cancelled) setMsg({ type: 'err', text: e.message || 'Failed to load tenants.' });
+      });
+    return () => { cancelled = true; };
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   User, KeyRound, ShieldCheck, ShieldX, Users, Server, Bell, FileCheck2, LogOut, Plus, Trash2, CheckCircle2,
   XCircle, Palette, Upload, RotateCcw, GraduationCap, Activity, Cpu, HardDrive, BookMarked, Zap, Briefcase, Building2,
-  Pencil, Eye, EyeOff, Camera
+  Pencil, Eye, EyeOff, Camera, CreditCard, Download
 } from 'lucide-react';
 import { Empty, Field, Toggle, FacultyConfirmModal } from '../common';
 import { executeWithConfirm } from '../confirmHelper';
@@ -71,6 +71,7 @@ const SECTIONS = [
   ['profile', User, 'Profile'],
   ['security', KeyRound, 'Password'],
   ['branding', Palette, 'Branding & Logo'],
+  ['billing', CreditCard, 'Billing & Plan'],
   ['notifications', Bell, 'Alerts'],
   ['academic_structure', GraduationCap, 'Academic & Faculty Structure'],
   ['access', Users, 'Faculty & Invigilators'],
@@ -396,7 +397,137 @@ function Security({ onLogout }) {
   );
 }
 
-function BrandingSection({ user }) {
+function BillingSection() {
+  const toast = useToast();
+  const { data, loading, reload } = useAsync(() => facultyApi.billingLedger(), []);
+  const s = data || {};
+  const entries = s.entries || [];
+  const quota = s.seat_quota;
+  const used = Number(s.billable_students || 0);
+  const pct = quota ? Math.min(100, Math.round((used / Math.max(1, quota)) * 100)) : 0;
+
+  const downloadCsv = () => {
+    const esc = (v) => {
+      let str = String(v ?? '');
+      if (/^\s*[=+\-@\t\r]/.test(str)) str = "'" + str;
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const lines = [
+      'Semester,Roll Number,First Slot ID,Billable At,Unit Price (INR),GST (%),Line Total (INR)',
+      ...entries.map((r) => {
+        const up = Number(r.unit_price_paise || 0);
+        const bps = Number(r.gst_rate_bps || 0);
+        const gst = Math.floor((up * bps + 5000) / 10000);
+        return [
+          esc(r.semester_code),
+          esc(r.roll_number_snapshot),
+          esc(r.first_slot_id),
+          esc(r.billable_at),
+          (up / 100).toFixed(2),
+          (bps / 100).toFixed(2),
+          ((up + gst) / 100).toFixed(2),
+        ].join(',');
+      }),
+    ];
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `billing_${s.slug || 'institution'}_${s.active_semester_code || 'semester'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('Billing statement exported to CSV', 'success');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <section className="f-card">
+        <div className="f-card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3><CreditCard size={18} /> Billing &amp; Plan Usage (Read-Only)</h3>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="f-btn sm" onClick={reload}>Refresh</button>
+            <button type="button" className="f-btn sm f-btn-primary" disabled={!entries.length} onClick={downloadCsv}>
+              <Download size={14} /> Download CSV
+            </button>
+          </div>
+        </div>
+        <div className="f-info" style={{ marginBottom: 14 }}>
+          Read-only view of your institution's immutable semester billing ledger. Plan, pricing, and billing status are managed by the platform administrator.
+        </div>
+        {loading && !data ? (
+          <div className="f-center-pad"><div className="spinner" /></div>
+        ) : (
+          <>
+            <div className="f-grid4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
+                <div className="f-muted" style={{ fontSize: '.78rem' }}>Active Semester</div>
+                <div style={{ fontWeight: 750, fontSize: '1.1rem', marginTop: 4 }}>{s.active_semester_code || '—'}</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>Plan: {s.plan_type || 'PAYG'} · {s.status || 'ACTIVE'}</div>
+              </div>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
+                <div className="f-muted" style={{ fontSize: '.78rem' }}>Billable Students</div>
+                <div style={{ fontWeight: 750, fontSize: '1.1rem', marginTop: 4 }}>{used}{quota != null ? ` / ${quota}` : ''}</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>₹{((s.unit_price_paise || 10000) / 100).toFixed(2)} + {((s.gst_rate_bps || 1800) / 100).toFixed(0)}% GST</div>
+              </div>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
+                <div className="f-muted" style={{ fontSize: '.78rem' }}>Base + GST</div>
+                <div style={{ fontWeight: 750, fontSize: '1.1rem', marginTop: 4 }}>₹{Number(s.base_amount_inr || 0).toFixed(2)} + ₹{Number(s.gst_amount_inr || 0).toFixed(2)}</div>
+                <div style={{ fontSize: '.74rem', color: '#64748b' }}>Exact integer paise math</div>
+              </div>
+              <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, padding: 14 }}>
+                <div style={{ fontSize: '.78rem', color: '#1e40af', fontWeight: 600 }}>Total Payable</div>
+                <div style={{ fontWeight: 800, fontSize: '1.2rem', color: '#1e3a8a', marginTop: 4 }}>₹{Number(s.total_amount_inr || 0).toFixed(2)}</div>
+                <div style={{ fontSize: '.74rem', color: '#3b82f6' }}>{s.is_sandbox ? 'Sandbox (Exempt)' : 'Immutable Ledger'}</div>
+              </div>
+            </div>
+            {s.plan_type === 'SEAT_PACK' && quota != null && (
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '.8rem', marginBottom: 4 }}>
+                  <span>Seat Quota Usage ({used} of {quota})</span>
+                  <b>{pct}%</b>
+                </div>
+                <div style={{ height: 8, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+                  <div style={{ width: `${pct}%`, height: '100%', background: pct >= 90 ? '#dc2626' : pct >= 75 ? '#d97706' : '#2563eb' }} />
+                </div>
+              </div>
+            )}
+            {entries.length === 0 ? (
+              <Empty text="No billable student exam starts recorded for this semester yet." />
+            ) : (
+              <div className="f-table-wrap">
+                <table className="f-table">
+                  <thead>
+                    <tr><th>Semester</th><th>Roll Number</th><th>First Slot</th><th>Billable At</th><th>Base (₹)</th><th>GST (₹)</th></tr>
+                  </thead>
+                  <tbody>
+                    {entries.slice(0, 200).map((r) => {
+                      const up = Number(r.unit_price_paise || 0);
+                      const gst = Math.floor((up * Number(r.gst_rate_bps || 0) + 5000) / 10000);
+                      return (
+                        <tr key={r.id}>
+                          <td className="mono">{r.semester_code}</td>
+                          <td className="mono"><b>{r.roll_number_snapshot}</b></td>
+                          <td className="mono">{r.first_slot_id}</td>
+                          <td>{String(r.billable_at || '').slice(0, 19).replace('T', ' ')}</td>
+                          <td>{(up / 100).toFixed(2)}</td>
+                          <td>{(gst / 100).toFixed(2)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function BrandingSection() {
   const toast = useToast();
   const fileInputRef = useRef(null);
   const { branding, setBrandingState } = useBranding() || {};
@@ -2047,7 +2178,7 @@ function System() {
   );
 }
 
-const ADMIN_ONLY_SECTIONS = new Set(['branding', 'academic_structure', 'access', 'system']);
+const ADMIN_ONLY_SECTIONS = new Set(['branding', 'billing', 'academic_structure', 'access', 'system']);
 
 export default function SettingsPage({ section, go, user, setUser, onLogout }) {
   const isInvigilator = user?.role === 'INVIGILATOR';
@@ -2098,7 +2229,8 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
           />
         )}
         {activeSection === 'security' && <Security onLogout={onLogout} />}
-        {isSuperAdmin && activeSection === 'branding' && <BrandingSection user={user} />}
+        {isSuperAdmin && activeSection === 'branding' && <BrandingSection />}
+        {isSuperAdmin && activeSection === 'billing' && <BillingSection />}
         {!isInvigilator && activeSection === 'notifications' && <Notifications />}
         {isSuperAdmin && (activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
           <AcademicStructureSection
