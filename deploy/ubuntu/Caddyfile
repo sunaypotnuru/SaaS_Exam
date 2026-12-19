@@ -1,0 +1,47 @@
+# ExamProctor Multi-Tenant Production Reverse Proxy (Caddy 2)
+# Requires Caddy built with your DNS provider plugin for wildcard TLS (*.examproctor.in),
+# or replace with HTTP-01 / corporate CA certificate on LAN/staging.
+
+{
+	email {$ACME_EMAIL:ops@examproctor.in}
+}
+
+*.{$BASE_DOMAIN:examproctor.in} {
+	# Uncomment and configure DNS-01 provider module for automatic wildcard TLS:
+	# tls {
+	#     dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	# }
+
+	encode zstd gzip
+
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy exam-server:8000 {
+		# Preserve original subdomain Host header for FastAPI tenant resolution
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+
+		# Extended timeouts for WebSockets (/ws/student, /ws/faculty, /ws/run) and archive exports
+		transport http {
+			read_timeout 300s
+			write_timeout 300s
+			dial_timeout 10s
+			keepalive 90s
+			keepalive_idle_conns 256
+		}
+
+		flush_interval -1
+	}
+
+	log {
+		output file /var/log/caddy/examproctor_access.log {
+			roll_size 50mb
+			roll_keep 10
+		}
+		format json
+	}
+}

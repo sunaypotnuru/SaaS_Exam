@@ -1,0 +1,117 @@
+# Standalone OS-Agnostic Ubuntu Production Compose Template (Option B Multi-Tenant)
+# Do NOT run against the active Windows live exam stack — use on the target Ubuntu server.
+#
+# Usage on Ubuntu:
+#   docker compose -f deploy/ubuntu/docker-compose.prod.yml --env-file .env.prod up -d
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: ep-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BASE_DOMAIN: ${BASE_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - caddy_logs:/var/log/caddy
+    depends_on:
+      exam-server:
+        condition: service_healthy
+    networks:
+      - ep_edge
+      - ep_internal
+
+  exam-server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: examproctor-cloud:v2-multitenant
+    container_name: ep-server
+    restart: unless-stopped
+    # Expose ONLY internally to Caddy (no direct 8473 exposure on public NIC)
+    expose:
+      - "8000"
+    environment:
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8000"
+      WEB_CONCURRENCY: "1"
+      FORCE_HTTPS: "true"
+      TRUST_PROXY_HEADERS: "true"
+      MULTI_TENANT_STRICT: "true"
+      BASE_DOMAIN: ${BASE_DOMAIN}
+      ADMIN_SUBDOMAIN: ${ADMIN_SUBDOMAIN:-admin}
+      ALLOWED_BASE_DOMAINS: ${ALLOWED_BASE_DOMAINS}
+      DB_BACKEND: ${DB_BACKEND:-supabase}
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_KEY: ${SUPABASE_KEY}
+      SESSION_SECRET: ${SESSION_SECRET}
+      EVIDENCE_HMAC_KEY: ${EVIDENCE_HMAC_KEY}
+      PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL}
+      PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD}
+      PLATFORM_ADMIN_NAME: ${PLATFORM_ADMIN_NAME:-Platform Founder}
+      BILLING_UNIT_PAISE: ${BILLING_UNIT_PAISE:-10000}
+      GST_RATE_BPS: ${GST_RATE_BPS:-1800}
+      DEFAULT_SEMESTER_CODE: ${DEFAULT_SEMESTER_CODE:-2026-ODD}
+      MYSQL_HOST: exam-mysql
+      POSTGRES_HOST: exam-postgres
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-examadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - exam_data:/app/data
+      - ../../release-assets:/app/release-assets:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      - exam-mysql
+      - exam-postgres
+    networks:
+      - ep_internal
+
+  exam-mysql:
+    image: mariadb:11.4
+    container_name: ep-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - ep_internal
+
+  exam-postgres:
+    image: postgres:16-alpine
+    container_name: ep-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-examadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: exam_sandbox
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - ep_internal
+
+volumes:
+  caddy_data:
+  caddy_config:
+  caddy_logs:
+  exam_data:
+  mysql_data:
+  pg_data:
+
+networks:
+  ep_edge:
+  ep_internal:
+    internal: false
