@@ -429,7 +429,8 @@ def test_snapshot_dir_permissions_posix(tmp_path):
         pytest.skip("POSIX permission bits checked on Linux container run")
     from snapshot_manager import SnapshotManager
 
-    sm = SnapshotManager(tmp_path)
+    sm = SnapshotManager()
+    sm.snapshots_dir = tmp_path
     cdir = sm.get_snapshot_dir("slot1", "R1", create=True, tenant_id="t-perm-1")
     assert (os.stat(tmp_path).st_mode & 0o777) == 0o700
     assert (os.stat(tmp_path / "t-perm-1").st_mode & 0o777) == 0o700

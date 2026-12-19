@@ -171,6 +171,7 @@ export default function PlatformAdminApp() {
   // Billing / Audit / Health / Support View / Entitlement Catalog
   const [billing, setBilling] = useState(null);
   const [invoices, setInvoices] = useState([]);
+  const [invAction, setInvAction] = useState({ id: '', mode: '', value: '' });
   const [metrics, setMetrics] = useState(null);
   const [auditRows, setAuditRows] = useState([]);
   const [health, setHealth] = useState(null);
@@ -722,10 +723,42 @@ export default function PlatformAdminApp() {
                               <button type="button" style={btnSm} onClick={async () => { try { await platformApi.issueInvoice(inv.id); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice issued.'); } catch (ex) { flash(ex.message, 'err'); } }}>Issue</button>
                             )}
                             {inv.status === 'ISSUED' && (
-                              <button type="button" style={btnSm} onClick={async () => { const ref = window.prompt('Payment reference (UTR / NEFT / Cheque):', '') || ''; try { await platformApi.markInvoicePaid(inv.id, { payment_reference: ref }); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice marked paid.'); } catch (ex) { flash(ex.message, 'err'); } }}>Mark Paid</button>
+                              <button type="button" style={btnSm} onClick={() => setInvAction({ id: inv.id, mode: 'paid', value: '' })}>Mark Paid</button>
                             )}
                             {inv.status !== 'VOID' && (
-                              <button type="button" style={btnSm} onClick={async () => { const reason = window.prompt('Reason for voiding invoice:'); if (!reason) return; try { await platformApi.voidInvoice(inv.id, { void_reason: reason }); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice voided.'); } catch (ex) { flash(ex.message, 'err'); } }}>Void</button>
+                              <button type="button" style={btnSm} onClick={() => setInvAction({ id: inv.id, mode: 'void', value: '' })}>Void</button>
+                            )}
+                            {invAction.id === inv.id && (
+                              <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginTop: 4, width: '100%' }}>
+                                <input
+                                  type="text"
+                                  placeholder={invAction.mode === 'paid' ? 'Payment ref (UTR/NEFT)' : 'Void reason (required)'}
+                                  value={invAction.value}
+                                  onChange={(e) => setInvAction((prev) => ({ ...prev, value: e.target.value }))}
+                                  style={{ ...inputStyle, width: 160, marginTop: 0, padding: '3px 6px', fontSize: '0.75rem' }}
+                                />
+                                <button
+                                  type="button"
+                                  style={btnSm}
+                                  onClick={async () => {
+                                    try {
+                                      if (invAction.mode === 'paid') {
+                                        await platformApi.markInvoicePaid(inv.id, { payment_reference: invAction.value.trim() });
+                                        flash('Invoice marked paid.');
+                                      } else {
+                                        if (!invAction.value.trim()) { flash('Void reason is required.', 'err'); return; }
+                                        await platformApi.voidInvoice(inv.id, { void_reason: invAction.value.trim() });
+                                        flash('Invoice voided.');
+                                      }
+                                      setInvAction({ id: '', mode: '', value: '' });
+                                      setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
+                                    } catch (ex) { flash(ex.message, 'err'); }
+                                  }}
+                                >
+                                  Confirm
+                                </button>
+                                <button type="button" style={btnSm} onClick={() => setInvAction({ id: '', mode: '', value: '' })}>Cancel</button>
+                              </div>
                             )}
                           </td>
                         </tr>
