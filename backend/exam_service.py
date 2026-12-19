@@ -62,11 +62,14 @@ from security import agent_key, hash_password, hmac_hex, verify_password
 from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
 from tenant_context import (
     _REQ_TENANT_ID as _REQ_TENANT_CTX,
+    check_concurrent_candidate_quota,
+    check_entitlement,
     check_seat_quota_available,
     current_support_tenant_id,
     current_tenant_id,
     effective_tenant_id,
     format_public_branding,
+    get_tenant_billing_lock,
     get_tenant_by_id,
     invalidate_tenant_cache,
     is_platform_context,
@@ -75,6 +78,7 @@ from tenant_context import (
     set_request_context,
     validate_branding_patch,
 )
+from entitlements import effective_tenant_status, is_module_enabled
 
 logger = logging.getLogger("exam_service")
 
@@ -1466,7 +1470,47 @@ class ExamService:
         if not clean.get("faculty_in_charge"):
             raise ServiceError(400, "Faculty in charge is required.")
         is_mcq = clean.get("exam_type") == "MCQ"
-        allow_viva = bool(clean.get("allow_viva_pause", True)) and not is_mcq
+        tenant_row = get_tenant_by_id(eff_tid) or {}
+        if effective_tenant_status(tenant_row) in ("READ_ONLY", "SUSPENDED"):
+            raise ServiceError(
+                403,
+                f"This institution is in {effective_tenant_status(tenant_row)} mode. Creating new exam slots is disabled.",
+            )
+        # Strict backend entitlement enforcement (fail-closed)
+        req_mod = "mcq_exams" if is_mcq else "coding_lab"
+        ok_m, err_m = check_entitlement(tenant_row, req_mod)
+        if not ok_m:
+            raise ServiceError(403, err_m["detail"])
+        if "sql_dialect" in data and data.get("sql_dialect"):
+            d_low = str(data.get("sql_dialect")).strip().lower()
+            d_mod = {"mysql": "sql_mariadb", "mariadb": "sql_mariadb", "postgresql": "sql_postgres", "postgres": "sql_postgres", "sqlite": "sql_sqlite"}.get(d_low)
+            if d_mod:
+                ok_d, err_d = check_entitlement(tenant_row, d_mod)
+                if not ok_d:
+                    raise ServiceError(403, err_d["detail"])
+        elif not is_module_enabled(tenant_row, "sql_mariadb"):
+            clean["sql_dialect"] = "sqlite" if is_module_enabled(tenant_row, "sql_sqlite") else ""
+        if data.get("enable_camera_proctoring") is True:
+            ok_c, err_c = check_entitlement(tenant_row, "camera_proctoring")
+            if not ok_c:
+                raise ServiceError(403, err_c["detail"])
+        elif not is_module_enabled(tenant_row, "camera_proctoring"):
+            clean["enable_camera_proctoring"] = False
+        if data.get("audio_proctoring") is True:
+            ok_a, err_a = check_entitlement(tenant_row, "audio_proctoring")
+            if not ok_a:
+                raise ServiceError(403, err_a["detail"])
+        elif not is_module_enabled(tenant_row, "audio_proctoring"):
+            clean["audio_proctoring"] = False
+        if data.get("allow_viva_pause") is True and not is_mcq:
+            ok_v, err_v = check_entitlement(tenant_row, "viva_pause")
+            if not ok_v:
+                raise ServiceError(403, err_v["detail"])
+        allow_viva = (
+            bool(clean.get("allow_viva_pause", True))
+            and not is_mcq
+            and is_module_enabled(tenant_row, "viva_pause")
+        )
         clean["allow_viva_pause"] = allow_viva
         if not allow_viva:
             import secrets as _sec
@@ -1720,10 +1764,36 @@ class ExamService:
         with self.slot_lock_for(slot["id"]):
             slot = self.require_slot(slot["id"])
             self._assert_actor_slot_access(slot, actor, require_owner=True)
+            t_upd = get_tenant_by_id(str(slot.get("tenant_id") or current_tenant_id())) or {}
+            if "exam_type" in data and data.get("exam_type") is not None:
+                et_mod = "mcq_exams" if clean.get("exam_type") == "MCQ" else "coding_lab"
+                ok_et, err_et = check_entitlement(t_upd, et_mod)
+                if not ok_et:
+                    raise ServiceError(403, err_et["detail"])
+            if "sql_dialect" in data and data.get("sql_dialect"):
+                d_low = str(data.get("sql_dialect")).strip().lower()
+                d_mod = {"mysql": "sql_mariadb", "mariadb": "sql_mariadb", "postgresql": "sql_postgres", "postgres": "sql_postgres", "sqlite": "sql_sqlite"}.get(d_low)
+                if d_mod:
+                    ok_d, err_d = check_entitlement(t_upd, d_mod)
+                    if not ok_d:
+                        raise ServiceError(403, err_d["detail"])
+            if data.get("enable_camera_proctoring") is True:
+                ok_c, err_c = check_entitlement(t_upd, "camera_proctoring")
+                if not ok_c:
+                    raise ServiceError(403, err_c["detail"])
+            if data.get("audio_proctoring") is True:
+                ok_a, err_a = check_entitlement(t_upd, "audio_proctoring")
+                if not ok_a:
+                    raise ServiceError(403, err_a["detail"])
+            if data.get("allow_viva_pause") is True and clean.get("exam_type", slot.get("exam_type")) != "MCQ":
+                ok_v, err_v = check_entitlement(t_upd, "viva_pause")
+                if not ok_v:
+                    raise ServiceError(403, err_v["detail"])
             is_mcq = clean.get("exam_type", slot.get("exam_type")) == "MCQ"
             allow_viva = (
                 bool(clean.get("allow_viva_pause", slot.get("allow_viva_pause", True)))
                 and not is_mcq
+                and is_module_enabled(t_upd, "viva_pause")
             )
             clean["allow_viva_pause"] = allow_viva
             if slot["status"] == "LAUNCHED":
@@ -1868,11 +1938,16 @@ class ExamService:
         slot = self.require_slot(slot_id)
         slot_tid = str(slot.get("tenant_id") or current_tenant_id())
         tenant = get_tenant_by_id(slot_tid) or {}
-        if str(tenant.get("status") or "ACTIVE").upper() in ("READ_ONLY", "SUSPENDED"):
+        eff_st = effective_tenant_status(tenant)
+        if eff_st in ("READ_ONLY", "SUSPENDED"):
             raise ServiceError(
                 403,
-                f"This institution is in {tenant.get('status')} mode. Launching exam slots is disabled.",
+                f"This institution is in {eff_st} mode (contract expired or billing hold). Launching exam slots is disabled.",
             )
+        req_l_mod = "mcq_exams" if slot.get("exam_type") == "MCQ" else "coding_lab"
+        ok_lm, err_lm = check_entitlement(tenant, req_l_mod)
+        if not ok_lm:
+            raise ServiceError(403, err_lm["detail"])
         with self.slot_lock_for(slot["id"]):
             slot = self.require_slot(slot["id"])
             if not is_auto_sys:
@@ -1959,7 +2034,7 @@ class ExamService:
             owner_email = str(slot.get("created_by") or slot.get("faculty_email") or "system-scheduler").strip().lower()
             slot_tid = str(slot.get("tenant_id") or "")
             t_rec = get_tenant_by_id(slot_tid) if slot_tid else None
-            if t_rec and str(t_rec.get("status") or "ACTIVE").upper() in ("READ_ONLY", "SUSPENDED"):
+            if t_rec and effective_tenant_status(t_rec) in ("READ_ONLY", "SUSPENDED"):
                 continue
             toks = set_request_context(tenant_id=slot_tid) if slot_tid else None
             try:
@@ -6071,22 +6146,26 @@ th{{background:#f1f5f9;}}
                         412,
                         "Prohibited applications are still closing on your workstation. Please wait a moment until cleanup completes.",
                     )
-            # Enforce SEAT_PACK quota BEFORE transitioning REGISTERED -> ACTIVE
+            # Atomic per-tenant billing & concurrency lock prevents SEAT_PACK / concurrent-cap race conditions
             eff_tid = slot.get("tenant_id") or current_tenant_id()
-            q_ok, q_msg = check_seat_quota_available(eff_tid, slot, fresh_cand)
-            if not q_ok:
-                raise ServiceError(402, q_msg)
-            cand = self._update_candidate(
-                slot["id"],
-                fresh_cand["roll_number"],
-                {"status": "ACTIVE", "start_time": utcnow()},
-            )
-            # Immutable INR 100 + GST semester billing hook (idempotent, NO cascade delete)
-            record_billable_student_if_needed(
-                eff_tid,
-                slot,
-                fresh_cand,
-            )
+            with get_tenant_billing_lock(eff_tid):
+                cc_ok, cc_msg = check_concurrent_candidate_quota(eff_tid, slot, fresh_cand)
+                if not cc_ok:
+                    raise ServiceError(429, cc_msg)
+                q_ok, q_msg = check_seat_quota_available(eff_tid, slot, fresh_cand)
+                if not q_ok:
+                    raise ServiceError(402, q_msg)
+                cand = self._update_candidate(
+                    slot["id"],
+                    fresh_cand["roll_number"],
+                    {"status": "ACTIVE", "start_time": utcnow()},
+                )
+                # Immutable INR 100 + GST semester billing hook (idempotent, NO cascade delete)
+                record_billable_student_if_needed(
+                    eff_tid,
+                    slot,
+                    fresh_cand,
+                )
             self.ensure_starter_files(slot, cand)
             self.log_event(
                 slot,

@@ -4,6 +4,8 @@ EXAMPROCTOR — PLATFORM PLANE API (`/api/platform/*`)
 ===============================================================================
 Accessible ONLY on `admin.<base_domain>` by authenticated platform `SUPER_ADMIN`
 (`tenant_id IS NULL`). College `ADMIN` and all tenant roles receive `403`.
+Hardened against OWASP API3 (mass assignment via `extra="forbid"`), API5 (BFLA),
+CSV formula injection, last-SUPER_ADMIN lockout, and silent duplicate conflicts.
 ===============================================================================
 """
 
@@ -18,7 +20,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from config import (
     BILLING_UNIT_PAISE,
@@ -27,6 +29,17 @@ from config import (
     GST_RATE_BPS,
 )
 from database import ConflictError, repo, utcnow
+from entitlements import (
+    ENTITLEMENT_CATALOG,
+    ENTITLEMENT_PRESETS,
+    PROFILE_FIELDS,
+    default_entitlements_all_enabled,
+    effective_tenant_status,
+    is_contract_expired,
+    parse_entitlements,
+    validate_entitlements_patch,
+    validate_profile_patch,
+)
 from events import hub
 from main_state import presence
 from security import hash_password
@@ -47,6 +60,15 @@ APP_VER = "2.0.0"
 router = APIRouter(prefix="/api/platform", tags=["platform"])
 
 
+def _csv_safe(val: Any) -> Any:
+    if val is None:
+        return ""
+    s = str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def _platform_guard(request: Request) -> Dict[str, Any]:
     """Resolve and verify platform SUPER_ADMIN (`tenant_id IS NULL`) on platform host."""
     if not is_platform_context():
@@ -59,7 +81,11 @@ def _platform_guard(request: Request) -> Dict[str, Any]:
     return user
 
 
-class TenantCreateReq(BaseModel):
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TenantCreateReq(_StrictModel):
     slug: str
     display_name: str
     portal_title: Optional[str] = "Online Examination System"
@@ -71,10 +97,52 @@ class TenantCreateReq(BaseModel):
     seat_quota: Optional[int] = None
     is_sandbox: Optional[bool] = False
     custom_domain: Optional[str] = None
+    # Institutional Onboarding & Reference Profile
+    legal_name: Optional[str] = None
+    institution_type: Optional[str] = None
+    affiliation_body: Optional[str] = None
+    affiliation_code: Optional[str] = None
+    website_url: Optional[str] = None
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    state_code: Optional[str] = None
+    postal_code: Optional[str] = None
+    country: Optional[str] = "India"
+    primary_contact_name: Optional[str] = None
+    primary_contact_designation: Optional[str] = None
+    primary_contact_email: Optional[str] = None
+    primary_contact_phone: Optional[str] = None
+    tech_contact_name: Optional[str] = None
+    tech_contact_email: Optional[str] = None
+    tech_contact_phone: Optional[str] = None
+    billing_contact_name: Optional[str] = None
+    billing_contact_email: Optional[str] = None
+    billing_contact_phone: Optional[str] = None
+    billing_same_as_address: Optional[bool] = True
+    billing_address: Optional[str] = None
+    gstin: Optional[str] = None
+    pan: Optional[str] = None
+    tan: Optional[str] = None
+    mou_reference: Optional[str] = None
+    contract_start_date: Optional[str] = None
+    contract_end_date: Optional[str] = None
+    auto_expire_to_read_only: Optional[bool] = False
+    onboarding_status: Optional[str] = "APPROVED"
+    internal_notes: Optional[str] = None
+    max_students: Optional[int] = None
+    max_faculty: Optional[int] = None
+    max_concurrent_candidates: Optional[int] = None
+    max_storage_mb: Optional[int] = None
+    entitlements: Optional[Dict[str, bool]] = None
+    preset: Optional[str] = None
 
 
-class TenantUpdateReq(BaseModel):
+class TenantUpdateReq(_StrictModel):
     display_name: Optional[str] = None
+    slug: Optional[str] = None
     status: Optional[str] = None
     plan_type: Optional[str] = None
     unit_price_paise: Optional[int] = None
@@ -83,14 +151,91 @@ class TenantUpdateReq(BaseModel):
     active_semester_code: Optional[str] = None
     is_sandbox: Optional[bool] = None
     custom_domain: Optional[str] = None
+    # Institutional Onboarding & Reference Profile
+    legal_name: Optional[str] = None
+    institution_type: Optional[str] = None
+    affiliation_body: Optional[str] = None
+    affiliation_code: Optional[str] = None
+    website_url: Optional[str] = None
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    state_code: Optional[str] = None
+    postal_code: Optional[str] = None
+    country: Optional[str] = None
+    primary_contact_name: Optional[str] = None
+    primary_contact_designation: Optional[str] = None
+    primary_contact_email: Optional[str] = None
+    primary_contact_phone: Optional[str] = None
+    tech_contact_name: Optional[str] = None
+    tech_contact_email: Optional[str] = None
+    tech_contact_phone: Optional[str] = None
+    billing_contact_name: Optional[str] = None
+    billing_contact_email: Optional[str] = None
+    billing_contact_phone: Optional[str] = None
+    billing_same_as_address: Optional[bool] = None
+    billing_address: Optional[str] = None
+    gstin: Optional[str] = None
+    pan: Optional[str] = None
+    tan: Optional[str] = None
+    mou_reference: Optional[str] = None
+    contract_start_date: Optional[str] = None
+    contract_end_date: Optional[str] = None
+    auto_expire_to_read_only: Optional[bool] = None
+    onboarding_status: Optional[str] = None
+    internal_notes: Optional[str] = None
+    max_students: Optional[int] = None
+    max_faculty: Optional[int] = None
+    max_concurrent_candidates: Optional[int] = None
+    max_storage_mb: Optional[int] = None
 
 
-class CollegeAdminCreateReq(BaseModel):
+class TenantBrandingUpdateReq(_StrictModel):
+    display_name: Optional[str] = None
+    institution_name: Optional[str] = None
+    portal_title: Optional[str] = None
+    short_name: Optional[str] = None
+    logo_url: Optional[str] = None
+    favicon_url: Optional[str] = None
+    theme_colors: Optional[Dict[str, str]] = None
+    login_bg_mode: Optional[str] = None
+    login_bg_url: Optional[str] = None
+    login_bg_color: Optional[str] = None
+
+
+class TenantEntitlementsUpdateReq(_StrictModel):
+    entitlements: Optional[Dict[str, bool]] = None
+    preset: Optional[str] = None
+
+
+class CollegeAdminCreateReq(_StrictModel):
     email: str
     full_name: str
     password: str
     department: Optional[str] = "Administration"
     designation: Optional[str] = "College Exam Administrator"
+
+
+class PlatformAdminCreateReq(_StrictModel):
+    email: str
+    full_name: str
+    password: str
+
+
+class PlatformAdminUpdateReq(_StrictModel):
+    full_name: Optional[str] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = None
+
+
+def _enrich_tenant(t: Dict[str, Any]) -> Dict[str, Any]:
+    item = dict(t)
+    item["entitlements"] = parse_entitlements(t.get("entitlements"), default_if_empty=True)
+    item["effective_status"] = effective_tenant_status(t)
+    item["contract_expired"] = is_contract_expired(t)
+    return item
 
 
 @router.get("/health")
@@ -108,6 +253,7 @@ def platform_health(user=Depends(_platform_guard)):
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
+        "migration_version": "002",
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,
@@ -115,7 +261,146 @@ def platform_health(user=Depends(_platform_guard)):
         "monitor_last_tick": presence.monitor_last_tick or None,
         "dropped_events": hub.dropped_events,
         "tenants_count": repo.count("tenants"),
+        "active_slots_count": repo.count("exam_slots", {"status": "LAUNCHED"}),
+        "entitlement_modules_count": len(ENTITLEMENT_CATALOG),
         "time": utcnow(),
+    }
+
+
+@router.get("/entitlements/catalog")
+def get_entitlements_catalog(user=Depends(_platform_guard)):
+    return {
+        "modules": ENTITLEMENT_CATALOG,
+        "presets": ENTITLEMENT_PRESETS,
+    }
+
+
+@router.get("/admins")
+def list_platform_admins(user=Depends(_platform_guard)):
+    rows = [
+        r for r in repo.select("faculty_users", {"role": "SUPER_ADMIN"})
+        if not r.get("tenant_id")
+    ]
+    safe = [
+        {
+            "id": r.get("id"),
+            "email": r.get("email"),
+            "full_name": r.get("full_name"),
+            "is_active": bool(r.get("is_active", True)),
+            "token_version": int(r.get("token_version") or 1),
+            "last_login_at": r.get("last_login_at"),
+            "created_at": r.get("created_at"),
+        }
+        for r in rows
+    ]
+    return {"admins": safe}
+
+
+@router.post("/admins")
+def create_platform_admin(req: PlatformAdminCreateReq, user=Depends(_platform_guard)):
+    email = (req.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(400, "Valid email address is required.")
+    existing = [
+        r for r in repo.select("faculty_users", {"email": email}, limit=10)
+        if not r.get("tenant_id")
+    ]
+    if existing:
+        raise HTTPException(409, "A platform SUPER_ADMIN with this email already exists.")
+    try:
+        pw_hash = hash_password(req.password, validate_strength=True)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    now = utcnow()
+    row = {
+        "id": f"plat-{uuid.uuid4().hex[:12]}",
+        "tenant_id": None,
+        "email": email,
+        "password_hash": pw_hash,
+        "full_name": (req.full_name or email).strip()[:120],
+        "designation": "Platform Administrator",
+        "department": "Platform Operations",
+        "role": "SUPER_ADMIN",
+        "can_publish_transcripts": True,
+        "profile_pic_b64": "",
+        "is_active": True,
+        "token_version": 1,
+        "created_by": user["email"],
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        repo.insert("faculty_users", row)
+    except ConflictError:
+        raise HTTPException(409, "Platform SUPER_ADMIN already exists.")
+    from exam_service import service
+    service.audit(user["email"], "SUPER_ADMIN", "PLATFORM_ADMIN_CREATED", "", email, {"id": row["id"]})
+    return {
+        "admin": {
+            "id": row["id"],
+            "email": email,
+            "full_name": row["full_name"],
+            "role": "SUPER_ADMIN",
+            "is_active": True,
+        }
+    }
+
+
+@router.patch("/admins/{admin_id}")
+def update_platform_admin(
+    admin_id: str, req: PlatformAdminUpdateReq, user=Depends(_platform_guard)
+):
+    rows = repo.select("faculty_users", {"id": admin_id}, limit=1)
+    if not rows or rows[0].get("tenant_id") is not None or rows[0].get("role") != "SUPER_ADMIN":
+        raise HTTPException(404, "Platform SUPER_ADMIN account not found.")
+    target = rows[0]
+    patch: Dict[str, Any] = {}
+    if req.full_name is not None:
+        clean_name = req.full_name.strip()[:120]
+        if not clean_name:
+            raise HTTPException(400, "full_name cannot be empty.")
+        patch["full_name"] = clean_name
+    if req.is_active is False and bool(target.get("is_active", True)):
+        active_plat = [
+            r for r in repo.select("faculty_users", {"role": "SUPER_ADMIN"})
+            if not r.get("tenant_id") and bool(r.get("is_active", True))
+        ]
+        if len(active_plat) <= 1:
+            raise HTTPException(409, "Cannot deactivate the last active platform SUPER_ADMIN.")
+        patch["is_active"] = False
+        patch["token_version"] = int(target.get("token_version") or 1) + 1
+    elif req.is_active is True:
+        patch["is_active"] = True
+    if req.password is not None:
+        try:
+            patch["password_hash"] = hash_password(req.password, validate_strength=True)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        patch["password_changed_at"] = utcnow()
+        patch["token_version"] = int(target.get("token_version") or 1) + 1
+    if not patch:
+        return {"admin": {"id": target["id"], "email": target["email"], "is_active": bool(target.get("is_active", True))}}
+    patch["updated_at"] = utcnow()
+    repo.update("faculty_users", patch, {"id": admin_id})
+    import main as _main
+    _main._invalidate_faculty_cache(target["email"], None)
+    from exam_service import service
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "PLATFORM_ADMIN_UPDATED",
+        "",
+        target["email"],
+        {k: ("***" if k == "password_hash" else v) for k, v in patch.items() if k != "updated_at"},
+    )
+    return {
+        "admin": {
+            "id": target["id"],
+            "email": target["email"],
+            "full_name": patch.get("full_name", target["full_name"]),
+            "is_active": bool(patch.get("is_active", target.get("is_active", True))),
+            "token_version": patch.get("token_version", target.get("token_version", 1)),
+        }
     }
 
 
@@ -124,8 +409,9 @@ def list_tenants(user=Depends(_platform_guard)):
     tenants = repo.select("tenants", order=[("created_at", True)])
     out = []
     for t in tenants:
-        item = dict(t)
+        item = _enrich_tenant(t)
         item["student_count"] = repo.count("academic_students", {"tenant_id": t["id"], "is_active": True})
+        item["faculty_count"] = repo.count("faculty_users", {"tenant_id": t["id"], "is_active": True})
         item["slot_count"] = repo.count("exam_slots", {"tenant_id": t["id"]})
         item["billable_current_sem"] = repo.count(
             "semester_billing_ledger",
@@ -145,18 +431,42 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
         )
     if repo.select("tenants", {"slug": slug}, limit=1):
         raise HTTPException(409, f"Subdomain slug '{slug}' is already registered.")
+    clean_disp = (req.display_name or "").strip()[:120]
+    if not clean_disp:
+        raise HTTPException(400, "display_name is required.")
     plan = (req.plan_type or "PAYG").strip().upper()
     if plan not in ALLOWED_PLAN_TYPES:
         raise HTTPException(400, "plan_type must be PAYG or SEAT_PACK.")
     custom_dom = (req.custom_domain or "").strip().lower() or None
     if custom_dom and not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", custom_dom):
         raise HTTPException(400, "Invalid custom domain format.")
+
+    raw_profile = {k: getattr(req, k) for k in PROFILE_FIELDS if hasattr(req, k) and getattr(req, k) is not None}
+    try:
+        profile_patch = validate_profile_patch(raw_profile, {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    if req.preset:
+        p_key = req.preset.strip().lower()
+        if p_key not in ENTITLEMENT_PRESETS:
+            raise HTTPException(400, f"Invalid preset '{req.preset}'. Allowed: {', '.join(sorted(ENTITLEMENT_PRESETS))}.")
+        ent = dict(ENTITLEMENT_PRESETS[p_key]["modules"])
+    elif req.entitlements is not None:
+        try:
+            ent = validate_entitlements_patch(req.entitlements, default_entitlements_all_enabled())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    else:
+        ent = default_entitlements_all_enabled()
+
     tid = f"tenant-{uuid.uuid4().hex[:12]}"
     now = utcnow()
-    row = {
+    onb_status = profile_patch.get("onboarding_status") or "APPROVED"
+    row: Dict[str, Any] = {
         "id": tid,
         "slug": slug,
-        "display_name": (req.display_name or "").strip()[:120],
+        "display_name": clean_disp,
         "portal_title": (req.portal_title or "Online Examination System").strip()[:120],
         "short_name": (req.short_name or slug.upper()[:8]).strip()[:20],
         "logo_url": "",
@@ -173,17 +483,35 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
         "active_semester_code": (req.active_semester_code or DEFAULT_SEMESTER_CODE).strip().upper()[:32],
         "is_sandbox": bool(req.is_sandbox),
         "custom_domain": custom_dom,
+        "entitlements": ent,
+        "onboarding_status": onb_status,
+        "approved_by": user["email"] if onb_status in ("APPROVED", "LIVE") else "",
+        "approved_at": now if onb_status in ("APPROVED", "LIVE") else None,
         "created_at": now,
         "updated_at": now,
     }
+    row.update(profile_patch)
     try:
         repo.insert("tenants", row)
     except ConflictError:
         raise HTTPException(409, f"Subdomain '{slug}' or custom domain already exists.")
     invalidate_tenant_cache(tid, slug)
     from exam_service import service
-    service.audit(user["email"], "SUPER_ADMIN", "TENANT_CREATED", "", tid, {"slug": slug, "display_name": row["display_name"]})
-    return {"tenant": row}
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "TENANT_CREATED",
+        "",
+        tid,
+        {
+            "slug": slug,
+            "display_name": row["display_name"],
+            "plan_type": plan,
+            "onboarding_status": onb_status,
+            "enabled_modules": [k for k, v in ent.items() if v],
+        },
+    )
+    return {"tenant": _enrich_tenant(row)}
 
 
 @router.get("/tenants/{tenant_id}")
@@ -191,7 +519,7 @@ def get_tenant(tenant_id: str, user=Depends(_platform_guard)):
     tenant = get_tenant_by_id(tenant_id)
     if not tenant:
         raise HTTPException(404, "Tenant not found.")
-    return {"tenant": tenant}
+    return {"tenant": _enrich_tenant(tenant)}
 
 
 @router.patch("/tenants/{tenant_id}")
@@ -200,8 +528,20 @@ def update_tenant(tenant_id: str, req: TenantUpdateReq, user=Depends(_platform_g
     if not tenant:
         raise HTTPException(404, "Tenant not found.")
     patch: Dict[str, Any] = {}
+    old_slug = str(tenant.get("slug") or "")
     if req.display_name is not None:
-        patch["display_name"] = req.display_name.strip()[:120]
+        dn = req.display_name.strip()[:120]
+        if not dn:
+            raise HTTPException(400, "display_name cannot be empty.")
+        patch["display_name"] = dn
+    if req.slug is not None:
+        new_slug = req.slug.strip().lower()
+        if new_slug != old_slug:
+            if not is_valid_tenant_slug(new_slug):
+                raise HTTPException(400, "Invalid or reserved subdomain slug.")
+            if repo.select("tenants", {"slug": new_slug}, limit=1):
+                raise HTTPException(409, f"Subdomain slug '{new_slug}' is already registered.")
+            patch["slug"] = new_slug
     if req.status is not None:
         st = req.status.strip().upper()
         if st not in ALLOWED_TENANT_STATUSES:
@@ -227,15 +567,108 @@ def update_tenant(tenant_id: str, req: TenantUpdateReq, user=Depends(_platform_g
         if cd and not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", cd):
             raise HTTPException(400, "Invalid custom domain format.")
         patch["custom_domain"] = cd
+
+    sent_fields = req.model_fields_set if hasattr(req, "model_fields_set") else set()
+    raw_profile = {k: getattr(req, k) for k in PROFILE_FIELDS if k in sent_fields}
+    if raw_profile:
+        try:
+            patch.update(validate_profile_patch(raw_profile, tenant))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
     if not patch:
-        return {"tenant": tenant}
+        return {"tenant": _enrich_tenant(tenant)}
+
+    if "onboarding_status" in patch and patch["onboarding_status"] in ("APPROVED", "LIVE") and not tenant.get("approved_by"):
+        patch["approved_by"] = user["email"]
+        patch["approved_at"] = utcnow()
+
     patch["updated_at"] = utcnow()
-    repo.update("tenants", patch, {"id": tenant_id})
-    invalidate_tenant_cache(tenant_id, tenant.get("slug") or "")
-    updated = get_tenant_by_id(tenant_id)
+    try:
+        repo.update("tenants", patch, {"id": tenant_id})
+    except ConflictError:
+        raise HTTPException(409, "Subdomain slug or custom domain is already in use by another tenant.")
+    invalidate_tenant_cache(tenant_id, old_slug)
+    if "slug" in patch:
+        invalidate_tenant_cache(tenant_id, patch["slug"])
+    updated = get_tenant_by_id(tenant_id) or tenant
     from exam_service import service
-    service.audit(user["email"], "SUPER_ADMIN", "TENANT_UPDATED", "", tenant_id, patch)
-    return {"tenant": updated}
+    diff = {
+        k: {"before": tenant.get(k), "after": v}
+        for k, v in patch.items()
+        if k != "updated_at" and tenant.get(k) != v
+    }
+    if "status" in diff:
+        action = "TENANT_STATUS_UPDATED"
+    elif any(k in diff for k in ("contract_start_date", "contract_end_date", "mou_reference", "auto_expire_to_read_only", "plan_type", "unit_price_paise", "gst_rate_bps", "seat_quota")):
+        action = "TENANT_CONTRACT_UPDATED"
+    elif any(k in diff for k in PROFILE_FIELDS):
+        action = "TENANT_PROFILE_UPDATED"
+    else:
+        action = "TENANT_UPDATED"
+    service.audit(user["email"], "SUPER_ADMIN", action, "", tenant_id, {"changes": diff})
+    if "status" in diff or "display_name" in diff or "auto_expire_to_read_only" in diff or "contract_end_date" in diff:
+        hub.publish_faculty("branding_updated", tenant_id=tenant_id, branding=dict(format_public_branding(updated)))
+    return {"tenant": _enrich_tenant(updated)}
+
+
+@router.get("/tenants/{tenant_id}/entitlements")
+def get_tenant_entitlements(tenant_id: str, user=Depends(_platform_guard)):
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant:
+        raise HTTPException(404, "Tenant not found.")
+    return {
+        "tenant_id": tenant_id,
+        "slug": tenant.get("slug") or "",
+        "entitlements": parse_entitlements(tenant.get("entitlements"), default_if_empty=True),
+        "modules": ENTITLEMENT_CATALOG,
+        "presets": ENTITLEMENT_PRESETS,
+    }
+
+
+@router.put("/tenants/{tenant_id}/entitlements")
+def update_tenant_entitlements(
+    tenant_id: str, req: TenantEntitlementsUpdateReq, user=Depends(_platform_guard)
+):
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant:
+        raise HTTPException(404, "Tenant not found.")
+    before = parse_entitlements(tenant.get("entitlements"), default_if_empty=True)
+    if req.preset is not None:
+        pk = req.preset.strip().lower()
+        if pk not in ENTITLEMENT_PRESETS:
+            raise HTTPException(400, f"Invalid preset '{req.preset}'. Allowed: {', '.join(sorted(ENTITLEMENT_PRESETS))}.")
+        after = dict(ENTITLEMENT_PRESETS[pk]["modules"])
+    elif req.entitlements is not None:
+        try:
+            after = validate_entitlements_patch(req.entitlements, before)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    else:
+        raise HTTPException(400, "Provide either 'entitlements' map or 'preset'.")
+
+    changes = {k: {"before": before.get(k), "after": after.get(k)} for k in after if before.get(k) != after.get(k)}
+    if changes:
+        repo.update("tenants", {"entitlements": after, "updated_at": utcnow()}, {"id": tenant_id})
+        invalidate_tenant_cache(tenant_id, tenant.get("slug") or "")
+        updated = get_tenant_by_id(tenant_id) or tenant
+        hub.publish_faculty("branding_updated", tenant_id=tenant_id, branding=dict(format_public_branding(updated)))
+        from exam_service import service
+        service.audit(
+            user["email"],
+            "SUPER_ADMIN",
+            "TENANT_ENTITLEMENTS_UPDATED",
+            "",
+            tenant_id,
+            {"preset": req.preset, "changes": changes},
+        )
+    return {
+        "tenant_id": tenant_id,
+        "slug": tenant.get("slug") or "",
+        "entitlements": after,
+        "changed_count": len(changes),
+        "changes": changes,
+    }
 
 
 @router.get("/tenants/{tenant_id}/branding")
@@ -248,13 +681,14 @@ def get_tenant_branding(tenant_id: str, user=Depends(_platform_guard)):
 
 @router.put("/tenants/{tenant_id}/branding")
 def update_tenant_branding(
-    tenant_id: str, req: Dict[str, Any], request: Request, user=Depends(_platform_guard)
+    tenant_id: str, req: TenantBrandingUpdateReq, request: Request, user=Depends(_platform_guard)
 ):
     tenant = get_tenant_by_id(tenant_id)
     if not tenant:
         raise HTTPException(404, "Tenant not found.")
+    payload = req.model_dump(exclude_unset=True)
     try:
-        patch = validate_branding_patch(req, tenant)
+        patch = validate_branding_patch(payload, tenant)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     if not patch:
@@ -320,7 +754,10 @@ def create_tenant_admin(
         "created_at": now,
         "updated_at": now,
     }
-    repo.insert("faculty_users", row)
+    try:
+        repo.insert("faculty_users", row)
+    except ConflictError:
+        raise HTTPException(409, "A staff user with this email already exists in this college.")
     from exam_service import service
     service.audit(user["email"], "SUPER_ADMIN", "TENANT_ADMIN_CREATED", "", tenant_id, {"email": email})
     return {
@@ -359,20 +796,30 @@ def export_tenant_billing_csv(
         gst_bps = int(r.get("gst_rate_bps") or 0)
         line_gst = (unit_p * gst_bps + 5000) // 10000
         w.writerow([
-            summary["slug"],
-            r.get("semester_code"),
-            r.get("student_id"),
-            r.get("roll_number_snapshot"),
-            r.get("first_slot_id"),
-            r.get("billable_at"),
+            _csv_safe(summary["slug"]),
+            _csv_safe(r.get("semester_code")),
+            _csv_safe(r.get("student_id")),
+            _csv_safe(r.get("roll_number_snapshot")),
+            _csv_safe(r.get("first_slot_id")),
+            _csv_safe(r.get("billable_at")),
             f"{unit_p / 100:.2f}",
             f"{gst_bps / 100:.2f}",
             f"{(unit_p + line_gst) / 100:.2f}",
         ])
+    from exam_service import service
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "BILLING_CSV_EXPORTED",
+        "",
+        tenant_id,
+        {"semester_code": semester_code or "ALL", "rows": len(summary["entries"])},
+    )
+    safe_slug = re.sub(r"[^a-z0-9_-]", "", str(summary["slug"] or "tenant"))
     return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="billing_{summary["slug"]}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="billing_{safe_slug}.csv"'},
     )
 
 
@@ -409,13 +856,24 @@ def platform_audit(
     tenant_id: Optional[str] = None,
     user=Depends(_platform_guard),
 ):
-    where: Dict[str, Any] = {}
+    lim = max(1, min(limit, 1000))
     if tenant_id:
-        where["tenant_id"] = tenant_id.strip()
+        tid = tenant_id.strip()
+        direct = repo.select("audit_log", where={"tenant_id": tid}, order=[("created_at", True)], limit=lim)
+        sv = repo.select("audit_log", where={"support_view_tenant_id": tid}, order=[("created_at", True)], limit=lim)
+        seen = set()
+        merged: List[Dict[str, Any]] = []
+        for r in direct + sv:
+            rid = r.get("id")
+            if rid in seen:
+                continue
+            seen.add(rid)
+            merged.append(r)
+        merged.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        return {"audit": merged[:lim]}
     rows = repo.select(
         "audit_log",
-        where=where or None,
         order=[("created_at", True)],
-        limit=max(1, min(limit, 1000)),
+        limit=lim,
     )
     return {"audit": rows}

@@ -37,6 +37,13 @@ from config import (
     SINGLE_TENANT_FALLBACK_SLUG,
 )
 from database import ConflictError, DatabaseError, repo, utcnow
+from entitlements import (
+    effective_tenant_status,
+    is_contract_expired,
+    is_module_enabled,
+    module_disabled_payload,
+    parse_entitlements,
+)
 
 logger = logging.getLogger("examproctor.tenant")
 
@@ -76,6 +83,18 @@ _tenant_by_slug: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 _tenant_by_id: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 _tenant_by_domain: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 _CACHE_TTL_S = 30.0
+_billing_locks_guard = threading.Lock()
+_billing_locks: Dict[str, threading.Lock] = {}
+
+
+def get_tenant_billing_lock(tenant_id: str) -> threading.Lock:
+    tid = (tenant_id or DEFAULT_TENANT_ID).strip()
+    with _billing_locks_guard:
+        lk = _billing_locks.get(tid)
+        if lk is None:
+            lk = threading.Lock()
+            _billing_locks[tid] = lk
+        return lk
 
 
 def current_tenant_id() -> str:
@@ -316,6 +335,9 @@ def validate_safe_image_url(
     if low.startswith("https://"):
         if any(ch in val for ch in ('"', "'", "<", ">", "\r", "\n", "\x00")):
             raise ValueError(f"{field_name} contains disallowed characters.")
+        authority = val[8:].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        if "@" in authority:
+            raise ValueError(f"{field_name} must not contain embedded URL credentials.")
         return val
     # Allow relative safe static path (e.g. /uai-logo.jpg) without traversal
     if val.startswith("/") and not val.startswith("//") and ".." not in val and not any(ch in val for ch in ('"', "'", "<", ">")):
@@ -391,7 +413,15 @@ def validate_branding_patch(data: Dict[str, Any], current: Dict[str, Any]) -> Di
 
 
 def format_public_branding(tenant: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Strictly public display-only branding payload for unauthenticated login/portal shells.
+    NEVER leaks GSTIN, PAN, TAN, internal_notes, contact emails/phones, addresses, or MOU refs.
+    Respects `custom_branding` and `custom_login_bg` entitlements at serve time.
+    """
     t = tenant or {}
+    feats = parse_entitlements(t.get("entitlements"), default_if_empty=True)
+    allow_brand = bool(feats.get("custom_branding", True))
+    allow_bg = bool(feats.get("custom_login_bg", True))
     theme = t.get("theme_colors") or {}
     if isinstance(theme, str):
         try:
@@ -405,15 +435,99 @@ def format_public_branding(tenant: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "display_name": t.get("display_name") or "",
         "portal_title": t.get("portal_title") or "Online Examination System",
         "short_name": t.get("short_name") or "EXAM",
-        "logo_url": t.get("logo_url") or "",
-        "favicon_url": t.get("favicon_url") or "",
-        "theme_colors": theme if isinstance(theme, dict) else {},
-        "login_bg_mode": t.get("login_bg_mode") or "default",
-        "login_bg_url": t.get("login_bg_url") or "",
-        "login_bg_color": t.get("login_bg_color") or "",
-        "status": t.get("status") or "ACTIVE",
+        "logo_url": (t.get("logo_url") or "") if allow_brand else "",
+        "favicon_url": (t.get("favicon_url") or "") if allow_brand else "",
+        "theme_colors": (theme if isinstance(theme, dict) else {}) if allow_brand else {},
+        "login_bg_mode": (t.get("login_bg_mode") or "default") if allow_bg else "default",
+        "login_bg_url": (t.get("login_bg_url") or "") if allow_bg else "",
+        "login_bg_color": (t.get("login_bg_color") or "") if allow_bg else "",
+        "status": effective_tenant_status(t),
+        "raw_status": t.get("status") or "ACTIVE",
+        "contract_expired": is_contract_expired(t),
         "active_semester_code": t.get("active_semester_code") or DEFAULT_SEMESTER_CODE,
+        "features": feats,
     }
+
+
+def check_entitlement(tenant_id_or_row: Any, key: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Return (allowed, error_payload) for a tenant module entitlement check (fail-closed)."""
+    tenant = (
+        tenant_id_or_row
+        if isinstance(tenant_id_or_row, dict)
+        else get_tenant_by_id(str(tenant_id_or_row or effective_tenant_id()))
+    )
+    if not tenant:
+        return True, None
+    if is_module_enabled(tenant, key):
+        return True, None
+    return False, module_disabled_payload(key)
+
+
+def check_student_directory_quota(tenant_id: str, adding_count: int = 1) -> Tuple[bool, str]:
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant:
+        return True, ""
+    lim = tenant.get("max_students")
+    if lim is None:
+        return True, ""
+    try:
+        lim_int = int(lim)
+    except (TypeError, ValueError):
+        return True, ""
+    used = repo.count("academic_students", {"tenant_id": tenant_id, "is_active": True})
+    if used + max(1, adding_count) > lim_int:
+        return (
+            False,
+            f"Institution student limit ({lim_int} active students; currently {used}) would be exceeded. "
+            "Contact the platform administrator to raise max_students.",
+        )
+    return True, ""
+
+
+def check_faculty_directory_quota(tenant_id: str, adding_count: int = 1) -> Tuple[bool, str]:
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant:
+        return True, ""
+    lim = tenant.get("max_faculty")
+    if lim is None:
+        return True, ""
+    try:
+        lim_int = int(lim)
+    except (TypeError, ValueError):
+        return True, ""
+    used = repo.count("faculty_users", {"tenant_id": tenant_id, "is_active": True})
+    if used + max(1, adding_count) > lim_int:
+        return (
+            False,
+            f"Institution faculty/staff limit ({lim_int} active accounts; currently {used}) would be exceeded. "
+            "Contact the platform administrator to raise max_faculty.",
+        )
+    return True, ""
+
+
+def check_concurrent_candidate_quota(
+    tenant_id: str, slot: Dict[str, Any], cand: Dict[str, Any]
+) -> Tuple[bool, str]:
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant or slot.get("is_test") or tenant.get("is_sandbox"):
+        return True, ""
+    lim = tenant.get("max_concurrent_candidates")
+    if lim is None:
+        return True, ""
+    try:
+        lim_int = int(lim)
+    except (TypeError, ValueError):
+        return True, ""
+    if str(cand.get("status") or "").upper() == "ACTIVE":
+        return True, ""
+    active_now = repo.count("candidates", {"tenant_id": tenant_id, "status": "ACTIVE"})
+    if active_now >= lim_int:
+        return (
+            False,
+            f"Institution concurrent candidate limit ({lim_int} active exam takers) has been reached. "
+            "Please wait for an active session to finish or contact the platform administrator.",
+        )
+    return True, ""
 
 
 # -----------------------------------------------------------------------------
@@ -532,7 +646,13 @@ def compute_billing_summary(
         "tenant_id": tenant_id,
         "slug": tenant.get("slug") or "",
         "display_name": tenant.get("display_name") or "",
+        "legal_name": tenant.get("legal_name") or "",
+        "gstin": tenant.get("gstin") or "",
+        "state_code": tenant.get("state_code") or "",
+        "contract_end_date": tenant.get("contract_end_date") or "",
+        "contract_expired": is_contract_expired(tenant),
         "status": tenant.get("status") or "ACTIVE",
+        "effective_status": effective_tenant_status(tenant),
         "plan_type": tenant.get("plan_type") or "PAYG",
         "is_sandbox": bool(tenant.get("is_sandbox")),
         "active_semester_code": tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE,
@@ -540,6 +660,9 @@ def compute_billing_summary(
         "unit_price_paise": int(tenant.get("unit_price_paise") if tenant.get("unit_price_paise") is not None else BILLING_UNIT_PAISE),
         "gst_rate_bps": int(tenant.get("gst_rate_bps") if tenant.get("gst_rate_bps") is not None else GST_RATE_BPS),
         "seat_quota": tenant.get("seat_quota"),
+        "max_students": tenant.get("max_students"),
+        "max_faculty": tenant.get("max_faculty"),
+        "max_concurrent_candidates": tenant.get("max_concurrent_candidates"),
         "billable_students": len(rows),
         "base_amount_paise": base_paise,
         "gst_amount_paise": gst_paise,

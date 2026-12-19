@@ -88,6 +88,9 @@ from config import (
     TRUST_PROXY_HEADERS,
 )
 from tenant_context import (
+    check_entitlement,
+    check_faculty_directory_quota,
+    check_student_directory_quota,
     compute_billing_summary,
     current_support_tenant_id,
     current_tenant_id,
@@ -97,6 +100,12 @@ from tenant_context import (
     reset_request_context,
     resolve_host,
     set_request_context,
+)
+from entitlements import (
+    ENTITLEMENT_CATALOG,
+    effective_tenant_status,
+    format_tenant_institution_view,
+    parse_entitlements,
 )
 from platform_api import router as platform_router
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
@@ -374,7 +383,8 @@ async def request_timing_middleware(request: Request, call_next):
     request.state.is_platform = res_is_platform
     request.state.tenant_id = res_tid
     request.state.tenant_slug = res_slug
-    request.state.tenant_status = res_status
+    _eff_st = effective_tenant_status(get_tenant_by_id(res_tid)) if (not res_is_platform and res_tid) else res_status
+    request.state.tenant_status = _eff_st
     request.state.support_view_tenant_id = active_support_tid
 
     _t_tokens = set_request_context(
@@ -561,6 +571,13 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+def _require_module(tenant_id_or_row: Any, key: str) -> None:
+    """Fail-closed entitlement check returning structured 403 MODULE_DISABLED."""
+    ok, err = check_entitlement(tenant_id_or_row, key)
+    if not ok:
+        raise HTTPException(status_code=403, detail=err["detail"], headers={"X-Module-Disabled": key})
+
+
 def _is_trusted_proxy(host: str) -> bool:
     import ipaddress
 
@@ -571,6 +588,13 @@ def _is_trusted_proxy(host: str) -> bool:
         return True
     try:
         a = ipaddress.ip_address(clean)
+        for entry in TRUSTED_PROXY_IPS:
+            if "/" in entry:
+                try:
+                    if a in ipaddress.ip_network(entry, strict=False):
+                        return True
+                except ValueError:
+                    continue
         if os.environ.get("TRUSTED_PROXY_IPS"):
             return False
         return a.is_loopback or a.is_private
@@ -2111,6 +2135,7 @@ async def student_run(req: RunReq, request: Request):
     )
     if str(ctx.slot.get("exam_type") or "LAB").upper() == "MCQ":
         raise HTTPException(403, "Code execution is not permitted in an MCQ examination.")
+    await run_in_threadpool(_require_module, ctx.slot.get("tenant_id") or current_tenant_id(), "coding_lab")
     if ctx.cand["status"] == "SUBMITTED":
         raise HTTPException(403, "Examination has already been submitted and sealed.")
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run code")
@@ -2153,6 +2178,7 @@ async def student_tests(req: TestRunReq, request: Request):
     )
     if str(ctx.slot.get("exam_type") or "LAB").upper() == "MCQ":
         raise HTTPException(403, "Running coding tests is not permitted in an MCQ examination.")
+    await run_in_threadpool(_require_module, ctx.slot.get("tenant_id") or current_tenant_id(), "coding_lab")
     if ctx.cand["status"] == "SUBMITTED":
         raise HTTPException(403, "Examination has already been submitted and sealed.")
     await run_in_threadpool(service.assert_can_work, ctx.slot, ctx.cand, "run tests")
@@ -2310,6 +2336,7 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
 @app.post("/api/student/viva")
 def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+    _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), "viva_pause")
     if fresh_slot.get("status") != "LAUNCHED":
         raise HTTPException(403, "The examination is not live.")
     fresh_cand = (
@@ -2597,6 +2624,7 @@ def student_in_person_unlock(
 @app.get("/api/student/mcq/questions")
 def student_mcq_questions(ctx: StudentCtx = Depends(student_auth)):
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+    _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), "mcq_exams")
     if fresh_slot.get("status") != "LAUNCHED":
         raise HTTPException(403, "The examination is not live.")
     fresh = (
@@ -2612,6 +2640,7 @@ def student_mcq_questions(ctx: StudentCtx = Depends(student_auth)):
 @app.post("/api/student/mcq/response")
 def student_mcq_response(req: MCQResponseReq, ctx: StudentCtx = Depends(student_auth)):
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+    _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), "mcq_exams")
     fresh = (
         service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
         or ctx.cand
@@ -2636,6 +2665,7 @@ def student_mcq_submit(
     req_ip = client_ip(request)
     with service.lock_for(ctx.slot["id"], ctx.cand["roll_number"]):
         fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
+        _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), "mcq_exams")
         if fresh_slot.get("status") != "LAUNCHED":
             raise HTTPException(403, "Examination slot is no longer accepting submissions.")
         fresh_cand = service.get_candidate(
@@ -2715,6 +2745,9 @@ def student_sql_info(ctx: StudentCtx = Depends(student_auth)):
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
     if fresh_slot.get("exam_type") == "MCQ":
         raise HTTPException(403, "SQL workspace is not available for MCQ examinations.")
+    _d_mod = {"mysql": "sql_mariadb", "mariadb": "sql_mariadb", "postgresql": "sql_postgres", "postgres": "sql_postgres", "sqlite": "sql_sqlite"}.get(str(fresh_slot.get("sql_dialect") or "mysql").lower())
+    if _d_mod:
+        _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), _d_mod)
     fresh_cand = (
         service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
         or ctx.cand
@@ -2732,6 +2765,9 @@ def student_sql_reset(ctx: StudentCtx = Depends(student_auth)):
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=False) or ctx.slot
     if fresh_slot.get("exam_type") == "MCQ":
         raise HTTPException(403, "SQL workspace is not available for MCQ examinations.")
+    _d_mod = {"mysql": "sql_mariadb", "mariadb": "sql_mariadb", "postgresql": "sql_postgres", "postgres": "sql_postgres", "sqlite": "sql_sqlite"}.get(str(fresh_slot.get("sql_dialect") or "mysql").lower())
+    if _d_mod:
+        _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), _d_mod)
     fresh_cand = (
         service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
         or ctx.cand
@@ -4131,6 +4167,7 @@ def agent_snapshot_upload(
     slot = service.get_slot(slot_id, use_cache=False)
     if not slot or slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
         raise HTTPException(403, "Examination slot has ended.")
+    _require_module(slot.get("tenant_id") or current_tenant_id(), "camera_proctoring")
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found for snapshot.")
@@ -4202,6 +4239,7 @@ def student_snapshot_upload(
     fresh_slot = service.get_slot(user.slot["id"], use_cache=False) or user.slot
     if fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
         raise HTTPException(403, "Examination slot has ended.")
+    _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), "camera_proctoring")
     roll = user.cand["roll_number"].strip().upper()
     fresh_cand = service.get_candidate(fresh_slot["id"], roll, fresh=True) or user.cand
     if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED", "EVICTED", "REMOVED"):
@@ -4628,6 +4666,11 @@ async def ws_run(websocket: WebSocket):
     if not ok_t:
         await websocket.close(code=1008)
         return
+    _ok_cl, _err_cl = check_entitlement(current_tenant_id(), "coding_lab")
+    if not _ok_cl:
+        reset_request_context(ws_toks)
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     q = websocket.query_params
     ws_ip = client_ip(websocket)
@@ -4749,6 +4792,11 @@ async def ws_faculty_run(websocket: WebSocket):
         return
     ok_t, ws_toks, _t_err = _ws_bind_tenant(websocket)
     if not ok_t:
+        await websocket.close(code=1008)
+        return
+    _ok_cl, _err_cl = check_entitlement(current_tenant_id(), "coding_lab")
+    if not _ok_cl:
+        reset_request_context(ws_toks)
         await websocket.close(code=1008)
         return
     await websocket.accept()
@@ -5304,6 +5352,30 @@ def faculty_billing_ledger(semester_code: Optional[str] = None, user=Depends(sup
     return compute_billing_summary(eff_tid, semester_code=semester_code)
 
 
+@app.get("/api/faculty/institution")
+def faculty_get_institution(user=Depends(super_admin)):
+    """Safe read-only institutional profile + licensed modules for College ADMIN (excludes internal_notes!)."""
+    eff_tid = effective_tenant_id()
+    tenant = get_tenant_by_id(eff_tid)
+    if not tenant:
+        raise HTTPException(404, "Institution not found.")
+    return format_tenant_institution_view(tenant)
+
+
+@app.get("/api/faculty/entitlements")
+def faculty_get_entitlements(user=Depends(faculty_auth)):
+    eff_tid = effective_tenant_id()
+    tenant = get_tenant_by_id(eff_tid)
+    if not tenant:
+        raise HTTPException(404, "Institution not found.")
+    return {
+        "tenant_id": eff_tid,
+        "effective_status": effective_tenant_status(tenant),
+        "entitlements": parse_entitlements(tenant.get("entitlements"), default_if_empty=True),
+        "modules": ENTITLEMENT_CATALOG,
+    }
+
+
 @app.get("/api/faculty/academic-years")
 def faculty_get_academic_years(user=Depends(faculty_auth)):
     return {"years": get_academic_years()}
@@ -5503,6 +5575,8 @@ def publish_cand_transcript(
 ):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    if req.published:
+        _require_module(slot.get("tenant_id") or current_tenant_id(), "transcript_publishing")
     cand = service.publish_candidate_transcript(slot["id"], roll, req.published, user)
     return {"candidate": _public_candidate(cand)}
 
@@ -6308,6 +6382,7 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
+    await run_in_threadpool(_require_module, current_tenant_id(), "coding_lab")
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="run_candidate_code")
     await run_in_threadpool(
@@ -6450,6 +6525,7 @@ def slot_mcq_propagate(
 ):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="propagate_mcq_sets")
+    _require_module(slot.get("tenant_id") or current_tenant_id(), "mcq_exams")
     sets = service.propagate_mcq_sets(slot["id"], req.master_code, user)
     return {"success": True, "question_sets": sets}
 
@@ -6460,6 +6536,7 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
+    await run_in_threadpool(_require_module, current_tenant_id(), "coding_lab")
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="test_question_paper")
     await run_in_threadpool(
@@ -6723,6 +6800,7 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
 def slot_similarity(slot_id: str, threshold: float = 0.45, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    _require_module(slot.get("tenant_id") or current_tenant_id(), "similarity_check")
     return {"pairs": service.similarity(slot["id"], max(0.1, min(1.0, threshold)))}
 
 
@@ -6732,6 +6810,8 @@ def slot_audit(slot_id: str, user=Depends(faculty_auth)):
         raise HTTPException(403, "Invigilators do not have access to audit logs.")
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    if not (user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None):
+        _require_module(slot.get("tenant_id") or current_tenant_id(), "api_audit_viewer")
     return {
         "audit": repo.select(
             "audit_log", {"slot_id": slot["id"]}, order=[("created_at", True)], limit=1000
@@ -6742,6 +6822,8 @@ def slot_audit(slot_id: str, user=Depends(faculty_auth)):
 @app.get("/api/faculty/audit")
 def audit_log(limit: int = 300, user=Depends(super_admin)):
     eff_tid = effective_tenant_id()
+    if not (user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None):
+        _require_module(eff_tid, "api_audit_viewer")
     return {
         "audit": repo.select(
             "audit_log",
@@ -6851,6 +6933,7 @@ def results_xlsx(slot_id: str, user=Depends(faculty_editor)):
 
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    _require_module(slot.get("tenant_id") or current_tenant_id(), "exports_advanced")
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Results"
@@ -7269,6 +7352,7 @@ async def create_export_job(slot_id: str, request: Request):
     )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="export_archive")
+    await run_in_threadpool(_require_module, slot.get("tenant_id") or current_tenant_id(), "exports_advanced")
     job_id = secrets.token_hex(8)
     filename = f"EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     with _export_jobs_lock:
@@ -7410,6 +7494,7 @@ async def export_zip(slot_id: str, request: Request, background_tasks: Backgroun
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
+    await run_in_threadpool(_require_module, current_tenant_id(), "exports_advanced")
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="export_archive_zip")
     tmp_path = await run_in_threadpool(_build_export_zip_file, slot["id"])
@@ -7758,6 +7843,10 @@ def add_student(req: StudentIn, user=Depends(faculty_editor)):
         row = _student_row(req.model_dump())
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    if not repo.select("academic_students", {"tenant_id": eff_tid, "roll_number": row["roll_number"]}, columns="id", limit=1):
+        s_ok, s_msg = check_student_directory_quota(eff_tid, 1)
+        if not s_ok:
+            raise HTTPException(402, s_msg)
     _, creds = _upsert_students([row], tenant_id=eff_tid)
     service.audit(
         user["email"], user["role"], "STUDENT_SAVED", target=row["roll_number"]
@@ -7772,6 +7861,7 @@ def add_student(req: StudentIn, user=Depends(faculty_editor)):
 @app.post("/api/faculty/students/bulk")
 def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
     eff_tid = current_tenant_id()
+    _require_module(eff_tid, "bulk_student_import")
     rows, errors, seen = [], [], set()
     for i, d in enumerate(req.students[:5000]):
         try:
@@ -7783,6 +7873,14 @@ def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
         except (ValueError, ServiceError) as exc:
             msg = exc.detail if isinstance(exc, ServiceError) else str(exc)
             errors.append(f"row {i + 1}: {msg}")
+    new_cnt = sum(
+        1 for r in rows
+        if not repo.select("academic_students", {"tenant_id": eff_tid, "roll_number": r["roll_number"]}, columns="id", limit=1)
+    )
+    if new_cnt > 0:
+        s_ok, s_msg = check_student_directory_quota(eff_tid, new_cnt)
+        if not s_ok:
+            raise HTTPException(402, s_msg)
     n, creds = _upsert_students(rows, tenant_id=eff_tid)
     service.audit(user["email"], user["role"], "STUDENTS_BULK", details={"count": n})
     if n > 0:
@@ -7800,6 +7898,7 @@ async def upload_students(
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
+    await run_in_threadpool(_require_module, current_tenant_id(), "bulk_student_import")
     is_override = str(override_year).strip().lower() in ("true", "1", "yes")
     name = (file.filename or "").lower()
     MAX_ROSTER_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -8131,6 +8230,10 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(college_admin)):
         raise HTTPException(400, "You cannot demote your own account.")
 
     existing = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
+    if not existing:
+        f_ok, f_msg = check_faculty_directory_quota(eff_tid, 1)
+        if not f_ok:
+            raise HTTPException(402, f_msg)
     now_ts = utcnow()
     can_pub_tr = (
         True
@@ -8915,6 +9018,16 @@ async def _startup():
                 pass
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
+    # Warn loudly on weak/unset secrets in strict multi-tenant mode (never log secret values!)
+    try:
+        from config import APP_SECRET_KEY as _ASK, HMAC_SECRET_KEY as _HSK, MULTI_TENANT_STRICT as _MTS
+        if _MTS:
+            if len(_ASK or b"") < 32 or not os.environ.get("APP_SECRET_KEY"):
+                logger.warning("[SECURITY] APP_SECRET_KEY is missing or shorter than 32 bytes in MULTI_TENANT_STRICT mode!")
+            if len(_HSK or b"") < 32 or not os.environ.get("EXAM_HMAC_SECRET"):
+                logger.warning("[SECURITY] EXAM_HMAC_SECRET is missing or shorter than 32 bytes in MULTI_TENANT_STRICT mode!")
+    except Exception:
+        pass
     _background_tasks.append(asyncio.create_task(_monitor_loop()))
 
     # Log GPU availability
