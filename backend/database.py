@@ -64,9 +64,13 @@ JSON_COLUMNS = {
     "details",
     "metadata_json",
     "evaluation",
+    "theme_colors",
 }
 BOOL_COLUMNS = {
     "is_active",
+    "is_sandbox",
+    "is_test",
+    "is_archived",
     "require_agent",
     "block_vm",
     "auto_lock",
@@ -89,6 +93,34 @@ BOOL_COLUMNS = {
     "has_first_snapshot",
     "has_latest_snapshot",
 }
+TENANT_SCOPED_TABLES = frozenset({
+    "tenant_settings",
+    "academic_subjects",
+    "academic_students",
+    "exam_slots",
+    "question_sets",
+    "candidates",
+    "semester_billing_ledger",
+    "code_drafts",
+    "code_snapshots",
+    "security_telemetry",
+    "final_submissions",
+    "broadcast_messages",
+})
+
+
+def require_tenant_scope(
+    table: str, where: Where, *, platform_global: bool = False
+) -> None:
+    """Guardrail verifying tenant-scoped table operations specify `tenant_id`."""
+    if platform_global or table not in TENANT_SCOPED_TABLES:
+        return
+    filters = _normalise_where(where)
+    if not any(col == "tenant_id" and val for col, op, val in filters):
+        raise ValueError(
+            f"Tenant-scoped query on '{table}' requires explicit tenant_id filter "
+            "(or platform_global=True for authorized platform operations)."
+        )
 VALID_OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "is", "ilike", "like"}
 
 
@@ -186,10 +218,46 @@ class SupabaseBackend:
     name = "supabase"
 
     SUPABASE_KNOWN_TABLE_COLUMNS: Dict[str, Set[str]] = {
+        "tenants": {
+            "id", "slug", "display_name", "portal_title", "short_name",
+            "logo_url", "favicon_url", "theme_colors",
+            "login_bg_mode", "login_bg_url", "login_bg_color",
+            "status", "plan_type", "unit_price_paise", "gst_rate_bps",
+            "seat_quota", "active_semester_code", "is_sandbox",
+            "custom_domain", "created_at", "updated_at",
+        },
+        "tenant_settings": {"tenant_id", "key", "value", "updated_at"},
+        "semester_billing_ledger": {
+            "id", "tenant_id", "semester_code", "student_id",
+            "roll_number_snapshot", "first_slot_id", "billable_at",
+            "unit_price_paise", "gst_rate_bps",
+        },
+        "faculty_users": {
+            "id", "tenant_id", "email", "password_hash", "full_name",
+            "designation", "department", "role", "can_publish_transcripts",
+            "profile_pic_b64", "is_active", "token_version", "created_by",
+            "created_at", "last_login_at", "password_changed_at", "updated_at",
+        },
+        "academic_subjects": {
+            "id", "tenant_id", "subject_code", "subject_name", "department",
+            "created_at", "updated_at",
+        },
+        "academic_students": {
+            "id", "tenant_id", "roll_number", "full_name", "year",
+            "department", "section", "email", "password_hash",
+            "profile_pic_b64", "is_active", "archived_at",
+            "last_login_at", "last_login_ip", "login_count",
+            "password_changed_at", "created_at", "updated_at",
+        },
         "exam_slots": {
             "id",
+            "tenant_id",
             "exam_lab_id",
             "exam_title",
+            "semester_code",
+            "is_test",
+            "is_archived",
+            "archived_at",
             "subject_id",
             "subject_code",
             "subject_name",
@@ -238,9 +306,15 @@ class SupabaseBackend:
             "completed_at",
             "updated_at",
         },
+        "question_sets": {
+            "id", "tenant_id", "slot_id", "set_code", "title", "description",
+            "files", "test_cases", "questions", "total_marks", "updated_at",
+        },
         "candidates": {
             "id",
+            "tenant_id",
             "slot_id",
+            "student_id",
             "roll_number",
             "full_name",
             "password_hash",
@@ -276,6 +350,35 @@ class SupabaseBackend:
             "transcript_published_by",
             "created_at",
             "updated_at",
+        },
+        "code_drafts": {
+            "id", "tenant_id", "slot_id", "roll_number", "file_path",
+            "file_content", "is_directory", "updated_at",
+        },
+        "code_snapshots": {
+            "id", "tenant_id", "slot_id", "roll_number", "file_path",
+            "file_content", "size_chars", "created_at",
+        },
+        "security_telemetry": {
+            "id", "tenant_id", "slot_id", "roll_number", "event_type",
+            "severity", "points", "source", "details", "client_ip", "timestamp",
+        },
+        "final_submissions": {
+            "id", "tenant_id", "slot_id", "roll_number", "exam_lab_id",
+            "student_name", "assigned_set", "total_files", "layer1_preview",
+            "layer2_zip_b64", "metadata_json", "hmac_signature", "raw_container",
+            "submit_mode", "submitted_by", "status", "evaluation", "score",
+            "max_score", "faculty_marks", "faculty_remarks", "graded_at",
+            "graded_by", "submitted_at", "updated_at",
+        },
+        "broadcast_messages": {
+            "id", "tenant_id", "slot_id", "roll_number", "message",
+            "sender", "created_at",
+        },
+        "audit_log": {
+            "id", "tenant_id", "support_view_tenant_id", "impersonating_tenant_id",
+            "actor", "actor_role", "action", "slot_id", "target",
+            "details", "ip", "mac_address", "created_at",
         },
     }
 
@@ -1376,6 +1479,8 @@ class SupabaseBackend:
 # =============================================================================
 def _pg_schema_to_sqlite(sql: str) -> List[str]:
     """Translate supabase_schema.sql into SQLite-compatible statements."""
+    # Strip PostgreSQL dollar-quoted function blocks and comments before splitting
+    sql = re.sub(r"CREATE\s+OR\s+REPLACE\s+FUNCTION[\s\S]*?\$\$\s*;", "", sql, flags=re.IGNORECASE)
     sql = re.sub(r"--[^\n]*", "", sql)
     statements = []
     for raw in sql.split(";"):
@@ -1384,10 +1489,23 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
             continue
         upper = stmt.upper()
         if upper.startswith(
-            ("CREATE EXTENSION", "ALTER TABLE", "REVOKE", "GRANT", "NOTIFY")
+            (
+                "CREATE EXTENSION",
+                "ALTER TABLE",
+                "REVOKE",
+                "GRANT",
+                "NOTIFY",
+                "DROP TRIGGER",
+                "CREATE TRIGGER",
+                "DO $$",
+                "BEGIN",
+                "END",
+            )
         ):
             continue
         stmt = stmt.replace("public.", "")
+        # Remove PostgreSQL regex CHECK operator (`slug ~ '...'`) unsupported in SQLite
+        stmt = re.sub(r"\s+CHECK\s*\(\s*slug\s*~\s*'[^']*'\s*\)", "", stmt, flags=re.IGNORECASE)
         stmt = re.sub(r"WITH \(security_invoker = true\)\s*", "", stmt)
         stmt = re.sub(
             r"TIMESTAMPTZ NOT NULL DEFAULT NOW\(\)",
@@ -1569,6 +1687,10 @@ class SQLiteBackend:
                 ("results_published_at", "TEXT"),
                 ("results_published_by", "TEXT DEFAULT ''"),
                 ("results_publish_mode", "TEXT DEFAULT 'NONE'"),
+                ("semester_code", "TEXT DEFAULT '2026-ODD'"),
+                ("is_test", "INTEGER DEFAULT 0"),
+                ("is_archived", "INTEGER DEFAULT 0"),
+                ("archived_at", "TEXT"),
                 ("updated_at", "TEXT"),
             ])
 
@@ -1606,63 +1728,18 @@ class SQLiteBackend:
                 ("profile_pic_b64", "TEXT DEFAULT ''"),
                 ("updated_at", "TEXT"),
             ])
-            cur.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='faculty_users'"
-            )
-            fu_row = cur.fetchone()
-            fu_sql = str(fu_row["sql"] if fu_row and "sql" in fu_row.keys() else "")
-            if fu_sql and ("EXAM_DEPT" not in fu_sql or "'DEAN'" in fu_sql):
-                cur.execute("ALTER TABLE faculty_users RENAME TO _faculty_users_legacy")
-                cur.execute(
-                    """
-                    CREATE TABLE faculty_users (
-                        email TEXT PRIMARY KEY,
-                        password_hash TEXT NOT NULL,
-                        full_name TEXT NOT NULL,
-                        designation TEXT NOT NULL DEFAULT 'Assistant Professor',
-                        department TEXT NOT NULL DEFAULT 'Computer Science & AI',
-                        role TEXT NOT NULL DEFAULT 'FACULTY' CHECK (role IN ('SUPER_ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR')),
-                        can_publish_transcripts INTEGER NOT NULL DEFAULT 0,
-                        profile_pic_b64 TEXT NOT NULL DEFAULT '',
-                        is_active INTEGER NOT NULL DEFAULT 1,
-                        token_version INTEGER NOT NULL DEFAULT 1,
-                        created_by TEXT,
-                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                        last_login_at TEXT,
-                        password_changed_at TEXT,
-                        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                    )
-                    """
-                )
-                cur.execute(
-                    """
-                    INSERT INTO faculty_users (
-                        email, password_hash, full_name, designation, department, role,
-                        can_publish_transcripts, profile_pic_b64, is_active, token_version,
-                        created_by, created_at, last_login_at, password_changed_at, updated_at
-                    )
-                    SELECT
-                        email, password_hash, full_name, designation, department,
-                        CASE WHEN UPPER(role) = 'DEAN' THEN 'EXAM_DEPT' ELSE role END,
-                        CASE WHEN UPPER(role) = 'DEAN' THEN 1 ELSE COALESCE(can_publish_transcripts, 0) END,
-                        COALESCE(profile_pic_b64, ''),
-                        COALESCE(is_active, 1), COALESCE(token_version, 1),
-                        created_by, created_at, last_login_at, password_changed_at,
-                        COALESCE(updated_at, created_at, datetime('now'))
-                    FROM _faculty_users_legacy
-                    """
-                )
-                cur.execute("DROP TABLE _faculty_users_legacy")
-
             cur.execute("PRAGMA table_info(academic_students)")
             _ensure_cols("academic_students", {r["name"] for r in cur.fetchall()}, [
                 ("department", "TEXT DEFAULT 'Computer Science & AI'"),
                 ("section", "TEXT DEFAULT ''"),
                 ("email", "TEXT DEFAULT ''"),
+                ("is_active", "INTEGER DEFAULT 1"),
+                ("archived_at", "TEXT"),
                 ("last_login_at", "TEXT"),
+                ("last_login_ip", "TEXT DEFAULT ''"),
+                ("login_count", "INTEGER DEFAULT 0"),
                 ("password_changed_at", "TEXT"),
                 ("updated_at", "TEXT"),
-                ("password_plain", "TEXT DEFAULT ''"),
                 ("profile_pic_b64", "TEXT DEFAULT ''"),
             ])
 
@@ -1674,6 +1751,9 @@ class SQLiteBackend:
 
             cur.execute("PRAGMA table_info(audit_log)")
             _ensure_cols("audit_log", {r["name"] for r in cur.fetchall()}, [
+                ("tenant_id", "TEXT"),
+                ("support_view_tenant_id", "TEXT"),
+                ("impersonating_tenant_id", "TEXT"),
                 ("actor_role", "TEXT DEFAULT ''"),
                 ("slot_id", "TEXT DEFAULT ''"),
                 ("target", "TEXT DEFAULT ''"),
@@ -1699,11 +1779,446 @@ class SQLiteBackend:
         statements = _pg_schema_to_sqlite(schema_file.read_text(encoding="utf-8"))
         with self._lock:
             cur = self.conn.cursor()
-            self._migrate_legacy_columns(cur)
-            for stmt in statements:
-                cur.execute(stmt)
-            self._migrate_legacy_columns(cur)
-            self.conn.commit()
+            cur.execute("PRAGMA foreign_keys=OFF")
+            try:
+                self._migrate_multitenant_sqlite(cur)
+                self._migrate_legacy_columns(cur)
+                for stmt in statements:
+                    cur.execute(stmt)
+                self._migrate_multitenant_sqlite(cur)
+                self._migrate_legacy_columns(cur)
+                self._ensure_sqlite_triggers_and_indexes(cur)
+                self.conn.commit()
+            finally:
+                cur.execute("PRAGMA foreign_keys=ON")
+
+    @staticmethod
+    def _ensure_sqlite_triggers_and_indexes(cur) -> None:
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_tenant_email
+            ON faculty_users(tenant_id, LOWER(email)) WHERE tenant_id IS NOT NULL
+        """)
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_platform_email
+            ON faculty_users(LOWER(email)) WHERE tenant_id IS NULL
+        """)
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_student_tenant_email
+            ON academic_students(tenant_id, LOWER(email)) WHERE email <> ''
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_billing_ledger_no_update
+            BEFORE UPDATE ON semester_billing_ledger
+            BEGIN
+                SELECT RAISE(ABORT, 'semester_billing_ledger is append-only; UPDATE is prohibited');
+            END
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_billing_ledger_no_delete
+            BEFORE DELETE ON semester_billing_ledger
+            BEGIN
+                SELECT RAISE(ABORT, 'semester_billing_ledger is append-only; DELETE is prohibited');
+            END
+        """)
+
+    @staticmethod
+    def _migrate_multitenant_sqlite(cur) -> None:
+        """Idempotently upgrade legacy single-tenant SQLite DBs to Option B schema."""
+        from config import DEFAULT_TENANT_ID, DEFAULT_SEMESTER_CODE, SINGLE_TENANT_FALLBACK_SLUG, BILLING_UNIT_PAISE, GST_RATE_BPS
+        import hashlib as _hashlib
+
+        def _tbl_exists(name: str) -> bool:
+            cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,))
+            return cur.fetchone() is not None
+
+        def _cols(name: str) -> Set[str]:
+            if not _tbl_exists(name):
+                return set()
+            cur.execute(f"PRAGMA table_info({name})")
+            return {r["name"] for r in cur.fetchall()}
+
+        def _tbl_sql(name: str) -> str:
+            cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,))
+            row = cur.fetchone()
+            return str(row["sql"] if row else "")
+
+        # 1. Ensure tenants table & seed default tenant
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tenants (
+                id TEXT PRIMARY KEY,
+                slug TEXT UNIQUE NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                portal_title TEXT NOT NULL DEFAULT 'Online Examination System',
+                short_name TEXT NOT NULL DEFAULT 'EXAM',
+                logo_url TEXT NOT NULL DEFAULT '',
+                favicon_url TEXT NOT NULL DEFAULT '',
+                theme_colors TEXT NOT NULL DEFAULT '{}',
+                login_bg_mode TEXT NOT NULL DEFAULT 'default' CHECK (login_bg_mode IN ('default', 'color', 'image')),
+                login_bg_url TEXT NOT NULL DEFAULT '',
+                login_bg_color TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'GRACE', 'READ_ONLY', 'SUSPENDED')),
+                plan_type TEXT NOT NULL DEFAULT 'PAYG' CHECK (plan_type IN ('PAYG', 'SEAT_PACK')),
+                unit_price_paise INTEGER NOT NULL DEFAULT 10000,
+                gst_rate_bps INTEGER NOT NULL DEFAULT 1800,
+                seat_quota INTEGER,
+                active_semester_code TEXT NOT NULL DEFAULT '2026-ODD',
+                is_sandbox INTEGER NOT NULL DEFAULT 0,
+                custom_domain TEXT UNIQUE,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+            )
+            """
+        )
+        t_cols = _cols("tenants")
+        for col, cdef in (
+            ("favicon_url", "TEXT NOT NULL DEFAULT ''"),
+            ("theme_colors", "TEXT NOT NULL DEFAULT '{}'"),
+            ("login_bg_mode", "TEXT NOT NULL DEFAULT 'default'"),
+            ("login_bg_url", "TEXT NOT NULL DEFAULT ''"),
+            ("login_bg_color", "TEXT NOT NULL DEFAULT ''"),
+            ("is_sandbox", "INTEGER NOT NULL DEFAULT 0"),
+            ("custom_domain", "TEXT"),
+        ):
+            if col not in t_cols:
+                cur.execute(f"ALTER TABLE tenants ADD COLUMN {col} {cdef}")
+
+        cur.execute("SELECT id FROM tenants WHERE slug = ?", (SINGLE_TENANT_FALLBACK_SLUG,))
+        trow = cur.fetchone()
+        def_tid = trow["id"] if trow else DEFAULT_TENANT_ID
+        if not trow:
+            inst_name, portal_t, short_n, logo_u = "", "Online Examination System", "EXAM", ""
+            if _tbl_exists("system_settings"):
+                cur.execute("SELECT key, value FROM system_settings WHERE key IN ('institution_name','portal_title','short_name','logo_url')")
+                smap = {r["key"]: r["value"] for r in cur.fetchall()}
+                inst_name = smap.get("institution_name") or ""
+                portal_t = smap.get("portal_title") or "Online Examination System"
+                short_n = smap.get("short_name") or "EXAM"
+                logo_u = smap.get("logo_url") or ""
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO tenants (
+                    id, slug, display_name, portal_title, short_name, logo_url,
+                    unit_price_paise, gst_rate_bps, active_semester_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (def_tid, SINGLE_TENANT_FALLBACK_SLUG, inst_name, portal_t, short_n, logo_u, BILLING_UNIT_PAISE, GST_RATE_BPS, DEFAULT_SEMESTER_CODE),
+            )
+
+        # 2. tenant_settings + migrate legacy system_settings keys
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tenant_settings (
+                tenant_id TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                PRIMARY KEY (tenant_id, key)
+            )
+            """
+        )
+        if _tbl_exists("system_settings"):
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO tenant_settings (tenant_id, key, value, updated_at)
+                SELECT ?, key, value, updated_at FROM system_settings
+                WHERE key IN ('academic_years','departments','designations') OR key LIKE 'faculty_avatar:%'
+                """,
+                (def_tid,),
+            )
+
+        # 3. semester_billing_ledger
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS semester_billing_ledger (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                semester_code TEXT NOT NULL,
+                student_id TEXT NOT NULL,
+                roll_number_snapshot TEXT NOT NULL,
+                first_slot_id TEXT NOT NULL,
+                billable_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                unit_price_paise INTEGER NOT NULL DEFAULT 10000,
+                gst_rate_bps INTEGER NOT NULL DEFAULT 1800,
+                CONSTRAINT uq_billing_tenant_sem_student UNIQUE (tenant_id, semester_code, student_id)
+            )
+            """
+        )
+
+        # 4. Upgrade faculty_users if legacy PK (email) or missing id/tenant_id/ADMIN
+        if _tbl_exists("faculty_users"):
+            fu_cols = _cols("faculty_users")
+            fu_sql = _tbl_sql("faculty_users")
+            if "id" not in fu_cols or "tenant_id" not in fu_cols or "'ADMIN'" not in fu_sql or "'DEAN'" in fu_sql:
+                cur.execute("SELECT * FROM faculty_users")
+                old_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute("DROP TABLE IF EXISTS _faculty_users_mt_old")
+                cur.execute("ALTER TABLE faculty_users RENAME TO _faculty_users_mt_old")
+                cur.execute(
+                    """
+                    CREATE TABLE faculty_users (
+                        id TEXT PRIMARY KEY,
+                        tenant_id TEXT REFERENCES tenants(id) ON DELETE RESTRICT,
+                        email TEXT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        full_name TEXT NOT NULL,
+                        designation TEXT NOT NULL DEFAULT 'Assistant Professor',
+                        department TEXT NOT NULL DEFAULT 'Computer Science & AI',
+                        role TEXT NOT NULL DEFAULT 'FACULTY' CHECK (role IN ('SUPER_ADMIN', 'ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR')),
+                        can_publish_transcripts INTEGER NOT NULL DEFAULT 0,
+                        profile_pic_b64 TEXT NOT NULL DEFAULT '',
+                        is_active INTEGER NOT NULL DEFAULT 1,
+                        token_version INTEGER NOT NULL DEFAULT 1,
+                        created_by TEXT,
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        last_login_at TEXT,
+                        password_changed_at TEXT,
+                        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        CONSTRAINT chk_faculty_role_tenant CHECK (
+                            (role = 'SUPER_ADMIN' AND tenant_id IS NULL)
+                            OR (role IN ('ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR') AND tenant_id IS NOT NULL)
+                        )
+                    )
+                    """
+                )
+                for r in old_rows:
+                    em = str(r.get("email") or "").strip().lower()
+                    role = str(r.get("role") or "FACULTY").strip().upper()
+                    can_pub = 1 if r.get("can_publish_transcripts") else 0
+                    if role == "DEAN":
+                        role = "EXAM_DEPT"
+                        can_pub = 1
+                    tid = r.get("tenant_id")
+                    if not tid and role != "SUPER_ADMIN":
+                        tid = def_tid
+                    elif not tid and role == "SUPER_ADMIN":
+                        # Legacy single-tenant SUPER_ADMIN becomes default tenant ADMIN
+                        tid = def_tid
+                        role = "ADMIN"
+                    fid = r.get("id") or f"fac-{_hashlib.md5(em.encode(), usedforsecurity=False).hexdigest()}"
+                    cur.execute(
+                        """
+                        INSERT OR IGNORE INTO faculty_users (
+                            id, tenant_id, email, password_hash, full_name, designation, department,
+                            role, can_publish_transcripts, profile_pic_b64, is_active, token_version,
+                            created_by, created_at, last_login_at, password_changed_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            fid, tid, em, r.get("password_hash") or "", r.get("full_name") or em,
+                            r.get("designation") or "Assistant Professor",
+                            r.get("department") or "Computer Science & AI",
+                            role, can_pub, r.get("profile_pic_b64") or "",
+                            1 if r.get("is_active", 1) else 0,
+                            int(r.get("token_version") or 1),
+                            r.get("created_by") or "",
+                            r.get("created_at") or utcnow(),
+                            r.get("last_login_at"),
+                            r.get("password_changed_at"),
+                            r.get("updated_at") or r.get("created_at") or utcnow(),
+                        ),
+                    )
+                cur.execute("DROP TABLE _faculty_users_mt_old")
+
+        # 5. Rebuild academic_subjects if missing tenant_id or global UNIQUE
+        if _tbl_exists("academic_subjects"):
+            scols = _cols("academic_subjects")
+            ssql = _tbl_sql("academic_subjects")
+            if "tenant_id" not in scols or "uq_subject_tenant_code" not in ssql:
+                cur.execute("SELECT * FROM academic_subjects")
+                old_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute("DROP TABLE IF EXISTS _subjects_mt_old")
+                cur.execute("ALTER TABLE academic_subjects RENAME TO _subjects_mt_old")
+                cur.execute(
+                    """
+                    CREATE TABLE academic_subjects (
+                        id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+                        subject_code TEXT NOT NULL,
+                        subject_name TEXT NOT NULL,
+                        department TEXT NOT NULL DEFAULT 'Computer Science & AI',
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        CONSTRAINT uq_subject_tenant_code UNIQUE (tenant_id, subject_code)
+                    )
+                    """
+                )
+                for r in old_rows:
+                    cur.execute(
+                        "INSERT OR IGNORE INTO academic_subjects (id, tenant_id, subject_code, subject_name, department, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                        (
+                            r.get("id"), r.get("tenant_id") or def_tid, r.get("subject_code"),
+                            r.get("subject_name"), r.get("department") or "Computer Science & AI",
+                            r.get("created_at") or utcnow(), r.get("updated_at") or r.get("created_at") or utcnow(),
+                        ),
+                    )
+                cur.execute("DROP TABLE _subjects_mt_old")
+
+        # 6. Rebuild academic_students if missing tenant_id, has password_plain, or global UNIQUE
+        if _tbl_exists("academic_students"):
+            st_cols = _cols("academic_students")
+            st_sql = _tbl_sql("academic_students")
+            if "tenant_id" not in st_cols or "password_plain" in st_cols or "uq_student_tenant_roll" not in st_sql:
+                cur.execute("SELECT * FROM academic_students")
+                old_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute("DROP TABLE IF EXISTS _students_mt_old")
+                cur.execute("ALTER TABLE academic_students RENAME TO _students_mt_old")
+                cur.execute(
+                    """
+                    CREATE TABLE academic_students (
+                        id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+                        roll_number TEXT NOT NULL,
+                        full_name TEXT NOT NULL,
+                        year TEXT NOT NULL,
+                        department TEXT NOT NULL DEFAULT 'Computer Science & AI',
+                        section TEXT NOT NULL DEFAULT '',
+                        email TEXT NOT NULL DEFAULT '',
+                        password_hash TEXT NOT NULL,
+                        profile_pic_b64 TEXT NOT NULL DEFAULT '',
+                        is_active INTEGER NOT NULL DEFAULT 1,
+                        archived_at TEXT,
+                        last_login_at TEXT,
+                        last_login_ip TEXT NOT NULL DEFAULT '',
+                        login_count INTEGER NOT NULL DEFAULT 0,
+                        password_changed_at TEXT,
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        CONSTRAINT uq_student_tenant_roll UNIQUE (tenant_id, roll_number)
+                    )
+                    """
+                )
+                for r in old_rows:
+                    cur.execute(
+                        """
+                        INSERT OR IGNORE INTO academic_students (
+                            id, tenant_id, roll_number, full_name, year, department, section, email,
+                            password_hash, profile_pic_b64, is_active, archived_at,
+                            last_login_at, last_login_ip, login_count, password_changed_at, created_at, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            r.get("id"), r.get("tenant_id") or def_tid, r.get("roll_number"),
+                            r.get("full_name"), r.get("year") or "1st Year",
+                            r.get("department") or "Computer Science & AI", r.get("section") or "",
+                            r.get("email") or "", r.get("password_hash") or "",
+                            r.get("profile_pic_b64") or "",
+                            1 if r.get("is_active", 1) else 0, r.get("archived_at"),
+                            r.get("last_login_at"), r.get("last_login_ip") or "",
+                            int(r.get("login_count") or 0), r.get("password_changed_at"),
+                            r.get("created_at") or utcnow(), r.get("updated_at") or r.get("created_at") or utcnow(),
+                        ),
+                    )
+                cur.execute("DROP TABLE _students_mt_old")
+
+        # 7. Rebuild exam_slots if missing tenant_id or global UNIQUE(exam_lab_id)
+        if _tbl_exists("exam_slots"):
+            es_cols = _cols("exam_slots")
+            es_sql = _tbl_sql("exam_slots")
+            if "tenant_id" not in es_cols or "uq_exam_slots_tenant_lab" not in es_sql:
+                cur.execute("SELECT * FROM exam_slots")
+                old_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute("DROP TABLE IF EXISTS _slots_mt_old")
+                cur.execute("ALTER TABLE exam_slots RENAME TO _slots_mt_old")
+                cur.execute(
+                    """
+                    CREATE TABLE exam_slots (
+                        id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+                        exam_lab_id TEXT NOT NULL,
+                        exam_title TEXT NOT NULL,
+                        semester_code TEXT NOT NULL DEFAULT '2026-ODD',
+                        is_test INTEGER NOT NULL DEFAULT 0,
+                        is_archived INTEGER NOT NULL DEFAULT 0,
+                        archived_at TEXT,
+                        subject_id TEXT NOT NULL DEFAULT '',
+                        subject_code TEXT NOT NULL DEFAULT '',
+                        subject_name TEXT NOT NULL DEFAULT '',
+                        faculty_in_charge TEXT NOT NULL DEFAULT '',
+                        faculty_email TEXT NOT NULL DEFAULT '',
+                        created_by TEXT NOT NULL DEFAULT '',
+                        target_year TEXT NOT NULL DEFAULT '',
+                        department TEXT NOT NULL DEFAULT 'Computer Science & AI',
+                        room TEXT NOT NULL DEFAULT '',
+                        instructions TEXT NOT NULL DEFAULT '',
+                        entry_password TEXT NOT NULL,
+                        viva_password TEXT NOT NULL,
+                        viva_end_password TEXT NOT NULL DEFAULT '',
+                        finish_password TEXT NOT NULL,
+                        duration_mins INTEGER NOT NULL DEFAULT 180,
+                        num_sets INTEGER NOT NULL DEFAULT 4,
+                        allowed_languages TEXT NOT NULL DEFAULT '[]',
+                        sql_dialect TEXT NOT NULL DEFAULT 'mysql',
+                        require_agent INTEGER NOT NULL DEFAULT 1,
+                        block_vm INTEGER NOT NULL DEFAULT 1,
+                        auto_lock INTEGER NOT NULL DEFAULT 1,
+                        max_violations INTEGER NOT NULL DEFAULT 10,
+                        enable_camera_proctoring INTEGER NOT NULL DEFAULT 1,
+                        audio_proctoring INTEGER NOT NULL DEFAULT 0,
+                        allow_file_create INTEGER NOT NULL DEFAULT 1,
+                        allow_code_completion INTEGER NOT NULL DEFAULT 1,
+                        assigned_invigilators TEXT NOT NULL DEFAULT '[]',
+                        late_entry_mins INTEGER NOT NULL DEFAULT 0,
+                        scheduled_start TEXT,
+                        exam_type TEXT NOT NULL DEFAULT 'LAB',
+                        allow_viva_pause INTEGER NOT NULL DEFAULT 1,
+                        shuffle_questions INTEGER NOT NULL DEFAULT 1,
+                        shuffle_options INTEGER NOT NULL DEFAULT 1,
+                        negative_marking INTEGER NOT NULL DEFAULT 0,
+                        negative_factor NUMERIC NOT NULL DEFAULT 0.25,
+                        status TEXT NOT NULL DEFAULT 'DRAFT',
+                        marks_published INTEGER NOT NULL DEFAULT 0,
+                        marks_published_at TEXT,
+                        marks_published_by TEXT NOT NULL DEFAULT '',
+                        results_published INTEGER NOT NULL DEFAULT 0,
+                        results_published_at TEXT,
+                        results_published_by TEXT NOT NULL DEFAULT '',
+                        results_publish_mode TEXT NOT NULL DEFAULT 'NONE',
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        launched_at TEXT,
+                        completed_at TEXT,
+                        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                        CONSTRAINT uq_exam_slots_tenant_lab UNIQUE (tenant_id, exam_lab_id)
+                    )
+                    """
+                )
+                target_cols = _cols("exam_slots")
+                for r in old_rows:
+                    r_copy = dict(r)
+                    r_copy.setdefault("tenant_id", def_tid)
+                    r_copy["tenant_id"] = r_copy["tenant_id"] or def_tid
+                    r_copy.setdefault("semester_code", DEFAULT_SEMESTER_CODE)
+                    r_copy.setdefault("is_test", 0)
+                    r_copy.setdefault("is_archived", 0)
+                    cols = [c for c in r_copy.keys() if c in target_cols]
+                    vals = [r_copy[c] for c in cols]
+                    cur.execute(
+                        f"INSERT OR IGNORE INTO exam_slots ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                        vals,
+                    )
+                cur.execute("DROP TABLE _slots_mt_old")
+
+        # 8. Add tenant_id (+ student_id / support_view columns) on remaining tables
+        for tbl in ("question_sets", "candidates", "code_drafts", "code_snapshots", "security_telemetry", "final_submissions", "broadcast_messages"):
+            if _tbl_exists(tbl):
+                tcols = _cols(tbl)
+                if "tenant_id" not in tcols:
+                    cur.execute(f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT")
+                cur.execute(f"UPDATE {tbl} SET tenant_id = ? WHERE tenant_id IS NULL OR tenant_id = ''", (def_tid,))
+        if _tbl_exists("candidates") and "student_id" not in _cols("candidates"):
+            cur.execute("ALTER TABLE candidates ADD COLUMN student_id TEXT")
+        if _tbl_exists("audit_log"):
+            acols = _cols("audit_log")
+            if "tenant_id" not in acols:
+                cur.execute("ALTER TABLE audit_log ADD COLUMN tenant_id TEXT")
+            if "support_view_tenant_id" not in acols:
+                cur.execute("ALTER TABLE audit_log ADD COLUMN support_view_tenant_id TEXT")
+            if "impersonating_tenant_id" not in acols:
+                cur.execute("ALTER TABLE audit_log ADD COLUMN impersonating_tenant_id TEXT")
+            cur.execute(
+                "UPDATE audit_log SET tenant_id = ? WHERE (tenant_id IS NULL OR tenant_id = '') AND UPPER(actor_role) <> 'SUPER_ADMIN'",
+                (def_tid,),
+            )
 
     # ---- type conversion ---------------------------------------------------
     @staticmethod

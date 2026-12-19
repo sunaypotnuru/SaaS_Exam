@@ -40,3 +40,4 @@ release-assets/
 screenshots/
 markdown_files/
 .worktrees/
+MULTI_TENANT_AUDIT_REPORT.md

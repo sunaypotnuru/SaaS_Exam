@@ -236,6 +236,45 @@ if not SUPER_ADMIN_PASSWORD:
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Exam Administrator")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
 
+# ---- Multi-Tenancy & Platform Plane (Option B) --------------------------------
+BASE_DOMAIN = env_str("BASE_DOMAIN", "").lower().strip(".")
+ADMIN_SUBDOMAIN = env_str("ADMIN_SUBDOMAIN", "admin").lower().strip(".") or "admin"
+_raw_allowed_domains = [
+    d.strip().lower().strip(".")
+    for d in env_str("ALLOWED_BASE_DOMAINS", "").split(",")
+    if d.strip()
+]
+if BASE_DOMAIN and BASE_DOMAIN not in _raw_allowed_domains:
+    _raw_allowed_domains.insert(0, BASE_DOMAIN)
+ALLOWED_BASE_DOMAINS = _raw_allowed_domains
+MULTI_TENANT_STRICT = env_bool("MULTI_TENANT_STRICT", False)
+SINGLE_TENANT_FALLBACK_SLUG = (
+    env_str("SINGLE_TENANT_FALLBACK_SLUG", "default").lower().strip() or "default"
+)
+DEFAULT_TENANT_ID = env_str("DEFAULT_TENANT_ID", "tenant-default").strip() or "tenant-default"
+RESERVED_TENANT_SLUGS = frozenset(
+    {ADMIN_SUBDOMAIN, "admin", "www", "api", "static", "mail", "status", "docs"}
+)
+
+PLATFORM_ADMIN_EMAIL = env_str("PLATFORM_ADMIN_EMAIL", "founder@examproctor.local").lower()
+PLATFORM_ADMIN_NAME = env_str("PLATFORM_ADMIN_NAME", "Platform Founder")
+PLATFORM_ADMIN_PASSWORD = env_str("PLATFORM_ADMIN_PASSWORD")
+if not PLATFORM_ADMIN_PASSWORD:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    _platform_pw_file = DATA_DIR / ".initial_platform_admin_password"
+    PLATFORM_ADMIN_PASSWORD = _init_persisted_secret(_platform_pw_file, 16)
+    if hasattr(os, "chmod") and os.name != "nt" and _platform_pw_file.exists():
+        try:
+            os.chmod(_platform_pw_file, 0o600)
+        except OSError:
+            pass
+
+# ---- Semester Pay-As-You-Go Billing -------------------------------------------
+BILLING_UNIT_PAISE = max(0, env_int("BILLING_UNIT_PAISE", 10000))  # INR 100.00
+GST_RATE_BPS = max(0, env_int("GST_RATE_BPS", 1800))  # 18.00%
+DEFAULT_SEMESTER_CODE = env_str("DEFAULT_SEMESTER_CODE", "2026-ODD").upper() or "2026-ODD"
+BRANDING_DIR = DATA_DIR / "branding"
+
 # ---- Server -----------------------------------------------------------------------
 SERVER_HOST = env_str("HOST", "0.0.0.0")
 SERVER_PORT = env_int("PORT", 8000)

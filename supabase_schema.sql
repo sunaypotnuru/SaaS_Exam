@@ -1,207 +1,306 @@
 -- =============================================================================
--- EXAMPROCTOR — SUPABASE / POSTGRESQL SCHEMA
+-- EXAMPROCTOR — SUPABASE / POSTGRESQL UNIFIED MULTI-TENANT SCHEMA (OPTION B)
 -- =============================================================================
--- Apply once on a fresh Supabase project (SQL editor or `supabase db push`).
--- The backend talks to these tables ONLY with the service-role key, so every
--- table has Row Level Security enabled with NO public policies: the
--- publishable/anon key cannot read or write anything.
+-- Apply once on a fresh Supabase/PostgreSQL project.
+-- For existing single-tenant databases, run `migrations/001_multitenant_option_b.sql`.
 --
--- Key design rules
---   * A student (roll_number) can be enrolled in MANY exam slots:
---     candidates are unique per (slot_id, roll_number).
---   * Drafts, telemetry and submissions are keyed by (slot_id, roll_number)
---     and cascade when a slot is deleted.
---   * Telemetry is append-only evidence. Unlocking a student never deletes it;
---     candidates.strike_reset_at only resets the auto-lock counter.
+-- IMPORTANT SECURITY NOTE ON RLS:
+--   The FastAPI backend connects ONLY with the `service_role` key, which BYPASSES
+--   PostgreSQL Row Level Security (RLS). Every table has RLS enabled with NO
+--   public/anon policies to block direct client access, AND the backend MUST
+--   enforce `tenant_id` filtering on every repository query (enforced in code).
+--
+-- Key design rules (Option B):
+--   * Platform plane (`admin.<base_domain>`): `SUPER_ADMIN` with `tenant_id IS NULL`.
+--   * Tenant plane (`<slug>.<base_domain>`): `ADMIN`, `EXAM_DEPT`, `FACULTY`,
+--     `INVIGILATOR` with non-null `tenant_id`.
+--   * Per-college branding (incl. login background image/color) lives exclusively
+--     on `tenants` and is writable ONLY by platform `SUPER_ADMIN`.
+--   * Immutable billing ledger (`semester_billing_ledger`) records each student's
+--     first active exam per `(tenant_id, semester_code, student_id)` with NO
+--     cascade deletes and triggers blocking UPDATE/DELETE.
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- -----------------------------------------------------------------------------
--- Faculty accounts
+-- Tenants (one row per college / institution)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tenants (
+    id                   TEXT PRIMARY KEY,
+    slug                 TEXT UNIQUE NOT NULL CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    display_name         TEXT NOT NULL DEFAULT '',
+    portal_title         TEXT NOT NULL DEFAULT 'Online Examination System',
+    short_name           TEXT NOT NULL DEFAULT 'EXAM',
+    logo_url             TEXT NOT NULL DEFAULT '',
+    favicon_url          TEXT NOT NULL DEFAULT '',
+    theme_colors         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    login_bg_mode        TEXT NOT NULL DEFAULT 'default' CHECK (login_bg_mode IN ('default', 'color', 'image')),
+    login_bg_url         TEXT NOT NULL DEFAULT '',
+    login_bg_color       TEXT NOT NULL DEFAULT '',
+    status               TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'GRACE', 'READ_ONLY', 'SUSPENDED')),
+    plan_type            TEXT NOT NULL DEFAULT 'PAYG' CHECK (plan_type IN ('PAYG', 'SEAT_PACK')),
+    unit_price_paise     INTEGER NOT NULL DEFAULT 10000 CHECK (unit_price_paise >= 0),
+    gst_rate_bps         INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
+    seat_quota           INTEGER CHECK (seat_quota IS NULL OR seat_quota >= 0),
+    active_semester_code TEXT NOT NULL DEFAULT '2026-ODD',
+    is_sandbox           BOOLEAN NOT NULL DEFAULT FALSE,
+    custom_domain        TEXT UNIQUE,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_tenants_slug ON public.tenants(slug);
+CREATE INDEX IF NOT EXISTS idx_tenants_status ON public.tenants(status);
+
+-- -----------------------------------------------------------------------------
+-- Per-tenant settings (college-editable academic config & faculty avatars)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tenant_settings (
+    tenant_id   TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    key         TEXT NOT NULL,
+    value       TEXT NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_settings_tenant ON public.tenant_settings(tenant_id);
+
+-- -----------------------------------------------------------------------------
+-- Faculty & platform staff accounts (surrogate PK for multi-college emails)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.faculty_users (
-    email            TEXT PRIMARY KEY,
-    password_hash    TEXT NOT NULL,
-    full_name        TEXT NOT NULL,
-    designation      TEXT NOT NULL DEFAULT 'Assistant Professor',
-    department       TEXT NOT NULL DEFAULT 'Computer Science & AI',
-    role             TEXT NOT NULL DEFAULT 'FACULTY' CHECK (role IN ('SUPER_ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR')),
+    id                      TEXT PRIMARY KEY,
+    tenant_id               TEXT REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    email                   TEXT NOT NULL,
+    password_hash           TEXT NOT NULL,
+    full_name               TEXT NOT NULL,
+    designation             TEXT NOT NULL DEFAULT 'Assistant Professor',
+    department              TEXT NOT NULL DEFAULT 'Computer Science & AI',
+    role                    TEXT NOT NULL DEFAULT 'FACULTY' CHECK (role IN ('SUPER_ADMIN', 'ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR')),
     can_publish_transcripts BOOLEAN NOT NULL DEFAULT FALSE,
-    profile_pic_b64  TEXT NOT NULL DEFAULT '',
-    is_active        BOOLEAN NOT NULL DEFAULT TRUE,
-    token_version    INTEGER NOT NULL DEFAULT 1,
-    created_by       TEXT,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_login_at    TIMESTAMPTZ,
-    password_changed_at TIMESTAMPTZ,
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    profile_pic_b64         TEXT NOT NULL DEFAULT '',
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE,
+    token_version           INTEGER NOT NULL DEFAULT 1,
+    created_by              TEXT,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_login_at           TIMESTAMPTZ,
+    password_changed_at     TIMESTAMPTZ,
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_faculty_role_tenant CHECK (
+        (role = 'SUPER_ADMIN' AND tenant_id IS NULL)
+        OR (role IN ('ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR') AND tenant_id IS NOT NULL)
+    )
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_tenant_email
+    ON public.faculty_users(tenant_id, LOWER(email)) WHERE tenant_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_platform_email
+    ON public.faculty_users(LOWER(email)) WHERE tenant_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_faculty_tenant_role ON public.faculty_users(tenant_id, role);
 
 -- -----------------------------------------------------------------------------
 -- Academic registry
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.academic_subjects (
     id            TEXT PRIMARY KEY,
-    subject_code  TEXT UNIQUE NOT NULL,
+    tenant_id     TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    subject_code  TEXT NOT NULL,
     subject_name  TEXT NOT NULL,
     department    TEXT NOT NULL DEFAULT 'Computer Science & AI',
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_subject_tenant_code UNIQUE (tenant_id, subject_code)
 );
+CREATE INDEX IF NOT EXISTS idx_academic_subjects_tenant ON public.academic_subjects(tenant_id);
 
 CREATE TABLE IF NOT EXISTS public.academic_students (
-    id             TEXT PRIMARY KEY,
-    roll_number    TEXT UNIQUE NOT NULL,
-    full_name      TEXT NOT NULL,
-    year           TEXT NOT NULL,
-    department     TEXT NOT NULL DEFAULT 'Computer Science & AI',
-    section        TEXT NOT NULL DEFAULT '',
-    email          TEXT NOT NULL DEFAULT '',
-    password_hash  TEXT NOT NULL,
-    password_plain TEXT NOT NULL DEFAULT '',
-    profile_pic_b64 TEXT NOT NULL DEFAULT '',
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_login_at  TIMESTAMPTZ,
+    id                  TEXT PRIMARY KEY,
+    tenant_id           TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    roll_number         TEXT NOT NULL,
+    full_name           TEXT NOT NULL,
+    year                TEXT NOT NULL,
+    department          TEXT NOT NULL DEFAULT 'Computer Science & AI',
+    section             TEXT NOT NULL DEFAULT '',
+    email               TEXT NOT NULL DEFAULT '',
+    password_hash       TEXT NOT NULL,
+    profile_pic_b64     TEXT NOT NULL DEFAULT '',
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    archived_at         TIMESTAMPTZ,
+    last_login_at       TIMESTAMPTZ,
+    last_login_ip       TEXT NOT NULL DEFAULT '',
+    login_count         INTEGER NOT NULL DEFAULT 0,
     password_changed_at TIMESTAMPTZ,
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_student_tenant_roll UNIQUE (tenant_id, roll_number)
 );
-CREATE INDEX IF NOT EXISTS idx_academic_students_year ON public.academic_students(year);
-CREATE INDEX IF NOT EXISTS idx_academic_students_email ON public.academic_students(email);
-CREATE INDEX IF NOT EXISTS idx_academic_students_roll ON public.academic_students(roll_number);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_student_tenant_email
+    ON public.academic_students(tenant_id, LOWER(email)) WHERE email <> '';
+CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_year ON public.academic_students(tenant_id, year);
+CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_email ON public.academic_students(tenant_id, email);
+CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_roll ON public.academic_students(tenant_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_active ON public.academic_students(tenant_id, is_active);
 
 -- -----------------------------------------------------------------------------
 -- Exam slots
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.exam_slots (
-    id                 TEXT PRIMARY KEY,
-    exam_lab_id        TEXT UNIQUE NOT NULL,
-    exam_title         TEXT NOT NULL,
-    subject_id         TEXT NOT NULL DEFAULT '',
-    subject_code       TEXT NOT NULL DEFAULT '',
-    subject_name       TEXT NOT NULL DEFAULT '',
-    faculty_in_charge  TEXT NOT NULL DEFAULT '',
-    faculty_email      TEXT NOT NULL DEFAULT '',
-    created_by         TEXT NOT NULL DEFAULT '',
-    target_year        TEXT NOT NULL DEFAULT '',
-    department         TEXT NOT NULL DEFAULT 'Computer Science & AI',
-    room               TEXT NOT NULL DEFAULT '',
-    instructions       TEXT NOT NULL DEFAULT '',
-    entry_password     TEXT NOT NULL,
-    viva_password      TEXT NOT NULL,
-    viva_end_password  TEXT NOT NULL DEFAULT '',
-    finish_password    TEXT NOT NULL,
-    duration_mins      INTEGER NOT NULL DEFAULT 180 CHECK (duration_mins BETWEEN 5 AND 1440),
-    num_sets           INTEGER NOT NULL DEFAULT 4 CHECK (num_sets BETWEEN 1 AND 8),
-    allowed_languages  JSONB NOT NULL DEFAULT '[]'::jsonb,
-    sql_dialect        TEXT NOT NULL DEFAULT 'mysql' CHECK (sql_dialect IN ('mysql', 'postgresql', 'sqlite')),
-    require_agent      BOOLEAN NOT NULL DEFAULT TRUE,
-    block_vm           BOOLEAN NOT NULL DEFAULT TRUE,
-    auto_lock          BOOLEAN NOT NULL DEFAULT TRUE,
-    max_violations     INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000),
+    id                       TEXT PRIMARY KEY,
+    tenant_id                TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    exam_lab_id              TEXT NOT NULL,
+    exam_title               TEXT NOT NULL,
+    semester_code            TEXT NOT NULL DEFAULT '2026-ODD',
+    is_test                  BOOLEAN NOT NULL DEFAULT FALSE,
+    is_archived              BOOLEAN NOT NULL DEFAULT FALSE,
+    archived_at              TIMESTAMPTZ,
+    subject_id               TEXT NOT NULL DEFAULT '',
+    subject_code             TEXT NOT NULL DEFAULT '',
+    subject_name             TEXT NOT NULL DEFAULT '',
+    faculty_in_charge        TEXT NOT NULL DEFAULT '',
+    faculty_email            TEXT NOT NULL DEFAULT '',
+    created_by               TEXT NOT NULL DEFAULT '',
+    target_year              TEXT NOT NULL DEFAULT '',
+    department               TEXT NOT NULL DEFAULT 'Computer Science & AI',
+    room                     TEXT NOT NULL DEFAULT '',
+    instructions             TEXT NOT NULL DEFAULT '',
+    entry_password           TEXT NOT NULL,
+    viva_password            TEXT NOT NULL,
+    viva_end_password        TEXT NOT NULL DEFAULT '',
+    finish_password          TEXT NOT NULL,
+    duration_mins            INTEGER NOT NULL DEFAULT 180 CHECK (duration_mins BETWEEN 5 AND 1440),
+    num_sets                 INTEGER NOT NULL DEFAULT 4 CHECK (num_sets BETWEEN 1 AND 8),
+    allowed_languages        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sql_dialect              TEXT NOT NULL DEFAULT 'mysql' CHECK (sql_dialect IN ('mysql', 'postgresql', 'sqlite')),
+    require_agent            BOOLEAN NOT NULL DEFAULT TRUE,
+    block_vm                 BOOLEAN NOT NULL DEFAULT TRUE,
+    auto_lock                BOOLEAN NOT NULL DEFAULT TRUE,
+    max_violations           INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000),
     enable_camera_proctoring BOOLEAN NOT NULL DEFAULT TRUE,
-    audio_proctoring   BOOLEAN NOT NULL DEFAULT FALSE,
-    allow_file_create  BOOLEAN NOT NULL DEFAULT TRUE,
-    allow_code_completion BOOLEAN NOT NULL DEFAULT TRUE,
-    assigned_invigilators JSONB NOT NULL DEFAULT '[]'::jsonb,
-    late_entry_mins    INTEGER NOT NULL DEFAULT 0 CHECK (late_entry_mins >= 0),
-    scheduled_start    TIMESTAMPTZ,
-    exam_type          TEXT NOT NULL DEFAULT 'LAB' CHECK (exam_type IN ('LAB', 'MCQ')),
-    allow_viva_pause   BOOLEAN NOT NULL DEFAULT TRUE,
-    shuffle_questions  BOOLEAN NOT NULL DEFAULT TRUE,
-    shuffle_options    BOOLEAN NOT NULL DEFAULT TRUE,
-    negative_marking   BOOLEAN NOT NULL DEFAULT FALSE,
-    negative_factor    NUMERIC NOT NULL DEFAULT 0.25,
-    status             TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'LAUNCHED', 'COMPLETED')),
-    marks_published    BOOLEAN NOT NULL DEFAULT FALSE,
-    marks_published_at TIMESTAMPTZ,
-    marks_published_by TEXT NOT NULL DEFAULT '',
-    results_published  BOOLEAN NOT NULL DEFAULT FALSE,
-    results_published_at TIMESTAMPTZ,
-    results_published_by TEXT NOT NULL DEFAULT '',
-    results_publish_mode TEXT NOT NULL DEFAULT 'NONE',
-    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    launched_at        TIMESTAMPTZ,
-    completed_at       TIMESTAMPTZ,
-    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    audio_proctoring         BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_file_create        BOOLEAN NOT NULL DEFAULT TRUE,
+    allow_code_completion    BOOLEAN NOT NULL DEFAULT TRUE,
+    assigned_invigilators    JSONB NOT NULL DEFAULT '[]'::jsonb,
+    late_entry_mins          INTEGER NOT NULL DEFAULT 0 CHECK (late_entry_mins >= 0),
+    scheduled_start          TIMESTAMPTZ,
+    exam_type                TEXT NOT NULL DEFAULT 'LAB' CHECK (exam_type IN ('LAB', 'MCQ')),
+    allow_viva_pause         BOOLEAN NOT NULL DEFAULT TRUE,
+    shuffle_questions        BOOLEAN NOT NULL DEFAULT TRUE,
+    shuffle_options          BOOLEAN NOT NULL DEFAULT TRUE,
+    negative_marking         BOOLEAN NOT NULL DEFAULT FALSE,
+    negative_factor          NUMERIC NOT NULL DEFAULT 0.25,
+    status                   TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'LAUNCHED', 'COMPLETED')),
+    marks_published          BOOLEAN NOT NULL DEFAULT FALSE,
+    marks_published_at       TIMESTAMPTZ,
+    marks_published_by       TEXT NOT NULL DEFAULT '',
+    results_published        BOOLEAN NOT NULL DEFAULT FALSE,
+    results_published_at     TIMESTAMPTZ,
+    results_published_by     TEXT NOT NULL DEFAULT '',
+    results_publish_mode     TEXT NOT NULL DEFAULT 'NONE',
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    launched_at              TIMESTAMPTZ,
+    completed_at             TIMESTAMPTZ,
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_exam_slots_tenant_lab UNIQUE (tenant_id, exam_lab_id)
 );
-CREATE INDEX IF NOT EXISTS idx_exam_slots_status ON public.exam_slots(status);
-CREATE INDEX IF NOT EXISTS idx_exam_slots_lab_id ON public.exam_slots(exam_lab_id);
-CREATE INDEX IF NOT EXISTS idx_exam_slots_faculty ON public.exam_slots(faculty_email);
-CREATE INDEX IF NOT EXISTS idx_exam_slots_faculty_status ON public.exam_slots(faculty_email, status);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_status ON public.exam_slots(tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_lab_id ON public.exam_slots(tenant_id, exam_lab_id);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_faculty ON public.exam_slots(tenant_id, faculty_email);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_faculty_status ON public.exam_slots(tenant_id, faculty_email, status);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_archived ON public.exam_slots(tenant_id, is_archived);
 
 -- -----------------------------------------------------------------------------
 -- Question paper sets (one row per slot x set)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.question_sets (
-    id           TEXT PRIMARY KEY,                     -- '<slot_id>:<SET_X>'
+    id           TEXT PRIMARY KEY,
+    tenant_id    TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     slot_id      TEXT NOT NULL REFERENCES public.exam_slots(id) ON DELETE CASCADE,
-    set_code     TEXT NOT NULL,                        -- 'SET_A' ...
+    set_code     TEXT NOT NULL,
     title        TEXT NOT NULL DEFAULT '',
     description  TEXT NOT NULL DEFAULT '',
-    files        JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{file_path, file_content, read_only}]
-    test_cases   JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{id, name, entry_file, stdin, expected_output, hidden, marks}]
-    questions    JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{id, question, code_snippet, choices, answer, marks, negative_points}]
+    files        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    test_cases   JSONB NOT NULL DEFAULT '[]'::jsonb,
+    questions    JSONB NOT NULL DEFAULT '[]'::jsonb,
     total_marks  NUMERIC NOT NULL DEFAULT 0,
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_question_set UNIQUE (slot_id, set_code)
 );
-CREATE INDEX IF NOT EXISTS idx_question_sets_slot ON public.question_sets(slot_id);
+CREATE INDEX IF NOT EXISTS idx_question_sets_tenant_slot ON public.question_sets(tenant_id, slot_id);
 
 -- -----------------------------------------------------------------------------
 -- Candidates (a student's enrolment in one slot)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.candidates (
-    id                  TEXT PRIMARY KEY,
-    slot_id             TEXT NOT NULL REFERENCES public.exam_slots(id) ON DELETE CASCADE,
-    roll_number         TEXT NOT NULL,
-    full_name           TEXT NOT NULL,
-    password_hash       TEXT NOT NULL,
-    assigned_set        TEXT NOT NULL DEFAULT 'SET_A',
-    status              TEXT NOT NULL DEFAULT 'REGISTERED' CHECK (status IN ('REGISTERED', 'ACTIVE', 'SUBMITTED')),
-    is_locked           BOOLEAN NOT NULL DEFAULT FALSE,
-    lock_reason         TEXT NOT NULL DEFAULT '',
-    is_paused           BOOLEAN NOT NULL DEFAULT FALSE,
-    pause_started_at    TIMESTAMPTZ,
-    paused_total_secs   INTEGER NOT NULL DEFAULT 0,
-    extra_mins          INTEGER NOT NULL DEFAULT 0,
-    start_time          TIMESTAMPTZ,
-    end_time            TIMESTAMPTZ,
-    active_session_id   TEXT NOT NULL DEFAULT '',
-    login_count         INTEGER NOT NULL DEFAULT 0,
-    last_ip             TEXT NOT NULL DEFAULT '',
-    mac_address         TEXT NOT NULL DEFAULT '',
-    last_user_agent     TEXT NOT NULL DEFAULT '',
-    client_fingerprint  TEXT NOT NULL DEFAULT '',
-    last_seen_at        TIMESTAMPTZ,
-    agent_last_seen_at  TIMESTAMPTZ,
-    agent_info          JSONB NOT NULL DEFAULT '{}'::jsonb,
-    violation_points    INTEGER NOT NULL DEFAULT 0,
-    strike_reset_at     TIMESTAMPTZ,
-    mcq_responses       JSONB NOT NULL DEFAULT '{}'::jsonb,
-    keystrokes          INTEGER NOT NULL DEFAULT 0,
-    first_snapshot_b64  TEXT NOT NULL DEFAULT '',
-    latest_snapshot_b64 TEXT NOT NULL DEFAULT '',
-    first_snapshot_at   TIMESTAMPTZ,
-    latest_snapshot_at  TIMESTAMPTZ,
-    transcript_published BOOLEAN NOT NULL DEFAULT FALSE,
+    id                      TEXT PRIMARY KEY,
+    tenant_id               TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    slot_id                 TEXT NOT NULL REFERENCES public.exam_slots(id) ON DELETE CASCADE,
+    student_id              TEXT REFERENCES public.academic_students(id) ON DELETE SET NULL,
+    roll_number             TEXT NOT NULL,
+    full_name               TEXT NOT NULL,
+    password_hash           TEXT NOT NULL,
+    assigned_set            TEXT NOT NULL DEFAULT 'SET_A',
+    status                  TEXT NOT NULL DEFAULT 'REGISTERED' CHECK (status IN ('REGISTERED', 'ACTIVE', 'SUBMITTED')),
+    is_locked               BOOLEAN NOT NULL DEFAULT FALSE,
+    lock_reason             TEXT NOT NULL DEFAULT '',
+    is_paused               BOOLEAN NOT NULL DEFAULT FALSE,
+    pause_started_at        TIMESTAMPTZ,
+    paused_total_secs       INTEGER NOT NULL DEFAULT 0,
+    extra_mins              INTEGER NOT NULL DEFAULT 0,
+    start_time              TIMESTAMPTZ,
+    end_time                TIMESTAMPTZ,
+    active_session_id       TEXT NOT NULL DEFAULT '',
+    login_count             INTEGER NOT NULL DEFAULT 0,
+    last_ip                 TEXT NOT NULL DEFAULT '',
+    mac_address             TEXT NOT NULL DEFAULT '',
+    last_user_agent         TEXT NOT NULL DEFAULT '',
+    client_fingerprint      TEXT NOT NULL DEFAULT '',
+    last_seen_at            TIMESTAMPTZ,
+    agent_last_seen_at      TIMESTAMPTZ,
+    agent_info              JSONB NOT NULL DEFAULT '{}'::jsonb,
+    violation_points        INTEGER NOT NULL DEFAULT 0,
+    strike_reset_at         TIMESTAMPTZ,
+    mcq_responses           JSONB NOT NULL DEFAULT '{}'::jsonb,
+    keystrokes              INTEGER NOT NULL DEFAULT 0,
+    first_snapshot_b64      TEXT NOT NULL DEFAULT '',
+    latest_snapshot_b64     TEXT NOT NULL DEFAULT '',
+    first_snapshot_at       TIMESTAMPTZ,
+    latest_snapshot_at      TIMESTAMPTZ,
+    transcript_published    BOOLEAN NOT NULL DEFAULT FALSE,
     transcript_published_at TIMESTAMPTZ,
     transcript_published_by TEXT NOT NULL DEFAULT '',
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_candidate_slot_roll UNIQUE (slot_id, roll_number)
 );
-CREATE INDEX IF NOT EXISTS idx_candidates_slot ON public.candidates(slot_id);
-CREATE INDEX IF NOT EXISTS idx_candidates_roll ON public.candidates(roll_number);
-CREATE INDEX IF NOT EXISTS idx_candidates_status ON public.candidates(status);
-CREATE INDEX IF NOT EXISTS idx_candidates_slot_roll ON public.candidates(slot_id, roll_number);
-CREATE INDEX IF NOT EXISTS idx_candidates_slot_status ON public.candidates(slot_id, status);
+CREATE INDEX IF NOT EXISTS idx_candidates_tenant_slot ON public.candidates(tenant_id, slot_id);
+CREATE INDEX IF NOT EXISTS idx_candidates_tenant_roll ON public.candidates(tenant_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_candidates_tenant_status ON public.candidates(tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_candidates_tenant_slot_roll ON public.candidates(tenant_id, slot_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_candidates_tenant_slot_status ON public.candidates(tenant_id, slot_id, status);
+CREATE INDEX IF NOT EXISTS idx_candidates_student_id ON public.candidates(student_id);
 
 -- -----------------------------------------------------------------------------
--- Live workspace drafts (autosaved)
+-- Immutable Semester Billing Ledger (NO cascade delete; UPDATE/DELETE blocked)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.semester_billing_ledger (
+    id                   TEXT PRIMARY KEY,
+    tenant_id            TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    semester_code        TEXT NOT NULL,
+    student_id           TEXT NOT NULL,
+    roll_number_snapshot TEXT NOT NULL,
+    first_slot_id        TEXT NOT NULL,
+    billable_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    unit_price_paise     INTEGER NOT NULL DEFAULT 10000 CHECK (unit_price_paise >= 0),
+    gst_rate_bps         INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
+    CONSTRAINT uq_billing_tenant_sem_student UNIQUE (tenant_id, semester_code, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_billing_tenant_sem ON public.semester_billing_ledger(tenant_id, semester_code);
+CREATE INDEX IF NOT EXISTS idx_billing_billable_at ON public.semester_billing_ledger(billable_at DESC);
+
+-- -----------------------------------------------------------------------------
+-- Live workspace drafts & periodic snapshots
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.code_drafts (
     id            TEXT PRIMARY KEY,
+    tenant_id     TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     slot_id       TEXT NOT NULL,
     roll_number   TEXT NOT NULL,
     file_path     TEXT NOT NULL,
@@ -212,14 +311,12 @@ CREATE TABLE IF NOT EXISTS public.code_drafts (
     CONSTRAINT fk_draft_candidate FOREIGN KEY (slot_id, roll_number)
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_code_drafts_owner ON public.code_drafts(slot_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_code_drafts_tenant_owner ON public.code_drafts(tenant_id, slot_id, roll_number);
 CREATE INDEX IF NOT EXISTS idx_code_drafts_slot_roll_file ON public.code_drafts(slot_id, roll_number, file_path);
 
--- Periodic snapshots of every file (code timeline / replay for faculty)
--- Retention Policy Note: Snapshots older than 30 days can be pruned after semester evaluation:
--- DELETE FROM public.code_snapshots WHERE created_at < NOW() - INTERVAL '30 days';
 CREATE TABLE IF NOT EXISTS public.code_snapshots (
     id            TEXT PRIMARY KEY,
+    tenant_id     TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     slot_id       TEXT NOT NULL,
     roll_number   TEXT NOT NULL,
     file_path     TEXT NOT NULL,
@@ -229,13 +326,14 @@ CREATE TABLE IF NOT EXISTS public.code_snapshots (
     CONSTRAINT fk_snapshot_candidate FOREIGN KEY (slot_id, roll_number)
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_code_snapshots_owner ON public.code_snapshots(slot_id, roll_number, created_at);
+CREATE INDEX IF NOT EXISTS idx_code_snapshots_tenant_owner ON public.code_snapshots(tenant_id, slot_id, roll_number, created_at);
 
 -- -----------------------------------------------------------------------------
 -- Security telemetry (append-only evidence)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.security_telemetry (
     id           TEXT PRIMARY KEY,
+    tenant_id    TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     slot_id      TEXT NOT NULL,
     roll_number  TEXT NOT NULL,
     event_type   TEXT NOT NULL,
@@ -248,16 +346,17 @@ CREATE TABLE IF NOT EXISTS public.security_telemetry (
     CONSTRAINT fk_telemetry_candidate FOREIGN KEY (slot_id, roll_number)
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_telemetry_slot_time ON public.security_telemetry(slot_id, timestamp DESC);
-CREATE INDEX IF NOT EXISTS idx_telemetry_owner ON public.security_telemetry(slot_id, roll_number);
-CREATE INDEX IF NOT EXISTS idx_telemetry_time ON public.security_telemetry(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_slot_time ON public.security_telemetry(tenant_id, slot_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_owner ON public.security_telemetry(tenant_id, slot_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_time ON public.security_telemetry(tenant_id, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_telemetry_owner_time ON public.security_telemetry(slot_id, roll_number, timestamp DESC);
 
 -- -----------------------------------------------------------------------------
--- Sealed final submissions (dual-layer HMAC evidence containers)
+-- Sealed final submissions
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.final_submissions (
     id              TEXT PRIMARY KEY,
+    tenant_id       TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     slot_id         TEXT NOT NULL,
     roll_number     TEXT NOT NULL,
     exam_lab_id     TEXT NOT NULL DEFAULT '',
@@ -285,43 +384,48 @@ CREATE TABLE IF NOT EXISTS public.final_submissions (
     CONSTRAINT fk_submission_candidate FOREIGN KEY (slot_id, roll_number)
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_submissions_slot ON public.final_submissions(slot_id);
-CREATE INDEX IF NOT EXISTS idx_submissions_slot_roll ON public.final_submissions(slot_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_submissions_tenant_slot ON public.final_submissions(tenant_id, slot_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_tenant_slot_roll ON public.final_submissions(tenant_id, slot_id, roll_number);
 CREATE INDEX IF NOT EXISTS idx_submissions_submitted_at ON public.final_submissions(submitted_at);
 
 -- -----------------------------------------------------------------------------
--- Faculty → student broadcast messages
+-- Broadcast messages
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.broadcast_messages (
     id           TEXT PRIMARY KEY,
+    tenant_id    TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     slot_id      TEXT NOT NULL REFERENCES public.exam_slots(id) ON DELETE CASCADE,
-    roll_number  TEXT NOT NULL DEFAULT '',   -- '' = everyone in the slot
+    roll_number  TEXT NOT NULL DEFAULT '',
     message      TEXT NOT NULL,
     sender       TEXT NOT NULL DEFAULT '',
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_broadcast_slot ON public.broadcast_messages(slot_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_broadcast_tenant_slot ON public.broadcast_messages(tenant_id, slot_id, created_at);
 
 -- -----------------------------------------------------------------------------
--- Audit log (faculty actions, logins, failed logins)
+-- Audit log (nullable tenant_id for platform actions + Support View tracking)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.audit_log (
-    id          TEXT PRIMARY KEY,
-    actor       TEXT NOT NULL DEFAULT '',
-    actor_role  TEXT NOT NULL DEFAULT '',
-    action      TEXT NOT NULL,
-    slot_id     TEXT NOT NULL DEFAULT '',
-    target      TEXT NOT NULL DEFAULT '',
-    details     JSONB NOT NULL DEFAULT '{}'::jsonb,
-    ip          TEXT NOT NULL DEFAULT '',
-    mac_address TEXT NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    id                      TEXT PRIMARY KEY,
+    tenant_id               TEXT REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    support_view_tenant_id  TEXT,
+    impersonating_tenant_id TEXT,
+    actor                   TEXT NOT NULL DEFAULT '',
+    actor_role              TEXT NOT NULL DEFAULT '',
+    action                  TEXT NOT NULL,
+    slot_id                 TEXT NOT NULL DEFAULT '',
+    target                  TEXT NOT NULL DEFAULT '',
+    details                 JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ip                      TEXT NOT NULL DEFAULT '',
+    mac_address             TEXT NOT NULL DEFAULT '',
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_audit_time ON public.audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant_time ON public.audit_log(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_support_view ON public.audit_log(support_view_tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_slot ON public.audit_log(slot_id);
 
 -- -----------------------------------------------------------------------------
--- System settings & Institution Branding
+-- Legacy global system_settings (kept read/migration-compatible)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.system_settings (
     key         TEXT PRIMARY KEY,
@@ -330,125 +434,27 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 );
 
 -- -----------------------------------------------------------------------------
--- Idempotent column migrations & upgrades for existing databases
--- (Must execute before views so all columns exist when views are compiled)
+-- Immutability triggers on semester_billing_ledger (PostgreSQL)
 -- -----------------------------------------------------------------------------
--- 1. Faculty Accounts
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT 'Assistant Professor';
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Computer Science & AI';
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS profile_pic_b64 TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS can_publish_transcripts BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS profile_pic_b64 TEXT NOT NULL DEFAULT '';
-UPDATE public.faculty_users SET role = 'EXAM_DEPT', can_publish_transcripts = TRUE WHERE UPPER(role) = 'DEAN';
-ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS faculty_users_role_check;
-ALTER TABLE public.faculty_users ADD CONSTRAINT faculty_users_role_check CHECK (role IN ('SUPER_ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR'));
+CREATE OR REPLACE FUNCTION public.prevent_billing_ledger_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'semester_billing_ledger is append-only; % is prohibited', TG_OP;
+END;
+$$;
 
--- 2. Academic Registry
-ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Computer Science & AI';
-ALTER TABLE public.academic_subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+DROP TRIGGER IF EXISTS trg_billing_ledger_no_update ON public.semester_billing_ledger;
+CREATE TRIGGER trg_billing_ledger_no_update
+    BEFORE UPDATE ON public.semester_billing_ledger
+    FOR EACH ROW EXECUTE FUNCTION public.prevent_billing_ledger_mutation();
 
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS section TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_plain TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
-ALTER TABLE public.academic_students ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-ALTER TABLE public.academic_students DROP CONSTRAINT IF EXISTS academic_students_year_check;
-
--- 3. Exam Slots
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS faculty_email TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS sql_dialect TEXT NOT NULL DEFAULT 'mysql';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS scheduled_start TIMESTAMPTZ;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS require_agent BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS block_vm BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS exam_type TEXT NOT NULL DEFAULT 'LAB';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_viva_pause BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS viva_end_password TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_file_create BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS allow_code_completion BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS assigned_invigilators JSONB NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS late_entry_mins INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS negative_factor NUMERIC NOT NULL DEFAULT 0.25;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations INTEGER NOT NULL DEFAULT 10 CHECK (max_violations BETWEEN 1 AND 1000);
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS enable_camera_proctoring BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS marks_published BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS marks_published_at TIMESTAMPTZ;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS marks_published_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS results_published BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS results_published_at TIMESTAMPTZ;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS results_published_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS results_publish_mode TEXT NOT NULL DEFAULT 'NONE';
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-ALTER TABLE public.exam_slots DROP CONSTRAINT IF EXISTS exam_slots_exam_type_check;
-ALTER TABLE public.exam_slots ADD CONSTRAINT exam_slots_exam_type_check CHECK (exam_type IN ('LAB', 'MCQ'));
-ALTER TABLE public.exam_slots DROP CONSTRAINT IF EXISTS exam_slots_late_entry_mins_check;
-ALTER TABLE public.exam_slots ADD CONSTRAINT exam_slots_late_entry_mins_check CHECK (late_entry_mins >= 0);
-
--- 4. Question Sets
-ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS total_marks NUMERIC NOT NULL DEFAULT 0;
-ALTER TABLE public.question_sets ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
--- 5. Candidates
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mcq_responses JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS is_paused BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS pause_started_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS paused_total_secs INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS extra_mins INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS active_session_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS last_ip TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS last_user_agent TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS client_fingerprint TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_last_seen_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS agent_info JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS keystrokes INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS strike_reset_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64 TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64 TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS transcript_published BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS transcript_published_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS transcript_published_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS mac_address TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
--- 5b. Code Drafts
-ALTER TABLE public.code_drafts ADD COLUMN IF NOT EXISTS is_directory BOOLEAN NOT NULL DEFAULT FALSE;
-
--- 6. Final Submissions
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_marks NUMERIC;
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS faculty_remarks TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ;
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS graded_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.final_submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-ALTER TABLE public.final_submissions DROP CONSTRAINT IF EXISTS final_submissions_submit_mode_check;
-ALTER TABLE public.final_submissions ADD CONSTRAINT final_submissions_submit_mode_check CHECK (submit_mode IN ('MANUAL', 'TIMEOUT', 'FORCED', 'SLOT_COMPLETED'));
-
--- 7. Audit Log
-ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS actor_role TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS slot_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS target TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT '';
-ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS mac_address TEXT NOT NULL DEFAULT '';
+DROP TRIGGER IF EXISTS trg_billing_ledger_no_delete ON public.semester_billing_ledger;
+CREATE TRIGGER trg_billing_ledger_no_delete
+    BEFORE DELETE ON public.semester_billing_ledger
+    FOR EACH ROW EXECUTE FUNCTION public.prevent_billing_ledger_mutation();
 
 -- -----------------------------------------------------------------------------
--- Aggregation views (security_invoker so RLS of the caller applies)
+-- Aggregation views (security_invoker so caller RLS applies if non-service role)
 -- -----------------------------------------------------------------------------
 DROP VIEW IF EXISTS public.v_candidate_summary;
 DROP VIEW IF EXISTS public.v_slot_overview;
@@ -474,11 +480,8 @@ LEFT JOIN (
     FROM public.security_telemetry WHERE severity != 'INFO' OR points > 0 GROUP BY slot_id
 ) t ON t.slot_id = s.id;
 
-DROP VIEW IF EXISTS public.v_candidate_summary;
-ALTER TABLE public.candidates DROP COLUMN IF EXISTS password_plain;
-
 CREATE OR REPLACE VIEW public.v_candidate_summary WITH (security_invoker = true) AS
-SELECT c.id, c.slot_id, c.roll_number, c.full_name, c.assigned_set, c.status,
+SELECT c.id, c.tenant_id, c.slot_id, c.student_id, c.roll_number, c.full_name, c.assigned_set, c.status,
        c.is_locked, c.lock_reason, c.is_paused, c.pause_started_at, c.paused_total_secs,
        c.extra_mins, c.start_time, c.end_time, c.login_count, c.last_ip, c.mac_address, c.last_user_agent,
        c.last_seen_at, c.agent_last_seen_at, c.agent_info, c.violation_points,
@@ -518,28 +521,33 @@ LEFT JOIN (
 LEFT JOIN public.final_submissions fs ON fs.slot_id = c.slot_id AND fs.roll_number = c.roll_number;
 
 -- -----------------------------------------------------------------------------
--- Row Level Security: lock everything down (service role bypasses RLS)
+-- Row Level Security: lock all tables from anon/authenticated
+-- (Reminder: service_role bypasses RLS — application layer enforces tenant_id!)
 -- -----------------------------------------------------------------------------
-ALTER TABLE public.faculty_users       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.academic_subjects   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.academic_students   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.exam_slots          ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.question_sets       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.candidates          ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.code_drafts         ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.code_snapshots      ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.security_telemetry  ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.final_submissions   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.broadcast_messages  ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.audit_log           ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.system_settings     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenants                 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_settings         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.faculty_users           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.academic_subjects       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.academic_students       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.exam_slots              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.question_sets           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.candidates              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.semester_billing_ledger ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.code_drafts             ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.code_snapshots          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.security_telemetry      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.final_submissions       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.broadcast_messages      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_log               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_settings         ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
-ALTER TABLE IF EXISTS public.academic_students
-    ADD COLUMN IF NOT EXISTS profile_pic_b64 TEXT NOT NULL DEFAULT '';
+-- Optional defense-in-depth policy template if ever connecting via a non-BYPASSRLS role:
+-- ALTER TABLE public.exam_slots FORCE ROW LEVEL SECURITY;
+-- CREATE POLICY tenant_iso_exam_slots ON public.exam_slots
+--   USING (tenant_id = current_setting('app.current_tenant_id', true));
 
--- Signal PostgREST to reload its schema cache
 NOTIFY pgrst, 'reload schema';
