@@ -86,7 +86,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
     enable_camera_proctoring: allowCamera ? (slot?.enable_camera_proctoring ?? true) : false,
-    audio_proctoring: allowAudio ? (slot?.audio_proctoring ?? false) : false,
+    audio_proctoring: slot?.audio_proctoring ?? false,
     allow_file_create: slot?.allow_file_create ?? true,
     allow_code_completion: slot?.allow_code_completion ?? true,
     assigned_invigilators: slot?.assigned_invigilators || [],
@@ -223,6 +223,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         scheduled_start: schedStart,
       };
       let res;
+      if (!allowAudio) body.audio_proctoring = false;
+      if (!allowCamera) body.enable_camera_proctoring = false;
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;
         const wasVivaDisabled = slot?.allow_viva_pause === false || slot?.exam_type === 'MCQ';
