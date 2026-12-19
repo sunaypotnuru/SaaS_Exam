@@ -1,0 +1,504 @@
+"""
+===============================================================================
+EXAMPROCTOR — OPTION B MULTI-TENANCY, BRANDING & BILLING CORE
+===============================================================================
+Centralizes:
+  * Request-scoped ContextVars (`tenant_id`, `tenant_slug`, `is_platform`,
+    `support_view_tenant_id`)
+  * Strict Host-to-tenant resolution supporting `*.<base_domain>`,
+    `admin.<base_domain>`, `*.sslip.io`, custom domains, and local fallback
+  * TTL-cached tenant lookups with instant invalidation
+  * Strict branding validation (logo, favicon, theme colors, login background)
+    — allows PNG/JPEG/WebP data URLs or https:// URLs; rejects SVG/JS/HTML
+  * Immutable semester billing ledger recorder & GST summary calculator
+===============================================================================
+"""
+
+from __future__ import annotations
+
+import contextvars
+import json
+import logging
+import re
+import threading
+import time
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
+
+from config import (
+    ADMIN_SUBDOMAIN,
+    ALLOWED_BASE_DOMAINS,
+    BILLING_UNIT_PAISE,
+    DEFAULT_SEMESTER_CODE,
+    DEFAULT_TENANT_ID,
+    GST_RATE_BPS,
+    MULTI_TENANT_STRICT,
+    RESERVED_TENANT_SLUGS,
+    SINGLE_TENANT_FALLBACK_SLUG,
+)
+from database import ConflictError, DatabaseError, repo, utcnow
+
+logger = logging.getLogger("examproctor.tenant")
+
+# Request-scoped ContextVars (reset in middleware finally block)
+_REQ_TENANT_ID: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "req_tenant_id", default=""
+)
+_REQ_TENANT_SLUG: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "req_tenant_slug", default=""
+)
+_REQ_IS_PLATFORM: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "req_is_platform", default=False
+)
+_REQ_SUPPORT_TENANT_ID: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "req_support_tenant_id", default=""
+)
+
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+SAFE_IMAGE_DATA_URL_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+ALLOWED_THEME_KEYS = frozenset(
+    {"primary", "primary_dark", "accent", "sidebar_bg", "surface_bg"}
+)
+ALLOWED_LOGIN_BG_MODES = frozenset({"default", "color", "image"})
+ALLOWED_TENANT_STATUSES = frozenset({"ACTIVE", "GRACE", "READ_ONLY", "SUSPENDED"})
+ALLOWED_PLAN_TYPES = frozenset({"PAYG", "SEAT_PACK"})
+
+MAX_LOGO_URL_CHARS = 2_500_000
+MAX_FAVICON_URL_CHARS = 500_000
+MAX_LOGIN_BG_CHARS = 4_000_000  # Safely under FloodProtectionMiddleware 8 MB JSON cap
+
+_tenant_cache_lock = threading.RLock()
+_tenant_by_slug: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
+_tenant_by_id: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
+_tenant_by_domain: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
+_CACHE_TTL_S = 30.0
+
+
+def current_tenant_id() -> str:
+    return _REQ_TENANT_ID.get("") or DEFAULT_TENANT_ID
+
+
+def current_tenant_id_strict() -> str:
+    return _REQ_TENANT_ID.get("")
+
+
+def current_tenant_slug() -> str:
+    return _REQ_TENANT_SLUG.get("") or SINGLE_TENANT_FALLBACK_SLUG
+
+
+def is_platform_context() -> bool:
+    return bool(_REQ_IS_PLATFORM.get(False))
+
+
+def current_support_tenant_id() -> str:
+    return _REQ_SUPPORT_TENANT_ID.get("")
+
+
+def effective_tenant_id() -> str:
+    """For read paths: target tenant when in audited Support View, else active tenant."""
+    sv = _REQ_SUPPORT_TENANT_ID.get("")
+    if sv:
+        return sv
+    return _REQ_TENANT_ID.get("") or DEFAULT_TENANT_ID
+
+
+def set_request_context(
+    *,
+    tenant_id: str = "",
+    tenant_slug: str = "",
+    is_platform: bool = False,
+    support_view_tenant_id: str = "",
+) -> Tuple[Any, Any, Any, Any]:
+    return (
+        _REQ_TENANT_ID.set(tenant_id or ""),
+        _REQ_TENANT_SLUG.set(tenant_slug or ""),
+        _REQ_IS_PLATFORM.set(bool(is_platform)),
+        _REQ_SUPPORT_TENANT_ID.set(support_view_tenant_id or ""),
+    )
+
+
+def reset_request_context(tokens: Tuple[Any, Any, Any, Any]) -> None:
+    t_id, t_slug, t_plat, t_sup = tokens
+    _REQ_TENANT_ID.reset(t_id)
+    _REQ_TENANT_SLUG.reset(t_slug)
+    _REQ_IS_PLATFORM.reset(t_plat)
+    _REQ_SUPPORT_TENANT_ID.reset(t_sup)
+
+
+def is_valid_tenant_slug(slug: str) -> bool:
+    clean = (slug or "").strip().lower()
+    return bool(clean and SLUG_RE.match(clean) and clean not in RESERVED_TENANT_SLUGS)
+
+
+def invalidate_tenant_cache(tenant_id: str = "", slug: str = "") -> None:
+    with _tenant_cache_lock:
+        if tenant_id:
+            _tenant_by_id.pop(tenant_id, None)
+        if slug:
+            _tenant_by_slug.pop(slug.lower(), None)
+        if not tenant_id and not slug:
+            _tenant_by_id.clear()
+            _tenant_by_slug.clear()
+            _tenant_by_domain.clear()
+        else:
+            _tenant_by_domain.clear()
+
+
+def get_tenant_by_id(tenant_id: str) -> Optional[Dict[str, Any]]:
+    tid = (tenant_id or "").strip()
+    if not tid:
+        return None
+    now = time.monotonic()
+    with _tenant_cache_lock:
+        hit = _tenant_by_id.get(tid)
+        if hit and (now - hit[0]) < _CACHE_TTL_S:
+            return dict(hit[1]) if hit[1] else None
+    rows = repo.select("tenants", {"id": tid}, limit=1)
+    row = dict(rows[0]) if rows else None
+    with _tenant_cache_lock:
+        _tenant_by_id[tid] = (now, row)
+        if row and row.get("slug"):
+            _tenant_by_slug[str(row["slug"]).lower()] = (now, row)
+    return dict(row) if row else None
+
+
+def get_tenant_by_slug(slug: str) -> Optional[Dict[str, Any]]:
+    clean = (slug or "").strip().lower()
+    if not clean:
+        return None
+    now = time.monotonic()
+    with _tenant_cache_lock:
+        hit = _tenant_by_slug.get(clean)
+        if hit and (now - hit[0]) < _CACHE_TTL_S:
+            return dict(hit[1]) if hit[1] else None
+    rows = repo.select("tenants", {"slug": clean}, limit=1)
+    row = dict(rows[0]) if rows else None
+    with _tenant_cache_lock:
+        _tenant_by_slug[clean] = (now, row)
+        if row and row.get("id"):
+            _tenant_by_id[str(row["id"])] = (now, row)
+    return dict(row) if row else None
+
+
+def get_tenant_by_custom_domain(hostname: str) -> Optional[Dict[str, Any]]:
+    clean = (hostname or "").strip().lower()
+    if not clean:
+        return None
+    now = time.monotonic()
+    with _tenant_cache_lock:
+        hit = _tenant_by_domain.get(clean)
+        if hit and (now - hit[0]) < _CACHE_TTL_S:
+            return dict(hit[1]) if hit[1] else None
+    rows = repo.select("tenants", {"custom_domain": clean}, limit=1)
+    row = dict(rows[0]) if rows else None
+    with _tenant_cache_lock:
+        _tenant_by_domain[clean] = (now, row)
+    return dict(row) if row else None
+
+
+def strip_port(host_header: str) -> str:
+    raw = (host_header or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[: end + 1] if end != -1 else raw
+    return raw.split(":", 1)[0]
+
+
+def _is_ip_or_local(hostname: str) -> bool:
+    if hostname in ("localhost", "127.0.0.1", "[::1]", "::1", "testserver"):
+        return True
+    if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", hostname):
+        return True
+    return False
+
+
+def _match_subdomain_for_bases(hostname: str, bases: List[str]) -> Optional[str]:
+    """Return single-label subdomain if hostname matches `<label>.<base>`, else None."""
+    for base in bases:
+        b = base.strip().lower().strip(".")
+        if not b:
+            continue
+        suffix = f".{b}"
+        if hostname.endswith(suffix):
+            sub = hostname[: -len(suffix)]
+            if "." in sub or not sub:
+                # Reject nested multi-level subdomains or empty label
+                return ""
+            return sub
+    return None
+
+
+def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
+    """
+    Resolve an HTTP Host header into `(mode, tenant_row, error_message)`:
+      * `("platform", None, "")` for `admin.<base_domain>`
+      * `("tenant", tenant_dict, "")` for `<slug>.<base_domain>` / custom domain / fallback
+      * `("not_found", None, reason)` for unknown/reserved/malformed hosts
+    """
+    hostname = strip_port(host_header)
+    if not hostname:
+        if not MULTI_TENANT_STRICT:
+            t = get_tenant_by_slug(SINGLE_TENANT_FALLBACK_SLUG) or get_tenant_by_id(DEFAULT_TENANT_ID)
+            if t:
+                return "tenant", t, ""
+        return "not_found", None, "Missing Host header."
+
+    # Check configured base domains first (plus automatic *.sslip.io wildcard in non-strict/dev mode)
+    candidate_bases = list(ALLOWED_BASE_DOMAINS)
+    if ".sslip.io" in hostname and hostname.endswith(".sslip.io"):
+        # Support `<sub_or_admin>.<ip>.sslip.io` dynamically (e.g. collegea.10.0.11.155.sslip.io)
+        # Reject multi-level nested subdomains like `a.b.10.0.11.155.sslip.io` unconditionally
+        parts = hostname.split(".")
+        if len(parts) >= 7 and parts[-2:] == ["sslip", "io"] and all(p.isdigit() for p in parts[-6:-2]):
+            if len(parts) > 7:
+                return "not_found", None, "Nested or invalid subdomain."
+            sslip_base = ".".join(parts[1:])
+            if sslip_base not in candidate_bases:
+                candidate_bases.append(sslip_base)
+
+    sub = _match_subdomain_for_bases(hostname, candidate_bases)
+    if sub is not None:
+        if not sub:
+            return "not_found", None, "Nested or invalid subdomain."
+        if sub == ADMIN_SUBDOMAIN:
+            return "platform", None, ""
+        if not SLUG_RE.match(sub) or sub in RESERVED_TENANT_SLUGS:
+            return "not_found", None, f"Reserved or invalid tenant subdomain '{sub}'."
+        tenant = get_tenant_by_slug(sub)
+        if not tenant:
+            return "not_found", None, f"No institution registered for subdomain '{sub}'."
+        return "tenant", tenant, ""
+
+    # Exact custom domain lookup (for institutions using e.g. exams.mycollege.edu)
+    if not _is_ip_or_local(hostname):
+        custom = get_tenant_by_custom_domain(hostname)
+        if custom:
+            return "tenant", custom, ""
+        if MULTI_TENANT_STRICT:
+            return "not_found", None, f"Unknown host '{hostname}'."
+
+    # Localhost / IP / testserver fallback when MULTI_TENANT_STRICT=false
+    if not MULTI_TENANT_STRICT:
+        tenant = get_tenant_by_slug(SINGLE_TENANT_FALLBACK_SLUG) or get_tenant_by_id(DEFAULT_TENANT_ID)
+        if tenant:
+            return "tenant", tenant, ""
+        return "not_found", None, "Default tenant is not configured."
+
+    return "not_found", None, f"Host '{hostname}' is not bound to any tenant."
+
+
+# -----------------------------------------------------------------------------
+# Strict Branding & Login Background Validation
+# -----------------------------------------------------------------------------
+def validate_safe_image_url(
+    raw: Any, field_name: str, max_chars: int
+) -> str:
+    """Allow strictly PNG/JPEG/WebP data URLs or https:// URLs. Reject SVG/JS/HTML."""
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if len(val) > max_chars:
+        mb = round(max_chars / 1_000_000, 1)
+        raise ValueError(f"{field_name} exceeds maximum allowed size ({mb} MB encoded).")
+    low = val.lower()
+    if "svg" in low[:64] or low.startswith(("javascript:", "vbscript:", "data:text/", "data:image/svg")):
+        raise ValueError(f"{field_name} must be a PNG, JPEG, WebP image or https:// URL (SVG/script prohibited).")
+    if low.startswith("data:"):
+        if not SAFE_IMAGE_DATA_URL_RE.match(val):
+            raise ValueError(f"{field_name} must be a base64 PNG, JPEG, or WebP data URL.")
+        return re.sub(r"\s+", "", val)
+    if low.startswith("https://"):
+        if any(ch in val for ch in ('"', "'", "<", ">", "\r", "\n", "\x00")):
+            raise ValueError(f"{field_name} contains disallowed characters.")
+        return val
+    # Allow relative safe static path (e.g. /uai-logo.jpg) without traversal
+    if val.startswith("/") and not val.startswith("//") and ".." not in val and not any(ch in val for ch in ('"', "'", "<", ">")):
+        return val
+    raise ValueError(f"{field_name} must be a PNG/JPEG/WebP data URL or https:// URL.")
+
+
+def validate_hex_color(raw: Any, field_name: str) -> str:
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if not HEX_COLOR_RE.match(val):
+        raise ValueError(f"{field_name} must be a valid 6-digit hex color (e.g. #0F172A).")
+    return val.upper()
+
+
+def validate_theme_colors(raw: Any) -> Dict[str, str]:
+    if not raw:
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception as exc:
+            raise ValueError("theme_colors must be valid JSON object.") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("theme_colors must be an object.")
+    out: Dict[str, str] = {}
+    for k, v in raw.items():
+        if k not in ALLOWED_THEME_KEYS:
+            continue
+        clean_v = validate_hex_color(v, f"theme_colors.{k}")
+        if clean_v:
+            out[k] = clean_v
+    return out
+
+
+def validate_branding_patch(data: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if "display_name" in data or "institution_name" in data:
+        raw_name = data.get("display_name") if "display_name" in data else data.get("institution_name")
+        out["display_name"] = str(raw_name or "").strip()[:120]
+    if "portal_title" in data:
+        out["portal_title"] = str(data.get("portal_title") or "").strip()[:120] or "Online Examination System"
+    if "short_name" in data:
+        out["short_name"] = str(data.get("short_name") or "").strip()[:20] or "EXAM"
+    if "logo_url" in data:
+        out["logo_url"] = validate_safe_image_url(data.get("logo_url"), "logo_url", MAX_LOGO_URL_CHARS)
+    if "favicon_url" in data:
+        out["favicon_url"] = validate_safe_image_url(data.get("favicon_url"), "favicon_url", MAX_FAVICON_URL_CHARS)
+    if "theme_colors" in data:
+        out["theme_colors"] = validate_theme_colors(data.get("theme_colors"))
+    if "login_bg_mode" in data:
+        mode = str(data.get("login_bg_mode") or "default").strip().lower()
+        if mode not in ALLOWED_LOGIN_BG_MODES:
+            raise ValueError("login_bg_mode must be 'default', 'color', or 'image'.")
+        out["login_bg_mode"] = mode
+    if "login_bg_url" in data:
+        out["login_bg_url"] = validate_safe_image_url(data.get("login_bg_url"), "login_bg_url", MAX_LOGIN_BG_CHARS)
+    if "login_bg_color" in data:
+        out["login_bg_color"] = validate_hex_color(data.get("login_bg_color"), "login_bg_color")
+
+    # Enforce consistency when mode is switched
+    eff_mode = out.get("login_bg_mode", current.get("login_bg_mode") or "default")
+    if eff_mode == "image":
+        eff_url = out.get("login_bg_url", current.get("login_bg_url") or "")
+        if not eff_url:
+            raise ValueError("login_bg_url is required when login_bg_mode is 'image'.")
+    elif eff_mode == "color":
+        eff_col = out.get("login_bg_color", current.get("login_bg_color") or "")
+        if not eff_col:
+            raise ValueError("login_bg_color is required when login_bg_mode is 'color'.")
+    return out
+
+
+def format_public_branding(tenant: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    t = tenant or {}
+    theme = t.get("theme_colors") or {}
+    if isinstance(theme, str):
+        try:
+            theme = json.loads(theme)
+        except Exception:
+            theme = {}
+    return {
+        "tenant_id": t.get("id") or DEFAULT_TENANT_ID,
+        "slug": t.get("slug") or SINGLE_TENANT_FALLBACK_SLUG,
+        "institution_name": t.get("display_name") or "",
+        "display_name": t.get("display_name") or "",
+        "portal_title": t.get("portal_title") or "Online Examination System",
+        "short_name": t.get("short_name") or "EXAM",
+        "logo_url": t.get("logo_url") or "",
+        "favicon_url": t.get("favicon_url") or "",
+        "theme_colors": theme if isinstance(theme, dict) else {},
+        "login_bg_mode": t.get("login_bg_mode") or "default",
+        "login_bg_url": t.get("login_bg_url") or "",
+        "login_bg_color": t.get("login_bg_color") or "",
+        "status": t.get("status") or "ACTIVE",
+        "active_semester_code": t.get("active_semester_code") or DEFAULT_SEMESTER_CODE,
+    }
+
+
+# -----------------------------------------------------------------------------
+# Immutable Semester Billing Ledger
+# -----------------------------------------------------------------------------
+def record_billable_student_if_needed(
+    tenant_id: str, slot: Dict[str, Any], cand: Dict[str, Any]
+) -> bool:
+    """
+    Idempotently record one billable student-semester row on first REGISTERED -> ACTIVE.
+    Returns True if a new ledger row was inserted, False if already billed or exempt.
+    """
+    if not tenant_id or slot.get("is_test"):
+        return False
+    tenant = get_tenant_by_id(tenant_id)
+    if not tenant or tenant.get("is_sandbox"):
+        return False
+    semester_code = str(
+        slot.get("semester_code") or tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE
+    ).strip().upper()
+    roll_norm = str(cand.get("roll_number") or "").strip().upper()
+    student_id = str(cand.get("student_id") or "").strip() or f"roll:{roll_norm}"
+    if not roll_norm:
+        return False
+    row = {
+        "id": f"bill-{uuid.uuid4().hex}",
+        "tenant_id": tenant_id,
+        "semester_code": semester_code,
+        "student_id": student_id,
+        "roll_number_snapshot": roll_norm,
+        "first_slot_id": str(slot.get("id") or ""),
+        "billable_at": utcnow(),
+        "unit_price_paise": int(
+            tenant.get("unit_price_paise") if tenant.get("unit_price_paise") is not None else BILLING_UNIT_PAISE
+        ),
+        "gst_rate_bps": int(
+            tenant.get("gst_rate_bps") if tenant.get("gst_rate_bps") is not None else GST_RATE_BPS
+        ),
+    }
+    try:
+        repo.insert("semester_billing_ledger", row)
+        return True
+    except ConflictError:
+        return False
+    except DatabaseError as exc:
+        logger.warning("Billing ledger insert warning (%s/%s/%s): %s", tenant_id, semester_code, roll_norm, exc)
+        return False
+
+
+def compute_billing_summary(
+    tenant_id: str, semester_code: Optional[str] = None
+) -> Dict[str, Any]:
+    tenant = get_tenant_by_id(tenant_id) or {}
+    where: Dict[str, Any] = {"tenant_id": tenant_id}
+    if semester_code:
+        where["semester_code"] = semester_code.strip().upper()
+    rows = repo.select(
+        "semester_billing_ledger",
+        where=where,
+        order=[("billable_at", True)],
+    )
+    base_paise = sum(int(r.get("unit_price_paise") or 0) for r in rows)
+    gst_paise = sum(
+        (int(r.get("unit_price_paise") or 0) * int(r.get("gst_rate_bps") or 0) + 5000) // 10000
+        for r in rows
+    )
+    total_paise = base_paise + gst_paise
+    return {
+        "tenant_id": tenant_id,
+        "slug": tenant.get("slug") or "",
+        "display_name": tenant.get("display_name") or "",
+        "status": tenant.get("status") or "ACTIVE",
+        "plan_type": tenant.get("plan_type") or "PAYG",
+        "is_sandbox": bool(tenant.get("is_sandbox")),
+        "active_semester_code": tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE,
+        "semester_filter": (semester_code or "").strip().upper() or None,
+        "unit_price_paise": int(tenant.get("unit_price_paise") if tenant.get("unit_price_paise") is not None else BILLING_UNIT_PAISE),
+        "gst_rate_bps": int(tenant.get("gst_rate_bps") if tenant.get("gst_rate_bps") is not None else GST_RATE_BPS),
+        "seat_quota": tenant.get("seat_quota"),
+        "billable_students": len(rows),
+        "base_amount_paise": base_paise,
+        "gst_amount_paise": gst_paise,
+        "total_amount_paise": total_paise,
+        "base_amount_inr": round(base_paise / 100.0, 2),
+        "gst_amount_inr": round(gst_paise / 100.0, 2),
+        "total_amount_inr": round(total_paise / 100.0, 2),
+        "entries": rows,
+    }

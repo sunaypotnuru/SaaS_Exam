@@ -231,6 +231,8 @@ def package_draft_files(
         student_info.get("timestamp") or datetime.now(timezone.utc).isoformat()
     )
     metadata = {
+        "schema_version": 2,
+        "tenant_id": str(student_info.get("tenant_id", "")).replace("\x00", ""),
         "roll_number": str(student_info.get("roll_number", "UNKNOWN")).replace(
             "\x00", ""
         ),

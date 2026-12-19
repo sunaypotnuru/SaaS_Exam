@@ -373,14 +373,18 @@ def verify_token(token: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def agent_key(slot_id: str, roll_number: str) -> str:
+def agent_key(slot_id: str, roll_number: str, tenant_id: str = "") -> str:
     """
     Deterministic per-candidate key embedded in the kiosk launcher.
 
     HIGH-005 FIX: Returns full 44-character base64 (256-bit security).
-    Previously truncated to 32 chars, reducing entropy to ~192 bits.
+    Multi-tenant Option B: binds tenant_id when provided.
     """
-    msg = f"agent|{slot_id}|{roll_number.upper()}".encode("utf-8")
+    clean_tid = (tenant_id or "").strip()
+    if clean_tid:
+        msg = f"agent|{clean_tid}|{slot_id}|{roll_number.upper()}".encode("utf-8")
+    else:
+        msg = f"agent|{slot_id}|{roll_number.upper()}".encode("utf-8")
     # HIGH-005 FIX: Return full base64 digest (256-bit), not truncated
     return _b64e(hmac.new(APP_SECRET_KEY, msg, hashlib.sha256).digest())
 

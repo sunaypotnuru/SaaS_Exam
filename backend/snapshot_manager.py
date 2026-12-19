@@ -68,10 +68,16 @@ class SnapshotManager:
         return slot_dir
 
     def get_snapshot_dir(
-        self, slot_id: str, roll_number: str, create: bool = True
+        self, slot_id: str, roll_number: str, create: bool = True, tenant_id: str = ""
     ) -> Path:
-        """Get the snapshot directory for a specific candidate"""
+        """Get the snapshot directory for a specific candidate (optionally tenant-prefixed)."""
         base = self.snapshots_dir.resolve()
+        if tenant_id:
+            safe_tid = self._sanitize_component(tenant_id)
+            tenant_root = (base / safe_tid).resolve()
+            if not tenant_root.is_relative_to(base) or tenant_root == base:
+                raise ValueError("Snapshot tenant path escapes base directory")
+            base = tenant_root
         safe_slot = self._sanitize_component(slot_id)
         safe_roll = self._sanitize_component(roll_number, uppercase=True)
         slot_dir = (base / safe_slot).resolve()

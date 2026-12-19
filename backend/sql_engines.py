@@ -288,20 +288,23 @@ def _validate_identifier(value: str, max_length: int = 64) -> bool:
     return bool(re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", value))
 
 
-def _names(slot_id: str, roll: str) -> Tuple[str, str, str]:
+def _names(slot_id: str, roll: str, tenant_id: str = "") -> Tuple[str, str, str]:
     """
     Generate database name, username, and password for a candidate.
 
     CRITICAL-001 FIX: Uses strict validation to prevent SQL injection.
-    All identifiers are guaranteed to be SQL-safe before use.
+    Multi-tenant Option B: binds tenant_id into hash & derived password when set.
     """
-    digest = hashlib.sha1(
-        f"{slot_id}|{roll.upper()}".encode(), usedforsecurity=False
-    ).hexdigest()
+    clean_tid = (tenant_id or "").strip()
+    scope = f"{clean_tid}|{slot_id}|{roll.upper()}" if clean_tid else f"{slot_id}|{roll.upper()}"
+    digest = hashlib.sha1(scope.encode(), usedforsecurity=False).hexdigest()
     roll_part = re.sub(r"[^a-z0-9]", "", roll.lower())[:24]
     db_name = f"lab_{roll_part}_{digest[:10]}"
     user = f"u_{digest[:14]}"
-    password = derive_secret("sql", slot_id, roll.upper(), length=20)
+    if clean_tid:
+        password = derive_secret("sql", clean_tid, slot_id, roll.upper(), length=20)
+    else:
+        password = derive_secret("sql", slot_id, roll.upper(), length=20)
 
     # Validate identifiers before returning (defense in depth)
     if not _validate_identifier(db_name) or not _validate_identifier(user):

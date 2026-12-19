@@ -23,11 +23,12 @@ from database import utcnow
 
 
 class _Subscriber:
-    __slots__ = ("queue", "slot_id")
+    __slots__ = ("queue", "slot_id", "tenant_id")
 
-    def __init__(self, slot_id: Optional[str]):
+    def __init__(self, slot_id: Optional[str], tenant_id: Optional[str] = None):
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
         self.slot_id = slot_id
+        self.tenant_id = str(tenant_id).strip() if tenant_id else None
 
 
 class EventHub:
@@ -46,9 +47,12 @@ class EventHub:
         self.loop = loop
 
     # ---- subscription management (event-loop thread) -------------------------
-    def subscribe_faculty(self, slot_id: Optional[str] = None) -> _Subscriber:
+    def subscribe_faculty(
+        self, slot_id: Optional[str] = None, tenant_id: Optional[str] = None
+    ) -> _Subscriber:
         clean_sid = str(slot_id).strip() if slot_id else None
-        sub = _Subscriber(clean_sid)
+        clean_tid = str(tenant_id).strip() if tenant_id else None
+        sub = _Subscriber(clean_sid, clean_tid)
         with self._lock:
             self._faculty.add(sub)
         return sub
@@ -109,7 +113,13 @@ class EventHub:
         with self._lock:
             subs = list(self._faculty)
         msg_sid = str(msg.get("slot_id") or "").strip()
+        msg_tid = str(msg.get("tenant_id") or "").strip()
         for sub in subs:
+            if sub.tenant_id and msg_tid and sub.tenant_id != msg_tid:
+                continue
+            if sub.tenant_id and not msg_tid:
+                # Tenant-scoped subscriber must never receive untagged cross-tenant broadcasts
+                continue
             if sub.slot_id and sub.slot_id != msg_sid:
                 continue
             self._put(sub, msg)
@@ -135,8 +145,18 @@ class EventHub:
         for sub in targets:
             self._put(sub, msg)
 
-    def publish_faculty(self, event: str, slot_id: str = "", **data: Any) -> None:
-        msg = {**data, "event": event, "slot_id": slot_id, "at": utcnow()}
+    def publish_faculty(
+        self, event: str, slot_id: str = "", tenant_id: str = "", **data: Any
+    ) -> None:
+        eff_tid = str(tenant_id or data.get("tenant_id") or "").strip()
+        if not eff_tid:
+            try:
+                from exam_service import _REQ_TENANT_CTX
+
+                eff_tid = str(_REQ_TENANT_CTX.get("") or "").strip()
+            except Exception:
+                pass
+        msg = {**data, "event": event, "slot_id": slot_id, "tenant_id": eff_tid, "at": utcnow()}
         self._dispatch(self._do_publish_faculty, msg)
 
     def send_student(self, slot_id: str, roll: str, command: str, **data: Any) -> None:

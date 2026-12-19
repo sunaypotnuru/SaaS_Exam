@@ -31,8 +31,17 @@ class Presence:
         self.monitor_last_tick: float = 0.0
 
     @staticmethod
-    def _k(slot_id: str, roll: str) -> Tuple[str, str]:
-        return (str(slot_id).strip(), (roll or "").strip().upper())
+    def _k(slot_id: str, roll: str, tenant_id: str = "") -> Tuple[str, str]:
+        tid = str(tenant_id or "").strip()
+        if not tid:
+            try:
+                from tenant_context import effective_tenant_id
+                tid = effective_tenant_id()
+            except Exception:
+                tid = ""
+        sid = str(slot_id).strip()
+        ns_sid = f"{tid}|{sid}" if (tid and "|" not in sid) else sid
+        return (ns_sid, (roll or "").strip().upper())
 
     def record_monitor_tick(self) -> None:
         self.monitor_last_tick = time.time()

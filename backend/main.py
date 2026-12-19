@@ -65,6 +65,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import polyglot_sandbox as sandbox
 from config import (
     AGENT_TIMEOUT_SECONDS,
+    ALLOWED_BASE_DOMAINS,
     BASE_DIR,
     CLIENT_AGENT_DIR,
     CORS_ORIGINS,
@@ -73,6 +74,7 @@ from config import (
     HEARTBEAT_TIMEOUT_SECONDS,
     MAX_FILE_SIZE_KB,
     MAX_FILES_PER_WORKSPACE,
+    MULTI_TENANT_STRICT,
     PROJECT_ROOT,
     REACT_DIST_DIR,
     REQUIRE_AGENT_DEFAULT,
@@ -85,6 +87,18 @@ from config import (
     TRUSTED_PROXY_IPS,
     TRUST_PROXY_HEADERS,
 )
+from tenant_context import (
+    compute_billing_summary,
+    current_support_tenant_id,
+    current_tenant_id,
+    effective_tenant_id,
+    get_tenant_by_id,
+    is_platform_context,
+    reset_request_context,
+    resolve_host,
+    set_request_context,
+)
+from platform_api import router as platform_router
 from database import ConflictError, DatabaseError, parse_ts, repo, utcnow
 from events import hub
 from evidence_packager import verify_and_unpack
@@ -186,6 +200,7 @@ app = FastAPI(
     description="Secure multi-slot examination platform with real-time proctoring and polyglot execution.",
     version=APP_VERSION,
 )
+app.include_router(platform_router)
 
 
 class _SelectiveGZipMiddleware:
@@ -215,15 +230,22 @@ if CORS_ORIGINS and "*" not in CORS_ORIGINS:
         allow_headers=["*"],
     )
 else:
-    # Accept requests from localhost and private RFC1918 LAN IP addresses/ports (e.g. http://192.168.1.10:8080)
+    # Accept requests from localhost, private RFC1918 LAN IPs, sslip.io wildcard, and configured base domains
+    _base_domain_alts = "|".join(
+        rf"(?:[a-zA-Z0-9-]+\.)?{re.escape(bd)}" for bd in (ALLOWED_BASE_DOMAINS or []) if bd
+    )
+    _cors_pattern = (
+        r"^https?://(localhost|127\.0\.0\.1|\[::1\]|testserver|"
+        r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+        r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
+        r"192\.168\.\d{1,3}\.\d{1,3}|"
+        r"[a-zA-Z0-9-]+\.\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\.sslip\.io"
+        + (f"|{_base_domain_alts}" if _base_domain_alts else "")
+        + r")(:\d+)?$"
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=(
-            r"^https?://(localhost|127\.0\.0\.1|\[::1\]|testserver|"
-            r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
-            r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
-            r"192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$"
-        ),
+        allow_origin_regex=_cors_pattern,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -299,6 +321,68 @@ async def request_timing_middleware(request: Request, call_next):
     from exam_service import _REQ_IP_CTX, _REQ_MAC_CTX
     _ip_tok = _REQ_IP_CTX.set(req_ip or "")
     _mac_tok = _REQ_MAC_CTX.set(req_mac or "")
+
+    # Resolve Host -> platform plane (`admin.<base>`) or tenant (`<slug>.<base>`)
+    is_health_path = path == "/api/health"
+    is_static_path = (
+        not path.startswith("/api/")
+        and not path.startswith("/ws/")
+    )
+    host_header = request.headers.get("host", "")
+    mode, tenant_row, host_err = resolve_host(host_header)
+    if mode == "not_found" and not is_health_path:
+        _REQ_IP_CTX.reset(_ip_tok)
+        _REQ_MAC_CTX.reset(_mac_tok)
+        return JSONResponse(
+            {"detail": host_err or "Unknown tenant host."},
+            status_code=404 if MULTI_TENANT_STRICT else 400,
+        )
+
+    res_is_platform = mode == "platform"
+    res_tid = str(tenant_row.get("id") or "") if tenant_row else ""
+    res_slug = str(tenant_row.get("slug") or "") if tenant_row else ""
+    res_status = str(tenant_row.get("status") or "ACTIVE").upper() if tenant_row else "ACTIVE"
+
+    # Audited Read-Only Support View header (ONLY accepted on platform plane; verified in _resolve_faculty)
+    hdr_support_tid = (request.headers.get("x-support-tenant-id") or "").strip()
+    active_support_tid = ""
+    if res_is_platform and hdr_support_tid:
+        # Defer full actor authorization to _resolve_faculty, but reject unknown tenant IDs early on API paths
+        if path.startswith("/api/faculty/"):
+            target_t = get_tenant_by_id(hdr_support_tid)
+            if not target_t:
+                _REQ_IP_CTX.reset(_ip_tok)
+                _REQ_MAC_CTX.reset(_mac_tok)
+                return JSONResponse({"detail": "Support View target tenant not found."}, status_code=404)
+            active_support_tid = hdr_support_tid
+
+    # Enforce SUSPENDED tenant status on non-exempt routes
+    if (
+        not res_is_platform
+        and res_status == "SUSPENDED"
+        and not is_health_path
+        and path != "/api/public/branding"
+        and not is_static_path
+    ):
+        _REQ_IP_CTX.reset(_ip_tok)
+        _REQ_MAC_CTX.reset(_mac_tok)
+        return JSONResponse(
+            {"detail": "This institution's ExamProctor portal is currently suspended. Contact the platform administrator."},
+            status_code=403,
+        )
+
+    request.state.is_platform = res_is_platform
+    request.state.tenant_id = res_tid
+    request.state.tenant_slug = res_slug
+    request.state.tenant_status = res_status
+    request.state.support_view_tenant_id = active_support_tid
+
+    _t_tokens = set_request_context(
+        tenant_id=res_tid,
+        tenant_slug=res_slug,
+        is_platform=res_is_platform,
+        support_view_tenant_id=active_support_tid,
+    )
     try:
         response = await call_next(request)
         duration = time.monotonic() - start_time
@@ -338,6 +422,7 @@ async def request_timing_middleware(request: Request, call_next):
         )
         raise
     finally:
+        reset_request_context(_t_tokens)
         _REQ_IP_CTX.reset(_ip_tok)
         _REQ_MAC_CTX.reset(_mac_tok)
 
@@ -448,7 +533,7 @@ async def security_headers(request: Request, call_next):
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
             "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; font-src 'self' data:; "
+            "img-src 'self' data: blob: https:; font-src 'self' data:; "
             "worker-src 'self' blob:; "
             f"connect-src {connect_endpoints}; "
             "frame-src 'self' blob: data:; frame-ancestors 'none'; "
@@ -559,6 +644,10 @@ def _resolve_student(
     body = verify_token(token, "student")
     if not body:
         raise HTTPException(401, "Session expired. Please log in again.")
+    tok_tid = str(body.get("tid") or "").strip()
+    req_tid = current_tenant_id()
+    if tok_tid and req_tid and tok_tid != req_tid:
+        raise HTTPException(403, "Session token does not belong to this institution.")
     token_ip = str(body.get("ip") or "").strip()
     clean_req_ip = str(req_ip or "").strip()
     if (
@@ -574,6 +663,8 @@ def _resolve_student(
             "Session tokens cannot be transferred to another workstation.",
         )
     slot = service.get_slot(body["slot"], use_cache=True)
+    if slot and req_tid and slot.get("tenant_id") and slot.get("tenant_id") != req_tid:
+        raise HTTPException(403, "Exam slot does not belong to this institution.")
     cand = service.get_candidate(body["slot"], body["roll"]) if slot else None
     if not slot or not cand:
         raise HTTPException(401, "Session invalid.")
@@ -628,14 +719,22 @@ def student_portal_auth(request: Request) -> str:
     body = verify_token(tok, "student_portal")
     if not body:
         raise HTTPException(401, "Invalid or expired portal session.")
+    tok_tid = str(body.get("tid") or "").strip()
+    eff_tid = current_tenant_id()
+    if tok_tid and eff_tid and tok_tid != eff_tid:
+        raise HTTPException(403, "Portal session does not belong to this institution.")
     roll = str(body.get("roll") or "").strip().upper()
     if not roll:
         raise HTTPException(401, "Invalid portal session.")
-    # Enforce revocation if student was deleted or changed password after token issuance
+    # Enforce revocation if student was deleted/archived or changed password after token issuance
     iat_ms = int(body.get("iat_ms") or 0)
     iat = int(body.get("iat") or 0)
-    stu_rows = repo.select("academic_students", {"roll_number": roll}, limit=1)
+    stu_rows = repo.select(
+        "academic_students", {"tenant_id": eff_tid, "roll_number": roll}, limit=1
+    )
     if stu_rows:
+        if stu_rows[0].get("is_active") is False:
+            raise HTTPException(401, "Student account has been archived.")
         pw_dt = parse_ts(stu_rows[0].get("password_changed_at"))
         if pw_dt:
             pw_ms = int(pw_dt.timestamp() * 1000)
@@ -645,7 +744,9 @@ def student_portal_auth(request: Request) -> str:
             elif iat and iat < int(pw_dt.timestamp()):
                 raise HTTPException(401, "Portal session expired after password update. Sign in again.")
     else:
-        cand_rows = repo.select("candidates", {"roll_number": roll}, limit=1)
+        cand_rows = repo.select(
+            "candidates", {"tenant_id": eff_tid, "roll_number": roll}, limit=1
+        )
         if not cand_rows:
             raise HTTPException(401, "Student account no longer exists.")
     return roll
@@ -691,53 +792,87 @@ _faculty_cache: Dict[str, Any] = {}
 _faculty_cache_gen: Dict[str, int] = {}
 _faculty_avatar_cache: Dict[str, Tuple[float, str]] = {}
 _faculty_cache_lock = threading.Lock()
+_support_view_audit_ts: Dict[Tuple[str, str, str], float] = {}
+_support_view_audit_lock = threading.Lock()
 
 
-def _invalidate_faculty_cache(email: str) -> None:
+def _fc_key(email: str, tenant_id: Optional[str]) -> str:
+    clean = str(email or "").strip().lower()
+    scope = str(tenant_id) if tenant_id else "__platform__"
+    return f"{scope}|{clean}"
+
+
+def _invalidate_faculty_cache(email: str, tenant_id: Optional[str] = None) -> None:
     clean = str(email or "").strip().lower()
     if not clean:
         return
+    keys = [_fc_key(clean, tenant_id)]
+    if tenant_id is None:
+        # Clear any matching tenant-scoped cache entry if caller didn't pass tenant_id
+        with _faculty_cache_lock:
+            keys.extend([k for k in _faculty_cache if k.endswith(f"|{clean}")])
+            keys.extend([k for k in _faculty_avatar_cache if k.endswith(f"|{clean}")])
+            for k in set(keys):
+                _faculty_cache.pop(k, None)
+                _faculty_avatar_cache.pop(k, None)
+                _faculty_cache_gen[k] = _faculty_cache_gen.get(k, 0) + 1
+        return
     with _faculty_cache_lock:
-        _faculty_cache.pop(clean, None)
-        _faculty_avatar_cache.pop(clean, None)
-        _faculty_cache_gen[clean] = _faculty_cache_gen.get(clean, 0) + 1
+        for k in keys:
+            _faculty_cache.pop(k, None)
+            _faculty_avatar_cache.pop(k, None)
+            _faculty_cache_gen[k] = _faculty_cache_gen.get(k, 0) + 1
 
 
 def _faculty_avatar_key(email: str) -> str:
     return f"faculty_avatar:{str(email or '').strip().lower()}"
 
 
-def _get_faculty_avatar(email: str, fallback: str = "") -> str:
+def _get_faculty_avatar(email: str, fallback: str = "", tenant_id: Optional[str] = None) -> str:
     clean = str(email or "").strip().lower()
     if not clean:
         return fallback or ""
+    eff_tid = tenant_id if tenant_id is not None else (None if is_platform_context() and not current_support_tenant_id() else effective_tenant_id())
+    ck = _fc_key(clean, eff_tid)
     with _faculty_cache_lock:
-        cached = _faculty_avatar_cache.get(clean)
+        cached = _faculty_avatar_cache.get(ck)
         if cached and (time.time() - cached[0]) < 60.0:
             return cached[1] or fallback or ""
     try:
-        rows = repo.select("system_settings", {"key": _faculty_avatar_key(clean)}, limit=1)
+        if eff_tid:
+            rows = repo.select(
+                "tenant_settings",
+                {"tenant_id": eff_tid, "key": _faculty_avatar_key(clean)},
+                limit=1,
+            )
+        else:
+            rows = repo.select("system_settings", {"key": _faculty_avatar_key(clean)}, limit=1)
         if rows:
             val = str(rows[0].get("value") or "")
             with _faculty_cache_lock:
                 if len(_faculty_avatar_cache) > 1000:
                     _faculty_avatar_cache.clear()
-                _faculty_avatar_cache[clean] = (time.time(), val)
+                _faculty_avatar_cache[ck] = (time.time(), val)
             return val
     except Exception:
         pass
     return fallback or ""
 
 
-def _get_faculty_avatars_bulk(emails: List[str]) -> Dict[str, str]:
+def _get_faculty_avatars_bulk(emails: List[str], tenant_id: Optional[str] = None) -> Dict[str, str]:
     clean_emails = list({str(e or "").strip().lower() for e in emails if str(e or "").strip()})
     out: Dict[str, str] = {}
     if not clean_emails:
         return out
+    eff_tid = tenant_id if tenant_id is not None else (None if is_platform_context() and not current_support_tenant_id() else effective_tenant_id())
     try:
         keys = [_faculty_avatar_key(e) for e in clean_emails]
         for i in range(0, len(keys), 200):
-            for r in repo.select("system_settings", {"key": keys[i : i + 200]}):
+            if eff_tid:
+                rows = repo.select("tenant_settings", {"tenant_id": eff_tid, "key": keys[i : i + 200]})
+            else:
+                rows = repo.select("system_settings", {"key": keys[i : i + 200]})
+            for r in rows:
                 k = str(r.get("key") or "")
                 if k.startswith("faculty_avatar:"):
                     out[k[len("faculty_avatar:") :]] = str(r.get("value") or "")
@@ -746,20 +881,57 @@ def _get_faculty_avatars_bulk(emails: List[str]) -> Dict[str, str]:
     return out
 
 
-def _set_faculty_avatar(email: str, raw_pic: Any) -> str:
+def _set_faculty_avatar(email: str, raw_pic: Any, tenant_id: Optional[str] = None) -> str:
     clean_email = str(email or "").strip().lower()
     clean_pic = validate_profile_pic_b64(raw_pic)
+    eff_tid = tenant_id if tenant_id is not None else (None if is_platform_context() and not current_support_tenant_id() else effective_tenant_id())
     key = _faculty_avatar_key(clean_email)
-    repo.upsert(
-        "system_settings",
-        {"key": key, "value": clean_pic, "updated_at": utcnow()},
-        "key",
-    )
+    if eff_tid:
+        repo.upsert(
+            "tenant_settings",
+            {"tenant_id": eff_tid, "key": key, "value": clean_pic, "updated_at": utcnow()},
+            ["tenant_id", "key"],
+        )
+    else:
+        repo.upsert(
+            "system_settings",
+            {"key": key, "value": clean_pic, "updated_at": utcnow()},
+            "key",
+        )
+    ck = _fc_key(clean_email, eff_tid)
     with _faculty_cache_lock:
         if len(_faculty_avatar_cache) > 1000:
             _faculty_avatar_cache.clear()
-        _faculty_avatar_cache[clean_email] = (time.time(), clean_pic)
+        _faculty_avatar_cache[ck] = (time.time(), clean_pic)
     return clean_pic
+
+
+def _log_support_view_access(user: Dict[str, Any], target_tid: str, method: str, path: str) -> None:
+    """Log read-only SUPER_ADMIN Support View access (always log exports/evidence/detail; throttle high-freq polls)."""
+    if not target_tid:
+        return
+    always_log = any(
+        tok in path
+        for tok in ("/export", "/evidence", "/transcript", "/verify-evidence", "/similarity", "/audit", "/submissions")
+    )
+    now = time.monotonic()
+    key = (str(user.get("email") or ""), target_tid, f"{method}:{path}")
+    if not always_log:
+        with _support_view_audit_lock:
+            last = _support_view_audit_ts.get(key, 0.0)
+            if now - last < 60.0:
+                return
+            if len(_support_view_audit_ts) > 5000:
+                _support_view_audit_ts.clear()
+            _support_view_audit_ts[key] = now
+    service.audit(
+        user.get("email", "platform-admin"),
+        "SUPER_ADMIN",
+        "SUPPORT_VIEW_READ",
+        "",
+        target_tid,
+        {"method": method, "path": path, "support_view_tenant_id": target_tid},
+    )
 
 
 def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
@@ -767,23 +939,45 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
     if not body:
         raise HTTPException(401, "Faculty session expired. Please sign in again.")
     email = str(body.get("email") or "").strip().lower()
+    raw_tid = body.get("tid")
+    tok_tid = str(raw_tid).strip() if raw_tid else None
+
+    # Enforce strict plane/tenant boundary on faculty tokens
+    on_platform = is_platform_context()
+    req_tid = current_tenant_id() if not on_platform else None
+    if on_platform:
+        if tok_tid is not None:
+            raise HTTPException(403, "College staff tokens cannot access the platform admin domain.")
+    else:
+        if tok_tid is None:
+            raise HTTPException(403, "Platform Super Admin must use the platform admin domain (or read-only Support View).")
+        if req_tid and tok_tid != req_tid:
+            raise HTTPException(403, "Session token does not belong to this institution.")
+
+    ck = _fc_key(email, tok_tid)
     with _faculty_cache_lock:
-        cached = _faculty_cache.get(email)
-        start_gen = _faculty_cache_gen.get(email, 0)
+        cached = _faculty_cache.get(ck)
+        start_gen = _faculty_cache_gen.get(ck, 0)
     if cached and time.time() - cached[0] < 30:
         user = cached[1]
     else:
-        rows = repo.select("faculty_users", {"email": email}, limit=1)
+        if tok_tid is None:
+            rows = [
+                r for r in repo.select("faculty_users", {"email": email}, limit=10)
+                if not r.get("tenant_id")
+            ]
+        else:
+            rows = repo.select("faculty_users", {"tenant_id": tok_tid, "email": email}, limit=1)
         user = dict(rows[0]) if rows else None
         if user is not None:
             user["profile_pic_b64"] = _get_faculty_avatar(
-                email, user.get("profile_pic_b64") or ""
+                email, user.get("profile_pic_b64") or "", tenant_id=tok_tid
             )
         with _faculty_cache_lock:
-            if _faculty_cache_gen.get(email, 0) == start_gen:
+            if _faculty_cache_gen.get(ck, 0) == start_gen:
                 if len(_faculty_cache) > 1000:
                     _faculty_cache.clear()
-                _faculty_cache[email] = (time.time(), user)
+                _faculty_cache[ck] = (time.time(), user)
     if (
         not user
         or not user.get("is_active")
@@ -792,7 +986,11 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
         raise HTTPException(
             401, "Faculty account disabled or password changed. Sign in again."
         )
+    sv_tid = current_support_tenant_id() if (on_platform and user.get("role") == "SUPER_ADMIN" and not user.get("tenant_id")) else ""
     return {
+        "id": user.get("id") or "",
+        "tenant_id": user.get("tenant_id") or None,
+        "support_view_tenant_id": sv_tid or None,
         "email": user["email"],
         "full_name": user["full_name"],
         "role": user["role"],
@@ -819,44 +1017,98 @@ def faculty_auth(request: Request) -> Dict[str, Any]:
         )
         or "/snapshot" in request.url.path
     )
-    return _resolve_faculty(_token_from(request, allow_query=allow_query))
+    user = _resolve_faculty(_token_from(request, allow_query=allow_query))
+    sv_tid = user.get("support_view_tenant_id")
+    path = request.url.path or ""
+    if is_platform_context() and path.startswith("/api/faculty/"):
+        # Platform SUPER_ADMIN on /api/faculty/* MUST supply X-Support-Tenant-Id (except /me, /logout, /change-password)
+        if path not in ("/api/faculty/me", "/api/faculty/logout", "/api/faculty/change-password", "/api/faculty/me/password", "/api/faculty/profile"):
+            if not sv_tid:
+                raise HTTPException(403, "Select a tenant (X-Support-Tenant-Id) to use Support View.")
+            # Read-Only Support View: reject ALL mutating methods except non-mutating verify-evidence read
+            is_readonly_post = path == "/api/faculty/verify-evidence"
+            if request.method not in ("GET", "HEAD", "OPTIONS") and not is_readonly_post:
+                raise HTTPException(403, "Support View is strictly read-only. Mutations are disabled.")
+            _log_support_view_access(user, sv_tid, request.method, path)
+    return user
 
 
 def faculty_editor(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
-    if user.get("role") not in ("FACULTY", "EXAM_DEPT", "SUPER_ADMIN"):
+    if user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None:
+        # Allowed for read-only Support View routes only; mutating routes are blocked in faculty_auth/service
+        if user.get("support_view_tenant_id"):
+            return user
+        raise HTTPException(403, "Select a tenant to enter read-only Support View.")
+    if user.get("role") not in ("FACULTY", "EXAM_DEPT", "ADMIN"):
         raise HTTPException(
             403, "Invigilators can monitor but not modify exam configuration."
         )
     return user
 
 
-def super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
-    if user.get("role") != "SUPER_ADMIN":
-        raise HTTPException(403, "Only the Super Administrator can do this.")
+def college_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
+    """College Authorized Administrator (ADMIN) scoped to a single tenant."""
+    if user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None:
+        raise HTTPException(
+            403,
+            "Platform Super Admin is read-only inside college portals. Use /api/platform/* for platform actions.",
+        )
+    if user.get("role") != "ADMIN" or not user.get("tenant_id"):
+        raise HTTPException(403, "Only the College Administrator can do this.")
     return user
 
 
-super_admin_auth = super_admin
+def super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
+    """Backward-compat alias for College Admin OR audited read-only Support View."""
+    if user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None:
+        if user.get("support_view_tenant_id"):
+            return user
+        raise HTTPException(403, "Only the College Administrator or Platform Super Admin in Support View can do this.")
+    if user.get("role") != "ADMIN" or not user.get("tenant_id"):
+        raise HTTPException(403, "Only the College Administrator can do this.")
+    return user
+
+
+def platform_super_admin(user: Dict[str, Any] = Depends(faculty_auth)) -> Dict[str, Any]:
+    if not is_platform_context() or user.get("role") != "SUPER_ADMIN" or user.get("tenant_id") is not None:
+        raise HTTPException(403, "Only the Platform Super Administrator can do this.")
+    return user
+
+
+super_admin_auth = college_admin
 
 
 def _assert_slot_access(
     slot: Dict[str, Any], user: Dict[str, Any], require_owner: bool = False, action_hint: str = ""
 ) -> None:
     """
-    Verify user permission against strict 4-role RBAC and cross-admin read-only oversight.
-
-    - Strictly 4 roles: SUPER_ADMIN, EXAM_DEPT, FACULTY, INVIGILATOR.
-    - Slot creator (created_by / faculty_email) has full owner control.
-    - Other SUPER_ADMIN and EXAM_DEPT users have read-only oversight (require_owner=False);
-      any require_owner=True mutation attempt returns 403 and logs SLOT_CHANGE_BLOCKED on the slot.
+    Option B RBAC + strict tenant isolation + read-only oversight:
+    - Platform SUPER_ADMIN (`tenant_id is None`): read-only Support View across any target tenant; mutations 403.
+    - Tenant roles (ADMIN, EXAM_DEPT, FACULTY, INVIGILATOR): must match `slot.tenant_id`.
     """
     role = str(user.get("role") or "").strip().upper()
     email = str(user.get("email") or "").strip().lower()
+    user_tid = user.get("tenant_id")
+    slot_tid = str(slot.get("tenant_id") or "")
+
+    # Platform SUPER_ADMIN audited Support View (strictly read-only)
+    if role == "SUPER_ADMIN" and user_tid is None:
+        sv_tid = user.get("support_view_tenant_id") or current_support_tenant_id()
+        if not sv_tid or (slot_tid and slot_tid != sv_tid):
+            raise HTTPException(403, "Slot does not belong to the active Support View tenant.")
+        if require_owner:
+            raise HTTPException(403, "Support View is strictly read-only. Mutations are blocked.")
+        return
+
+    # Strict cross-tenant wall for all college staff
+    if not user_tid or (slot_tid and slot_tid != user_tid):
+        raise HTTPException(403, "Access denied: slot belongs to a different institution.")
+
     invigs = [
         str(x).strip().lower() for x in (slot.get("assigned_invigilators") or [])
     ]
 
-    if role in ("SUPER_ADMIN", "EXAM_DEPT"):
+    if role in ("ADMIN", "EXAM_DEPT"):
         if not require_owner or service.is_slot_owner(slot, user):
             return
         msg = (
@@ -1186,10 +1438,16 @@ class IncidentIn(BaseModel):
 
 
 class BrandingReq(BaseModel):
+    display_name: Optional[str] = None
     institution_name: Optional[str] = None
     portal_title: Optional[str] = None
     short_name: Optional[str] = None
     logo_url: Optional[str] = None
+    favicon_url: Optional[str] = None
+    theme_colors: Optional[Dict[str, str]] = None
+    login_bg_mode: Optional[str] = None
+    login_bg_url: Optional[str] = None
+    login_bg_color: Optional[str] = None
 
 
 class AgentRegister(BaseModel):
@@ -1242,34 +1500,15 @@ class BootstrapLoginReq(BaseModel):
 # =============================================================================
 @app.get("/api/health")
 def health(response: Response):
-    now_ts = time.time()
-    monitor_stale = (
-        presence.monitor_last_tick > 0 and (now_ts - presence.monitor_last_tick) > 30.0
-    )
     db_ok = True
     try:
         repo.ping()
     except Exception:
         db_ok = False
-    data_writable = os.path.isdir(DATA_DIR) and os.access(DATA_DIR, os.W_OK)
     if not db_ok:
-        status = "unhealthy"
         response.status_code = 503
-    elif monitor_stale or not data_writable:
-        status = "degraded"
-    else:
-        status = "ok"
-    return {
-        "status": status,
-        "version": APP_VERSION,
-        "database": repo.name,
-        "database_ok": db_ok,
-        "data_dir_writable": data_writable,
-        "time": utcnow(),
-        "monitor": "stale" if monitor_stale else "healthy",
-        "monitor_last_tick": presence.monitor_last_tick or None,
-        "dropped_events": hub.dropped_events,
-    }
+        return {"status": "unhealthy", "time": utcnow()}
+    return {"status": "ok", "time": utcnow()}
 
 
 @app.get("/api/public/languages")
@@ -1286,7 +1525,11 @@ def public_branding(response: Response):
 @app.get("/api/public/vm-policy")
 def public_vm_policy(slot_id: Optional[str] = None, lab_id: Optional[str] = None):
     key = (slot_id or lab_id or "").strip()
+    if is_platform_context():
+        return {"block_vm": True}
     slot = service.get_slot(key, use_cache=True) if key else None
+    if slot and slot.get("tenant_id") and slot.get("tenant_id") != current_tenant_id():
+        slot = None
     return {"block_vm": bool(slot.get("block_vm", True)) if slot else True}
 
 
@@ -1317,7 +1560,8 @@ def student_login(req: StudentLogin, request: Request):
         raise HTTPException(403, chrome_reason)
     ip = client_ip(request)
     roll = req.roll_number.strip().upper()
-    lockout_key = f"{req.exam_lab_id.strip().upper()}|{roll}" if req.exam_lab_id else roll
+    req_tid = current_tenant_id()
+    lockout_key = f"{req_tid}|{req.exam_lab_id.strip().upper()}|{roll}" if req.exam_lab_id else f"{req_tid}|{roll}"
 
     # Multi-level rate limiting (HIGH-002 fix)
     # Level 1: Check account lockout (highest priority, scoped per lab ID to block cross-slot DoS)
@@ -1388,7 +1632,13 @@ def student_login(req: StudentLogin, request: Request):
 
     token = sign_token(
         "student",
-        {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid, "ip": ip},
+        {
+            "slot": slot["id"],
+            "roll": cand["roll_number"],
+            "sid": sid,
+            "ip": ip,
+            "tid": slot.get("tenant_id") or current_tenant_id(),
+        },
         STUDENT_TOKEN_HOURS * 3600,
     )
     return {"success": True, "token": token, "state": _student_payload(slot, cand)}
@@ -1404,13 +1654,20 @@ def student_portal_login(req: PortalLoginReq, request: Request):
         )
     ip = client_ip(request)
     ident = (req.identifier or "").strip()
-    if not ip_limiter.hit(f"stu_portal|{ip}") or not login_limiter.hit(f"portal|{ip}|{ident.upper()}"):
+    req_tid = current_tenant_id()
+    if not ip_limiter.hit(f"stu_portal|{ip}") or not login_limiter.hit(f"portal|{req_tid}|{ip}|{ident.upper()}"):
         raise HTTPException(429, "Too many portal login attempts. Please wait a moment.")
     student = service.student_portal_login(ident, req.password, ip=ip)
-    login_limiter.reset(f"portal|{ip}|{ident.upper()}")
+    login_limiter.reset(f"portal|{req_tid}|{ip}|{ident.upper()}")
     token = sign_token(
         "student_portal",
-        {"roll": student["roll_number"], "ip": ip, "iat": int(time.time()), "iat_ms": int(time.time() * 1000)},
+        {
+            "roll": student["roll_number"],
+            "ip": ip,
+            "tid": req_tid,
+            "iat": int(time.time()),
+            "iat_ms": int(time.time() * 1000),
+        },
         30 * 24 * 3600,
     )
     return {"success": True, "token": token, "student": student}
@@ -1576,7 +1833,13 @@ def student_bootstrap_login(req: BootstrapLoginReq, request: Request):
         raise HTTPException(409, "Another login is in progress. Please try again.")
     token = sign_token(
         "student",
-        {"slot": slot["id"], "roll": cand["roll_number"], "sid": sid, "ip": ip},
+        {
+            "slot": slot["id"],
+            "roll": cand["roll_number"],
+            "sid": sid,
+            "ip": ip,
+            "tid": slot.get("tenant_id") or current_tenant_id(),
+        },
         STUDENT_TOKEN_HOURS * 3600,
     )
     return {"success": True, "token": token, "state": _student_payload(slot, cand)}
@@ -2004,21 +2267,22 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
             str(x).strip().lower()
             for x in (slot.get("assigned_invigilators") or [])
         }
-        users = repo.select("faculty_users", {"is_active": True})
-        super_admin_rotated = False
+        slot_tid = str(slot.get("tenant_id") or current_tenant_id())
+        users = repo.select("faculty_users", {"tenant_id": slot_tid, "is_active": True})
+        admin_rotated = False
         seed_admin_email = str(SUPER_ADMIN_EMAIL or "").strip().lower()
         for u in users:
             role = str(u.get("role") or "FACULTY").upper()
             u_email = str(u.get("email") or "").strip().lower()
             p_hash = u.get("password_hash")
-            if role == "SUPER_ADMIN" and seed_admin_email and u_email == seed_admin_email and p_hash:
+            if role == "ADMIN" and seed_admin_email and u_email == seed_admin_email and p_hash:
                 if SUPER_ADMIN_PASSWORD and not verify_password(SUPER_ADMIN_PASSWORD, p_hash):
-                    super_admin_rotated = True
-            if role != "SUPER_ADMIN" and u_email not in invigs and u_email not in (created_by, faculty_email):
+                    admin_rotated = True
+            if role != "ADMIN" and u_email not in invigs and u_email not in (created_by, faculty_email):
                 continue
             if p_hash and verify_password(pw, p_hash):
                 if (
-                    role == "SUPER_ADMIN"
+                    role == "ADMIN"
                     and seed_admin_email
                     and u_email == seed_admin_email
                     and SUPER_ADMIN_PASSWORD
@@ -2026,13 +2290,13 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
                         pw.encode("utf-8"), SUPER_ADMIN_PASSWORD.encode("utf-8")
                     )
                 ):
-                    return True, "Super Administrator"
+                    return True, "College Administrator"
                 name = u.get("full_name") or u.get("email") or "Faculty"
                 return True, f"{role} ({name})"
-        if not super_admin_rotated and SUPER_ADMIN_PASSWORD and _hmac.compare_digest(
+        if not admin_rotated and SUPER_ADMIN_PASSWORD and _hmac.compare_digest(
             pw.encode("utf-8"), SUPER_ADMIN_PASSWORD.encode("utf-8")
         ):
-            return True, "Super Administrator"
+            return True, "College Administrator"
     except Exception:
         pass
     return False, ""
@@ -2298,7 +2562,7 @@ def student_in_person_unlock(
     _override_lockout.clear_lockout(ov_key)
 
     actor_info = {
-        "role": "SUPER_ADMIN",
+        "role": "IN_PERSON_OVERRIDE",
         "full_name": actor_desc or "In-Person Invigilator",
         "email": "in-person@invigilator",
     }
@@ -3095,13 +3359,17 @@ def download_server_ca():
 # =============================================================================
 # Agent API
 # =============================================================================
-def _agent_key_ok(slot_id: str, roll: str, key: str) -> bool:
+def _agent_key_ok(slot_id: str, roll: str, key: str, tenant_id: str = "") -> bool:
     roll_clean = (roll or "").strip().upper()
     slot_clean = (slot_id or "").strip()
-    return hmac.compare_digest(
-        agent_key(slot_clean, roll_clean).encode(),
-        (key or "").encode("utf-8", "replace"),
-    )
+    tid = (tenant_id or current_tenant_id() or "").strip()
+    provided = (key or "").encode("utf-8", "replace")
+    if tid and hmac.compare_digest(agent_key(slot_clean, roll_clean, tenant_id=tid).encode(), provided):
+        return True
+    from config import DEFAULT_TENANT_ID
+    if not tid or tid == DEFAULT_TENANT_ID:
+        return hmac.compare_digest(agent_key(slot_clean, roll_clean).encode(), provided)
+    return False
 
 
 def _agent_ctx(slot_id: str, roll: str, key: str, fresh: bool = False):
@@ -3303,7 +3571,7 @@ def agent_register(req: AgentRegister, request: Request):
     return {
         "slot_id": slot["id"],
         "roll_number": cand["roll_number"],
-        "agent_key": agent_key(slot["id"], cand["roll_number"]),
+        "agent_key": agent_key(slot["id"], cand["roll_number"], tenant_id=slot.get("tenant_id") or current_tenant_id()),
         "exam_title": slot["exam_title"],
         "session_epoch": int(((cand.get("agent_info") or {}).get("session_epoch")) or 0),
     }
@@ -4046,12 +4314,18 @@ def faculty_snapshot_info(slot_id: str, roll: str, user=Depends(faculty_auth)):
         raise HTTPException(400, str(e))
 
 
+_WS_BASE_ALTS = "|".join(
+    rf"(?:[a-zA-Z0-9-]+\.)?{re.escape(bd)}" for bd in (ALLOWED_BASE_DOMAINS or []) if bd
+)
 _WS_LAN_ORIGIN_RE = re.compile(
     r"^https?://(localhost|127\.0\.0\.1|\[::1\]|"
     r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
     r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
     r"192\.168\.\d{1,3}\.\d{1,3}|"
-    r"[a-zA-Z0-9-]+\.local)(?::\d+)?$"
+    r"[a-zA-Z0-9-]+\.local|"
+    r"[a-zA-Z0-9-]+\.\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\.sslip\.io"
+    + (f"|{_WS_BASE_ALTS}" if _WS_BASE_ALTS else "")
+    + r")(?::\d+)?$"
 )
 
 
@@ -4090,6 +4364,30 @@ def _is_ws_origin_allowed(websocket: WebSocket) -> bool:
 _active_student_ws: Dict[Tuple[str, str], List[Tuple[WebSocket, Any]]] = {}
 
 
+def _ws_bind_tenant(websocket: WebSocket, support_tid: str = "") -> Tuple[bool, Optional[Tuple[Any, Any, Any, Any]], str]:
+    mode, tenant_row, err = resolve_host(websocket.headers.get("host", ""))
+    if mode == "not_found":
+        return False, None, err or "Unknown tenant host."
+    is_plat = mode == "platform"
+    tid = str(tenant_row.get("id") or "") if tenant_row else ""
+    slug = str(tenant_row.get("slug") or "") if tenant_row else ""
+    status = str(tenant_row.get("status") or "ACTIVE").upper() if tenant_row else "ACTIVE"
+    if not is_plat and status == "SUSPENDED":
+        return False, None, "Institution portal is suspended."
+    sv = ""
+    if is_plat and support_tid:
+        if not get_tenant_by_id(support_tid):
+            return False, None, "Support View tenant not found."
+        sv = support_tid
+    toks = set_request_context(
+        tenant_id=tid,
+        tenant_slug=slug,
+        is_platform=is_plat,
+        support_view_tenant_id=sv,
+    )
+    return True, toks, ""
+
+
 @app.websocket("/ws/student")
 async def ws_student(websocket: WebSocket):
     if not _is_ws_origin_allowed(websocket):
@@ -4103,6 +4401,10 @@ async def ws_student(websocket: WebSocket):
     if not chrome_ok:
         await websocket.close(code=1008)
         return
+    ok_t, ws_toks, _t_err = _ws_bind_tenant(websocket)
+    if not ok_t:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     ws_ip = client_ip(websocket)
     try:
@@ -4110,6 +4412,7 @@ async def ws_student(websocket: WebSocket):
             _resolve_student, websocket.query_params.get("token"), ws_ip
         )
     except HTTPException as exc:
+        reset_request_context(ws_toks)
         try:
             await websocket.send_json(
                 {"type": "session_revoked", "message": exc.detail}
@@ -4255,6 +4558,7 @@ async def ws_student(websocket: WebSocket):
         presence.browser_connected(slot_id, roll, -1)
         if not presence.get(slot_id, roll)["browser_online"]:
             hub.publish_faculty("presence", slot_id, roll_number=roll, online=False)
+        reset_request_context(ws_toks)
 
 
 _ws_run_active: Dict[str, int] = {}
@@ -4302,6 +4606,10 @@ async def ws_run(websocket: WebSocket):
         return
     chrome_ok, _ = is_allowed_chrome_browser(ua, websocket.headers)
     if not chrome_ok:
+        await websocket.close(code=1008)
+        return
+    ok_t, ws_toks, _t_err = _ws_bind_tenant(websocket)
+    if not ok_t:
         await websocket.close(code=1008)
         return
     await websocket.accept()
@@ -4406,6 +4714,7 @@ async def ws_run(websocket: WebSocket):
                 _ws_run_active.pop(stu_ws_key, None)
             else:
                 _ws_run_active[stu_ws_key] = nxt
+        reset_request_context(ws_toks)
     try:
         await websocket.close()
     except Exception:
@@ -4420,6 +4729,10 @@ async def ws_faculty_run(websocket: WebSocket):
         return
     ua = websocket.headers.get("user-agent", "")
     if is_mobile_user_agent(ua, websocket.headers):
+        await websocket.close(code=1008)
+        return
+    ok_t, ws_toks, _t_err = _ws_bind_tenant(websocket)
+    if not ok_t:
         await websocket.close(code=1008)
         return
     await websocket.accept()
@@ -4566,6 +4879,7 @@ async def ws_faculty_run(websocket: WebSocket):
                 _ws_run_active.pop(fac_ws_key, None)
             else:
                 _ws_run_active[fac_ws_key] = nxt
+        reset_request_context(ws_toks)
     try:
         await websocket.close()
     except Exception:
@@ -4582,24 +4896,46 @@ _DUMMY_HASH = hash_password("UaiDummyConstantTime#2026!", validate_strength=Fals
 def faculty_login(req: FacultyLogin, request: Request):
     ip = client_ip(request)
     email = req.email.strip().lower()
-    if not login_limiter.hit(f"fac|{ip}|{email}") or not ip_limiter.hit(f"fac|{ip}"):
+    on_platform = is_platform_context()
+    req_tid = None if on_platform else current_tenant_id()
+    rate_scope = "platform" if on_platform else (req_tid or "default")
+    if not login_limiter.hit(f"fac|{rate_scope}|{ip}|{email}") or not ip_limiter.hit(f"fac|{ip}"):
         raise HTTPException(429, "Too many attempts. Try again in 5 minutes.")
-    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    if on_platform:
+        rows = [
+            r for r in repo.select("faculty_users", {"email": email}, limit=10)
+            if not r.get("tenant_id") and r.get("role") == "SUPER_ADMIN"
+        ]
+    else:
+        rows = repo.select("faculty_users", {"tenant_id": req_tid, "email": email}, limit=1)
     user = rows[0] if rows else None
     pw_hash = user["password_hash"] if user else _DUMMY_HASH
     pw_ok = verify_password(req.password, pw_hash)
     if not user or not user.get("is_active") or not pw_ok:
         service.audit(email, "FACULTY", "FACULTY_LOGIN_FAILED", ip=ip)
         raise HTTPException(401, "Invalid faculty email or password.")
-    repo.update(
-        "faculty_users",
-        {"last_login_at": utcnow(), "updated_at": utcnow()},
-        {"email": email},
-    )
-    login_limiter.reset(f"fac|{ip}|{email}")
+    uid = user.get("id")
+    if uid:
+        repo.update(
+            "faculty_users",
+            {"last_login_at": utcnow(), "updated_at": utcnow()},
+            {"id": uid},
+        )
+    else:
+        repo.update(
+            "faculty_users",
+            {"last_login_at": utcnow(), "updated_at": utcnow()},
+            {"email": email, "tenant_id": req_tid},
+        )
+    login_limiter.reset(f"fac|{rate_scope}|{ip}|{email}")
+    token_tid = None if on_platform else req_tid
     token = sign_token(
         "faculty",
-        {"email": email, "tv": int(user.get("token_version") or 1)},
+        {
+            "email": email,
+            "tid": token_tid,
+            "tv": int(user.get("token_version") or 1),
+        },
         FACULTY_TOKEN_HOURS * 3600,
     )
     ua_low = (request.headers.get("user-agent") or "").lower()
@@ -4608,6 +4944,8 @@ def faculty_login(req: FacultyLogin, request: Request):
         "token": token,
         "is_native_runtime": "examproctorfaculty/" in ua_low,
         "faculty": {
+            "id": user.get("id") or "",
+            "tenant_id": token_tid,
             "email": email,
             "full_name": user["full_name"],
             "role": user["role"],
@@ -4615,7 +4953,7 @@ def faculty_login(req: FacultyLogin, request: Request):
             "designation": user.get("designation") or "Assistant Professor",
             "can_publish_transcripts": bool(user.get("can_publish_transcripts", False)),
             "profile_pic_b64": _get_faculty_avatar(
-                email, user.get("profile_pic_b64") or ""
+                email, user.get("profile_pic_b64") or "", tenant_id=token_tid
             ),
         },
     }
@@ -4667,11 +5005,11 @@ def get_faculty_designations(user=Depends(faculty_auth)):
 
 
 @app.put("/api/faculty/designations")
-def update_faculty_designations(req: Dict[str, Any], user=Depends(super_admin)):
+def update_faculty_designations(req: Dict[str, Any], user=Depends(college_admin)):
     from exam_service import set_designations
 
     items = req.get("designations") if isinstance(req, dict) else []
-    saved = set_designations(items or [])
+    saved = set_designations(items or [], tenant_id=user["tenant_id"])
     service.audit(
         user["email"],
         user["role"],
@@ -4694,7 +5032,14 @@ def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
     """
     from security import validate_password_strength
 
-    rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
+    user_tid = user.get("tenant_id")
+    if user_tid is None:
+        rows = [
+            r for r in repo.select("faculty_users", {"email": user["email"]}, limit=10)
+            if not r.get("tenant_id")
+        ]
+    else:
+        rows = repo.select("faculty_users", {"tenant_id": user_tid, "email": user["email"]}, limit=1)
     if not rows:
         raise HTTPException(401, "User record not found or session expired.")
     row = rows[0]
@@ -4717,9 +5062,9 @@ def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
             "password_changed_at": now_ts,
             "updated_at": now_ts,
         },
-        {"email": user["email"]},
+        {"id": row["id"]},
     )
-    _invalidate_faculty_cache(user["email"])
+    _invalidate_faculty_cache(user["email"], tenant_id=user_tid)
     service.audit(user["email"], user["role"], "PASSWORD_CHANGED")
     return {"success": True, "message": "Password changed. Please sign in again."}
 
@@ -4848,7 +5193,9 @@ def _detect_gpu() -> Dict[str, Any]:
 
 
 @app.get("/api/faculty/system")
-def faculty_system(user=Depends(super_admin)):
+def faculty_system(user=Depends(faculty_auth)):
+    if not (is_platform_context() and user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None):
+        raise HTTPException(403, "System diagnostics are restricted to the platform administrator console (/api/platform/health).")
     engines = {}
     for d in ("mysql", "postgresql", "sqlite"):
         ok, msg = sql_engines.status(d, force=True)
@@ -4916,15 +5263,33 @@ def faculty_system(user=Depends(super_admin)):
     }
 
 
+@app.get("/api/faculty/billing")
+def faculty_billing(semester_code: Optional[str] = None, user=Depends(super_admin)):
+    eff_tid = effective_tenant_id()
+    if not eff_tid:
+        raise HTTPException(400, "No active institution selected.")
+    summary = compute_billing_summary(eff_tid, semester_code=semester_code)
+    summary.pop("entries", None)
+    return summary
+
+
+@app.get("/api/faculty/billing/ledger")
+def faculty_billing_ledger(semester_code: Optional[str] = None, user=Depends(super_admin)):
+    eff_tid = effective_tenant_id()
+    if not eff_tid:
+        raise HTTPException(400, "No active institution selected.")
+    return compute_billing_summary(eff_tid, semester_code=semester_code)
+
+
 @app.get("/api/faculty/academic-years")
 def faculty_get_academic_years(user=Depends(faculty_auth)):
     return {"years": get_academic_years()}
 
 
 @app.put("/api/faculty/academic-years")
-def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(super_admin)):
+def faculty_set_academic_years(req: AcademicYearsReq, user=Depends(college_admin)):
     try:
-        updated = set_academic_years(req.years)
+        updated = set_academic_years(req.years, tenant_id=user["tenant_id"])
         service.audit(
             user["email"],
             user["role"],
@@ -4944,9 +5309,9 @@ def faculty_get_departments(user=Depends(faculty_auth)):
 
 
 @app.put("/api/faculty/departments")
-def faculty_set_departments(req: DepartmentsReq, user=Depends(super_admin)):
+def faculty_set_departments(req: DepartmentsReq, user=Depends(college_admin)):
     try:
-        updated = set_departments(req.departments)
+        updated = set_departments(req.departments, tenant_id=user["tenant_id"])
         service.audit(
             user["email"],
             user["role"],
@@ -5762,7 +6127,7 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
             paper = service.get_student_mcq_paper(slot, cand)
             role_up = str(user.get("role") or "").upper()
-            can_see_keys = role_up in ("SUPER_ADMIN", "EXAM_DEPT") or service.is_slot_owner(slot, user)
+            can_see_keys = role_up in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT") or service.is_slot_owner(slot, user)
             if can_see_keys:
                 for q in paper.get("questions") or []:
                     raw_q = raw_map.get(str(q.get("id"))) or {}
@@ -6008,7 +6373,7 @@ def slot_messages(slot_id: str, user=Depends(faculty_auth)):
 @app.get("/api/faculty/slots/{slot_id}/papers")
 def slot_papers(slot_id: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
-    require_owner = str(user.get("role") or "").upper() not in ("SUPER_ADMIN", "EXAM_DEPT")
+    require_owner = str(user.get("role") or "").upper() not in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT")
     _assert_slot_access(slot, user, require_owner=require_owner, action_hint="view_question_papers")
     service.audit_view_once(
         user,
@@ -6117,7 +6482,7 @@ def all_telemetry(
         raise HTTPException(
             403, "Invigilators do not have access to global system telemetry."
         )
-    if user.get("role") in ("SUPER_ADMIN", "EXAM_DEPT"):
+    if user.get("role") in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT"):
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             f_slots = pool.submit(service.list_slots, user)
@@ -6301,7 +6666,7 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
             owner_email = str(job.get("created_by") or "").strip().lower()
             user_role = str(user.get("role") or "").strip().upper()
             user_email = str(user.get("email") or "").strip().lower()
-            if owner_email and user_role != "SUPER_ADMIN" and user_email != owner_email:
+            if owner_email and user_role not in ("SUPER_ADMIN", "ADMIN") and user_email != owner_email:
                 raise HTTPException(403, "Access denied to evaluation job.")
         out = dict(job)
         out["results"] = dict(job.get("results", {}))
@@ -6330,9 +6695,13 @@ def slot_audit(slot_id: str, user=Depends(faculty_auth)):
 
 @app.get("/api/faculty/audit")
 def audit_log(limit: int = 300, user=Depends(super_admin)):
+    eff_tid = effective_tenant_id()
     return {
         "audit": repo.select(
-            "audit_log", order=[("created_at", True)], limit=min(limit, 3000)
+            "audit_log",
+            {"tenant_id": eff_tid},
+            order=[("created_at", True)],
+            limit=min(limit, 3000),
         )
     }
 
@@ -6516,7 +6885,7 @@ def _build_export_zip_file(slot_id: str) -> str:
     subs = repo.select("final_submissions", {"slot_id": sid})
     sets = service.get_question_sets(sid)
     telemetry = service.telemetry(sid, limit=50000)
-    exports_tmp_dir = DATA_DIR / "exports_tmp"
+    exports_tmp_dir = DATA_DIR / "exports_tmp" / (slot.get("tenant_id") or current_tenant_id())
     exports_tmp_dir.mkdir(parents=True, exist_ok=True)
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip", dir=str(exports_tmp_dir))
     tmp_path = tmp.name
@@ -6596,6 +6965,7 @@ def _build_export_zip_file(slot_id: str) -> str:
             sub_by_roll = {s["roll_number"]: s for s in subs}
             manifest = [
                 [
+                    "Tenant ID",
                     "Roll Number",
                     "Name",
                     "Set",
@@ -6608,6 +6978,7 @@ def _build_export_zip_file(slot_id: str) -> str:
             for s in subs:
                 manifest.append(
                     [
+                        s.get("tenant_id") or slot.get("tenant_id") or "",
                         s["roll_number"],
                         s["student_name"],
                         s["assigned_set"],
@@ -6660,7 +7031,15 @@ def _build_export_zip_file(slot_id: str) -> str:
                         f"{folder}/evaluation.json",
                         json.dumps(s["evaluation"], indent=2),
                     )
-            zf.writestr("EXAM_SUBMISSION_ROSTER.csv", _csv(manifest))
+            manifest_csv = _csv(manifest)
+            zf.writestr("EXAM_SUBMISSION_ROSTER.csv", manifest_csv)
+            from security import derive_secret
+            manifest_sig = hmac.new(
+                derive_secret("evidence-manifest", slot.get("tenant_id") or ""),
+                manifest_csv.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            zf.writestr("EXAM_SUBMISSION_ROSTER.sig", manifest_sig + "\n")
             dialect = slot.get("sql_dialect", "mysql")
             sql_tasks = []
             for c in cands:
@@ -7001,7 +7380,7 @@ async def export_zip(slot_id: str, request: Request, background_tasks: Backgroun
 
 @app.post("/api/faculty/verify-evidence")
 async def verify_evidence(request: Request, file: UploadFile = File(...)):
-    await run_in_threadpool(faculty_auth, request)
+    user = await run_in_threadpool(faculty_auth, request)
     MAX_EVIDENCE_SIZE = 32 * 1024 * 1024  # 32 MB
     data = await file.read(MAX_EVIDENCE_SIZE + 1)
     if len(data) > MAX_EVIDENCE_SIZE:
@@ -7009,12 +7388,26 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
     raw = data.decode("utf-8", errors="replace")
     try:
         ok, meta, count = await run_in_threadpool(verify_and_unpack, raw)
+        bundle_tid = str(meta.get("tenant_id") or "").strip()
+        is_plat_sa = user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None
+        if not is_plat_sa and bundle_tid and bundle_tid != user.get("tenant_id"):
+            return {"valid": False, "error": "Evidence bundle belongs to a different institution."}
+        service.audit(
+            user["email"],
+            user["role"],
+            "EVIDENCE_VERIFIED",
+            "",
+            str(meta.get("exam_lab_id") or ""),
+            {"roll_number": meta.get("roll_number"), "schema_version": meta.get("schema_version", 1)},
+        )
         return {
             "valid": True,
             "files": count,
             "metadata": {
                 k: meta.get(k)
                 for k in (
+                    "schema_version",
+                    "tenant_id",
                     "roll_number",
                     "student_name",
                     "exam_lab_id",
@@ -7038,19 +7431,25 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
 def subjects(user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to subjects.")
+    eff_tid = effective_tenant_id()
     return {
-        "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+        "subjects": repo.select(
+            "academic_subjects", {"tenant_id": eff_tid}, order=[("subject_code", False)]
+        )
     }
 
 
 @app.post("/api/faculty/subjects")
-def add_subject(req: SubjectIn, user=Depends(super_admin)):
+def add_subject(req: SubjectIn, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
     code = req.subject_code.strip().upper()
     if not code or not req.subject_name.strip():
         raise HTTPException(400, "Code and name are required.")
     now_ts = utcnow()
     if req.id:
-        existing_by_id = repo.select("academic_subjects", {"id": req.id}, limit=1)
+        existing_by_id = repo.select(
+            "academic_subjects", {"tenant_id": eff_tid, "id": req.id}, limit=1
+        )
         if existing_by_id:
             repo.update(
                 "academic_subjects",
@@ -7060,62 +7459,81 @@ def add_subject(req: SubjectIn, user=Depends(super_admin)):
                     "department": req.department.strip(),
                     "updated_at": now_ts,
                 },
-                {"id": req.id},
+                {"tenant_id": eff_tid, "id": req.id},
             )
             service.audit(user["email"], user["role"], "SUBJECT_SAVED", target=code)
-            hub.publish_faculty("subjects_changed", code=code)
+            hub.publish_faculty("subjects_changed", tenant_id=eff_tid, code=code)
             return {
-                "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+                "subjects": repo.select(
+                    "academic_subjects", {"tenant_id": eff_tid}, order=[("subject_code", False)]
+                )
             }
-    existing = repo.select("academic_subjects", {"subject_code": code}, limit=1)
+    existing = repo.select(
+        "academic_subjects", {"tenant_id": eff_tid, "subject_code": code}, limit=1
+    )
     row = {
-        "id": existing[0]["id"] if existing else f"sub-{code.lower()}",
+        "id": existing[0]["id"] if existing else f"sub-{secrets.token_hex(6)}",
+        "tenant_id": eff_tid,
         "subject_code": code,
         "subject_name": req.subject_name.strip(),
         "department": req.department.strip(),
         "created_at": existing[0]["created_at"] if existing else now_ts,
         "updated_at": now_ts,
     }
-    repo.upsert("academic_subjects", row, "subject_code")
+    if existing:
+        repo.update("academic_subjects", row, {"id": existing[0]["id"]})
+    else:
+        repo.insert("academic_subjects", row)
     service.audit(user["email"], user["role"], "SUBJECT_SAVED", target=code)
-    hub.publish_faculty("subjects_changed", code=code)
+    hub.publish_faculty("subjects_changed", tenant_id=eff_tid, code=code)
     return {
-        "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+        "subjects": repo.select(
+            "academic_subjects", {"tenant_id": eff_tid}, order=[("subject_code", False)]
+        )
     }
 
 
 @app.delete("/api/faculty/subjects/{subject_id}")
-def delete_subject(subject_id: str, user=Depends(super_admin)):
-    repo.delete("academic_subjects", {"id": subject_id})
+def delete_subject(subject_id: str, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
+    repo.delete("academic_subjects", {"tenant_id": eff_tid, "id": subject_id})
     service.audit(user["email"], user["role"], "SUBJECT_DELETED", target=subject_id)
-    hub.publish_faculty("subjects_changed", subject_id=subject_id)
+    hub.publish_faculty("subjects_changed", tenant_id=eff_tid, subject_id=subject_id)
     return {
-        "subjects": repo.select("academic_subjects", order=[("subject_code", False)])
+        "subjects": repo.select(
+            "academic_subjects", {"tenant_id": eff_tid}, order=[("subject_code", False)]
+        )
     }
 
 
 def _public_student(s):
-    res = {k: v for k, v in s.items() if k != "password_hash"}
-    if not res.get("password_plain"):
-        res["password_plain"] = ""
-    return res
+    return {
+        k: v
+        for k, v in s.items()
+        if k not in ("password_hash", "password_plain", "_initial_password")
+    }
 
 
 @app.get("/api/faculty/students")
-def students(year: Optional[str] = None, user=Depends(faculty_auth)):
+def students(
+    year: Optional[str] = None,
+    include_archived: bool = False,
+    user=Depends(faculty_auth),
+):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(
             403, "Invigilators do not have access to the global student directory."
         )
-    where = {"year": year} if year and year != "ALL" else None
-    return {
-        "students": [
-            _public_student(s)
-            for s in repo.select(
-                "academic_students", where, order=[("roll_number", False)], limit=10000
-            )
-        ]
-    }
+    eff_tid = effective_tenant_id()
+    where: Dict[str, Any] = {"tenant_id": eff_tid}
+    if year and year != "ALL":
+        where["year"] = year
+    rows = repo.select(
+        "academic_students", where, order=[("roll_number", False)], limit=10000
+    )
+    if not include_archived:
+        rows = [s for s in rows if s.get("is_active") is not False]
+    return {"students": [_public_student(s) for s in rows]}
 
 
 def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[str, Any]:
@@ -7185,24 +7603,26 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
         "section": str(d.get("section") or "").strip(),
         "email": str(d.get("email") or "").strip(),
         "password_hash": hash_password(pw, validate_strength=False),
-        "password_plain": pw,
+        "is_active": True,
         "profile_pic_b64": pic_val,
         "_has_pic": has_pic,
         "_pw_explicit": bool(pw_explicit),
+        "_initial_password": pw,
     }
 
 
-def _sync_directory_updates_to_candidates(rows: List[Dict[str, Any]]) -> None:
+def _sync_directory_updates_to_candidates(rows: List[Dict[str, Any]], tenant_id: str = "") -> None:
     """Propagate updated directory full_name to active/registered candidates and bust summary caches."""
     if not rows:
         return
+    eff_tid = tenant_id or current_tenant_id()
     name_by_roll = {r["roll_number"]: r.get("full_name") for r in rows}
     rolls = list(name_by_roll.keys())
     touched_slots = set()
     for i in range(0, len(rolls), 200):
         cands = repo.select(
             "candidates",
-            {"roll_number": rolls[i : i + 200]},
+            {"tenant_id": eff_tid, "roll_number": rolls[i : i + 200]},
             columns="slot_id,roll_number,full_name,status",
         )
         for c in cands:
@@ -7220,7 +7640,7 @@ def _sync_directory_updates_to_candidates(rows: List[Dict[str, Any]]) -> None:
                         c["slot_id"], c["roll_number"], {"full_name": new_name}
                     )
                 hub.publish_faculty(
-                    "candidate_changed", c["slot_id"], roll_number=c["roll_number"]
+                    "candidate_changed", c["slot_id"], tenant_id=eff_tid, roll_number=c["roll_number"]
                 )
     if touched_slots:
         with service._cache_lock:
@@ -7228,7 +7648,8 @@ def _sync_directory_updates_to_candidates(rows: List[Dict[str, Any]]) -> None:
                 service._summary_cache.pop(sid, None)
 
 
-def _upsert_students(rows: List[Dict[str, Any]]) -> int:
+def _upsert_students(rows: List[Dict[str, Any]], tenant_id: str = "") -> Tuple[int, List[Dict[str, str]]]:
+    eff_tid = tenant_id or current_tenant_id()
     existing = {}
     if rows:
         all_rolls = [r["roll_number"] for r in rows]
@@ -7236,51 +7657,68 @@ def _upsert_students(rows: List[Dict[str, Any]]) -> int:
             chunk = all_rolls[i : i + 200]
             for s in repo.select(
                 "academic_students",
-                {"roll_number": chunk},
-                columns="id,roll_number,created_at,password_hash,password_plain,profile_pic_b64",
+                {"tenant_id": eff_tid, "roll_number": chunk},
+                columns="id,roll_number,created_at,password_hash,profile_pic_b64,is_active",
             ):
                 existing[s["roll_number"]] = s
     now_ts = utcnow()
+    issued_credentials: List[Dict[str, str]] = []
+    to_insert: List[Dict[str, Any]] = []
     for r in rows:
         pw_explicit = r.pop("_pw_explicit", True)
         has_pic = r.pop("_has_pic", False)
+        initial_pw = r.pop("_initial_password", "")
         ex = existing.get(r["roll_number"])
-        r["id"] = ex["id"] if ex else f"stu-{r['roll_number'].lower()}"
+        r["tenant_id"] = eff_tid
+        r["id"] = ex["id"] if ex else f"stu-{secrets.token_hex(6)}"
         r["created_at"] = ex["created_at"] if ex else now_ts
         r["updated_at"] = now_ts
+        r["is_active"] = True
+        r["archived_at"] = None
         if not has_pic:
             r["profile_pic_b64"] = (ex.get("profile_pic_b64") or "") if ex else ""
         if ex and not pw_explicit:
             if ex.get("password_hash"):
                 r["password_hash"] = ex["password_hash"]
-                r["password_plain"] = ex.get("password_plain") or ""
-            elif ex.get("password_plain"):
-                r["password_plain"] = ex["password_plain"]
-    for i in range(0, len(rows), 200):
-        repo.upsert("academic_students", rows[i : i + 200], "roll_number")
+            repo.update("academic_students", r, {"id": ex["id"]})
+        elif ex:
+            repo.update("academic_students", r, {"id": ex["id"]})
+            if initial_pw:
+                issued_credentials.append({"roll_number": r["roll_number"], "password": initial_pw})
+        else:
+            to_insert.append(r)
+            if initial_pw:
+                issued_credentials.append({"roll_number": r["roll_number"], "password": initial_pw})
+    for i in range(0, len(to_insert), 200):
+        repo.insert("academic_students", to_insert[i : i + 200])
     service.invalidate_student_pic_cache([r["roll_number"] for r in rows])
-    _sync_directory_updates_to_candidates(rows)
-    return len(rows)
+    _sync_directory_updates_to_candidates(rows, tenant_id=eff_tid)
+    return len(rows), issued_credentials
 
 
 @app.post("/api/faculty/students")
 def add_student(req: StudentIn, user=Depends(faculty_editor)):
     if not (req.full_name or "").strip():
         raise HTTPException(400, "Full name is required.")
+    eff_tid = current_tenant_id()
     try:
         row = _student_row(req.model_dump())
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    _upsert_students([row])
+    _, creds = _upsert_students([row], tenant_id=eff_tid)
     service.audit(
         user["email"], user["role"], "STUDENT_SAVED", target=row["roll_number"]
     )
-    hub.publish_faculty("directory_changed", roll_number=row["roll_number"])
-    return {"student": _public_student(row)}
+    hub.publish_faculty("directory_changed", tenant_id=eff_tid, roll_number=row["roll_number"])
+    resp = {"student": _public_student(row)}
+    if creds:
+        resp["initial_password"] = creds[0]["password"]
+    return resp
 
 
 @app.post("/api/faculty/students/bulk")
 def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
+    eff_tid = current_tenant_id()
     rows, errors, seen = [], [], set()
     for i, d in enumerate(req.students[:5000]):
         try:
@@ -7292,11 +7730,11 @@ def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
         except (ValueError, ServiceError) as exc:
             msg = exc.detail if isinstance(exc, ServiceError) else str(exc)
             errors.append(f"row {i + 1}: {msg}")
-    n = _upsert_students(rows)
+    n, creds = _upsert_students(rows, tenant_id=eff_tid)
     service.audit(user["email"], user["role"], "STUDENTS_BULK", details={"count": n})
     if n > 0:
-        hub.publish_faculty("directory_changed", count=n)
-    return {"enrolled_count": n, "errors": errors}
+        hub.publish_faculty("directory_changed", tenant_id=eff_tid, count=n)
+    return {"enrolled_count": n, "errors": errors, "initial_credentials": creds}
 
 
 @app.post("/api/faculty/students/upload")
@@ -7422,8 +7860,9 @@ async def upload_students(
                 errs.append(f"row {i + 2}: {msg}")
         return list(ok_map.values()), errs
 
+    eff_tid = current_tenant_id()
     rows_ok, errors = await run_in_threadpool(_parse_and_hash)
-    n = await run_in_threadpool(_upsert_students, rows_ok)
+    n, creds = await run_in_threadpool(_upsert_students, rows_ok, eff_tid)
     await run_in_threadpool(
         service.audit,
         user["email"],
@@ -7434,8 +7873,8 @@ async def upload_students(
         {"count": n},
     )
     if n > 0:
-        hub.publish_faculty("directory_changed", count=n)
-    return {"enrolled_count": n, "errors": errors[:50]}
+        hub.publish_faculty("directory_changed", tenant_id=eff_tid, count=n)
+    return {"enrolled_count": n, "errors": errors[:50], "initial_credentials": creds}
 
 
 @app.get("/api/faculty/students/template")
@@ -7496,65 +7935,80 @@ def students_template(user=Depends(faculty_auth)):
 
 
 @app.delete("/api/faculty/students/{roll}")
-def delete_student(roll: str, user=Depends(super_admin)):
+def delete_student(roll: str, user=Depends(college_admin)):
+    """Soft-archive students who have ever been enrolled or billed; hard-delete only unused typo rows."""
+    eff_tid = user["tenant_id"]
     clean_roll = roll.strip().upper()
-    repo.delete("academic_students", {"roll_number": clean_roll})
-    service.invalidate_student_pic_cache([clean_roll])
-    touched = {
-        str(c.get("slot_id") or "").strip()
-        for c in repo.select(
-            "candidates", {"roll_number": clean_roll}, columns="slot_id"
+    stu_rows = repo.select(
+        "academic_students", {"tenant_id": eff_tid, "roll_number": clean_roll}, limit=1
+    )
+    if not stu_rows:
+        raise HTTPException(404, "Student not found.")
+    stu = stu_rows[0]
+    cands = repo.select(
+        "candidates", {"tenant_id": eff_tid, "roll_number": clean_roll}, columns="slot_id"
+    )
+    billing_rows = repo.select(
+        "semester_billing_ledger",
+        {"tenant_id": eff_tid, "student_id": stu["id"]},
+        columns="id",
+        limit=1,
+    )
+    if cands or billing_rows:
+        repo.update(
+            "academic_students",
+            {"is_active": False, "archived_at": utcnow(), "updated_at": utcnow()},
+            {"id": stu["id"]},
         )
-        if c.get("slot_id")
-    }
+        action = "STUDENT_ARCHIVED"
+        archived = True
+    else:
+        repo.delete("academic_students", {"id": stu["id"]})
+        action = "STUDENT_DELETED"
+        archived = False
+    service.invalidate_student_pic_cache([clean_roll])
+    touched = {str(c.get("slot_id") or "").strip() for c in cands if c.get("slot_id")}
     if touched:
         with service._cache_lock:
             for sid in touched:
                 service._summary_cache.pop(sid, None)
-    service.audit(user["email"], user["role"], "STUDENT_DELETED", target=clean_roll)
-    hub.publish_faculty("directory_changed", roll_number=clean_roll)
-    return {"success": True}
+    service.audit(user["email"], user["role"], action, target=clean_roll, details={"archived": archived})
+    hub.publish_faculty("directory_changed", tenant_id=eff_tid, roll_number=clean_roll)
+    return {"success": True, "archived": archived}
 
 
 @app.post("/api/faculty/students/{roll}/password")
 def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
     """
-    Reset student password with enhanced validation (MEDIUM-002 security fix).
-
-    Note: For exam environments, we keep a lower minimum (4 chars) but recommend 8+ chars.
-    Faculty should set strong passwords for students during enrollment.
+    Reset student password (never persists password_plain; returns password once).
     """
     from security import validate_password_strength
 
-    # For students, we allow minimum 4 characters for exam convenience
-    # But we log a warning if password is weak
+    eff_tid = current_tenant_id()
+    clean_roll = roll.strip().upper()
     if len(req.password) < 4:
         raise HTTPException(400, "Password must be at least 4 characters.")
 
-    # Check if password meets strong criteria (log warning if not)
     is_strong, error_msg = validate_password_strength(req.password, min_length=8)
     if not is_strong:
         logger.warning(
-            f"Weak student password set for {roll.upper()} by {user['email']}: {error_msg}"
+            f"Weak student password set for {clean_roll} by {user['email']}: {error_msg}"
         )
 
-    # Hash without validation (already checked above)
     now_ts = utcnow()
     h = hash_password(req.password, validate_strength=False)
     repo.update(
         "academic_students",
         {
             "password_hash": h,
-            "password_plain": req.password,
             "password_changed_at": now_ts,
             "updated_at": now_ts,
         },
-        {"roll_number": roll.upper()},
+        {"tenant_id": eff_tid, "roll_number": clean_roll},
     )
-    # also update enrolments that have not finished yet (for non-SUPER_ADMIN, only slots this faculty owns)
-    is_admin = str(user.get("role") or "").upper() == "SUPER_ADMIN"
+    is_admin = str(user.get("role") or "").upper() == "ADMIN"
     actor_email = str(user.get("email") or "").strip().lower()
-    for c in repo.select("candidates", {"roll_number": roll.upper()}):
+    for c in repo.select("candidates", {"tenant_id": eff_tid, "roll_number": clean_roll}):
         if c["status"] != "SUBMITTED":
             if not is_admin:
                 c_slot = service.get_slot(c["slot_id"], use_cache=True)
@@ -7579,18 +8033,19 @@ def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
                 message="Password reset by faculty.",
             )
     service.audit(
-        user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=roll.upper()
+        user["email"], user["role"], "STUDENT_PASSWORD_RESET", target=clean_roll
     )
-    hub.publish_faculty("directory_changed", roll_number=roll.upper())
-    return {"success": True}
+    hub.publish_faculty("directory_changed", tenant_id=eff_tid, roll_number=clean_roll)
+    return {"success": True, "roll_number": clean_roll, "temporary_password": req.password}
 
 
 @app.get("/api/faculty/users")
 def faculty_users(user=Depends(faculty_auth)):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to user management.")
-    rows = repo.select("faculty_users", order=[("created_at", False)])
-    avatar_map = _get_faculty_avatars_bulk([r.get("email") or "" for r in rows])
+    eff_tid = effective_tenant_id()
+    rows = repo.select("faculty_users", {"tenant_id": eff_tid}, order=[("created_at", False)])
+    avatar_map = _get_faculty_avatars_bulk([r.get("email") or "" for r in rows], tenant_id=eff_tid)
     out = []
     for r in rows:
         item = {k: v for k, v in r.items() if k != "password_hash"}
@@ -7601,36 +8056,37 @@ def faculty_users(user=Depends(faculty_auth)):
 
 
 @app.post("/api/faculty/users")
-def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
-    """
-    Create or update faculty user with strong password validation (MEDIUM-002 security fix).
-    """
+def add_faculty_user(req: FacultyUserIn, user=Depends(college_admin)):
+    """Create or update a college staff user strictly within the ADMIN's tenant."""
     from security import validate_password_strength
 
+    eff_tid = user["tenant_id"]
     email = req.email.strip().lower()
     if "@" not in email:
         raise HTTPException(400, "Valid email required.")
     clean_role = str(req.role or "").strip().upper()
-    if clean_role not in ("FACULTY", "EXAM_DEPT", "INVIGILATOR", "SUPER_ADMIN"):
-        raise HTTPException(400, "Invalid role. Allowed roles: SUPER_ADMIN, EXAM_DEPT, FACULTY, INVIGILATOR.")
+    if clean_role == "SUPER_ADMIN":
+        raise HTTPException(403, "College administrators cannot create or assign SUPER_ADMIN accounts.")
+    if clean_role not in ("FACULTY", "EXAM_DEPT", "INVIGILATOR", "ADMIN"):
+        raise HTTPException(400, "Invalid role. Allowed roles: ADMIN, EXAM_DEPT, FACULTY, INVIGILATOR.")
 
-    # MEDIUM-002: Validate password strength
     is_valid, error_msg = validate_password_strength(req.password, min_length=8)
     if not is_valid:
         raise HTTPException(400, error_msg)
 
-    if email == user["email"] and clean_role != "SUPER_ADMIN":
+    if email == user["email"] and clean_role != "ADMIN":
         raise HTTPException(400, "You cannot demote your own account.")
 
-    existing = repo.select("faculty_users", {"email": email}, limit=1)
+    existing = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
     now_ts = utcnow()
     can_pub_tr = (
         True
-        if clean_role in ("SUPER_ADMIN", "EXAM_DEPT")
+        if clean_role in ("ADMIN", "EXAM_DEPT")
         else bool(req.can_publish_transcripts) if clean_role == "FACULTY" else False
     )
-    # Hash password with validation disabled (already validated above)
     row = {
+        "id": existing[0]["id"] if existing else f"fac-{secrets.token_hex(6)}",
+        "tenant_id": eff_tid,
         "email": email,
         "password_hash": hash_password(req.password, validate_strength=False),
         "full_name": req.full_name.strip() or email,
@@ -7647,15 +8103,18 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
         "updated_at": now_ts,
     }
     try:
-        repo.upsert("faculty_users", row, "email")
+        if existing:
+            repo.update("faculty_users", row, {"id": existing[0]["id"]})
+        else:
+            repo.insert("faculty_users", row)
     except DatabaseError as db_exc:
         if "23514" in str(db_exc) or "faculty_users_role_check" in str(db_exc):
             raise HTTPException(
                 400,
-                "Supabase faculty_users role constraint is outdated. Run the ALTER TABLE migration in supabase_schema.sql first.",
+                "Database faculty_users role constraint is outdated. Run migrations/001_multitenant_option_b.sql first.",
             )
         raise
-    _invalidate_faculty_cache(email)
+    _invalidate_faculty_cache(email, tenant_id=eff_tid)
     service.audit(
         user["email"],
         user["role"],
@@ -7663,22 +8122,24 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(super_admin)):
         target=email,
         details={"role": clean_role, "can_publish_transcripts": can_pub_tr},
     )
-    hub.publish_faculty("faculty_users_changed", email=email)
+    hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
     return faculty_users(user)
 
 
 @app.put("/api/faculty/users/{email}")
-def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(super_admin)):
+def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
     email = email.strip().lower()
-    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    rows = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
     if not rows:
         raise HTTPException(404, "Faculty user not found.")
     target_user = rows[0]
+    if str(target_user.get("role") or "").upper() == "SUPER_ADMIN":
+        raise HTTPException(403, "Cannot modify platform Super Admin account.")
 
-    # Self-protection checks: Super admin cannot demote or disable themselves
     if email == user["email"]:
-        if req.role and str(req.role).strip().upper() != "SUPER_ADMIN":
-            raise HTTPException(400, "You cannot demote your own super admin account.")
+        if req.role and str(req.role).strip().upper() != "ADMIN":
+            raise HTTPException(400, "You cannot demote your own administrator account.")
         if req.is_active is False:
             raise HTTPException(400, "You cannot disable your own account.")
 
@@ -7691,17 +8152,19 @@ def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(super_a
 
     if req.role is not None:
         clean_role_upd = str(req.role).strip().upper()
-        if clean_role_upd not in ("SUPER_ADMIN", "EXAM_DEPT", "FACULTY", "INVIGILATOR"):
+        if clean_role_upd == "SUPER_ADMIN":
+            raise HTTPException(403, "College administrators cannot assign SUPER_ADMIN.")
+        if clean_role_upd not in ("ADMIN", "EXAM_DEPT", "FACULTY", "INVIGILATOR"):
             raise HTTPException(400, f"Invalid role: {req.role}")
         upd["role"] = clean_role_upd
-        if clean_role_upd in ("SUPER_ADMIN", "EXAM_DEPT"):
+        if clean_role_upd in ("ADMIN", "EXAM_DEPT"):
             upd["can_publish_transcripts"] = True
         elif clean_role_upd == "INVIGILATOR":
             upd["can_publish_transcripts"] = False
 
     if req.can_publish_transcripts is not None:
         effective_role = upd.get("role") or str(target_user.get("role") or "FACULTY").upper()
-        if effective_role in ("SUPER_ADMIN", "EXAM_DEPT"):
+        if effective_role in ("ADMIN", "EXAM_DEPT"):
             upd["can_publish_transcripts"] = True
         elif effective_role == "INVIGILATOR":
             upd["can_publish_transcripts"] = False
@@ -7722,22 +8185,21 @@ def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(super_a
     now_ts = utcnow()
     upd["updated_at"] = now_ts
 
-    # If role or active status changed, increment token_version so stale tokens are revoked
     if ("role" in upd and upd["role"] != target_user.get("role")) or (
         "is_active" in upd and upd["is_active"] != target_user.get("is_active")
     ):
         upd["token_version"] = int(target_user.get("token_version") or 1) + 1
 
     try:
-        repo.update("faculty_users", upd, {"email": email})
+        repo.update("faculty_users", upd, {"id": target_user["id"]})
     except DatabaseError as db_exc:
         if "23514" in str(db_exc) or "faculty_users_role_check" in str(db_exc):
             raise HTTPException(
                 400,
-                "Supabase faculty_users role constraint is outdated. Run the ALTER TABLE migration in supabase_schema.sql first.",
+                "Database faculty_users role constraint is outdated. Run migrations/001_multitenant_option_b.sql first.",
             )
         raise
-    _invalidate_faculty_cache(email)
+    _invalidate_faculty_cache(email, tenant_id=eff_tid)
 
     service.audit(
         user["email"],
@@ -7746,17 +8208,18 @@ def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(super_a
         target=email,
         details={k: v for k, v in upd.items() if k != "password_hash"},
     )
-    hub.publish_faculty("faculty_users_changed", email=email)
-    hub.publish_faculty("faculty_profile_changed", email=email)
+    hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
+    hub.publish_faculty("faculty_profile_changed", tenant_id=eff_tid, email=email)
     return faculty_users(user)
 
 
 @app.patch("/api/faculty/users/{email}")
-def set_faculty_active(email: str, req: UserActive, user=Depends(super_admin)):
+def set_faculty_active(email: str, req: UserActive, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
     email = email.lower()
     if email == user["email"]:
         raise HTTPException(400, "You cannot disable your own account.")
-    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    rows = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
     if not rows:
         raise HTTPException(404, "User not found.")
     repo.update(
@@ -7766,38 +8229,42 @@ def set_faculty_active(email: str, req: UserActive, user=Depends(super_admin)):
             "token_version": int(rows[0].get("token_version") or 1) + 1,
             "updated_at": utcnow(),
         },
-        {"email": email},
+        {"id": rows[0]["id"]},
     )
-    _invalidate_faculty_cache(email)
+    _invalidate_faculty_cache(email, tenant_id=eff_tid)
     service.audit(
         user["email"],
         user["role"],
         "FACULTY_USER_ACTIVE" if req.is_active else "FACULTY_USER_DISABLED",
         target=email,
     )
-    hub.publish_faculty("faculty_users_changed", email=email)
+    hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
     return faculty_users(user)
 
 
 @app.delete("/api/faculty/users/{email}")
-def delete_faculty_user(email: str, user=Depends(super_admin)):
+def delete_faculty_user(email: str, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
     email = email.lower()
     if email == user["email"]:
         raise HTTPException(400, "You cannot delete your own account.")
-    repo.delete("faculty_users", {"email": email})
-    repo.delete("system_settings", {"key": _faculty_avatar_key(email)})
-    _invalidate_faculty_cache(email)
+    rows = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
+    if rows:
+        repo.delete("faculty_users", {"id": rows[0]["id"]})
+    repo.delete("tenant_settings", {"tenant_id": eff_tid, "key": _faculty_avatar_key(email)})
+    _invalidate_faculty_cache(email, tenant_id=eff_tid)
     service.audit(user["email"], user["role"], "FACULTY_USER_DELETED", target=email)
-    hub.publish_faculty("faculty_users_changed", email=email)
+    hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
     return faculty_users(user)
 
 
 @app.post("/api/faculty/users/{email}/reset-password")
-def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_admin)):
+def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(college_admin)):
     from security import validate_password_strength
 
+    eff_tid = user["tenant_id"]
     email = email.lower().strip()
-    rows = repo.select("faculty_users", {"email": email}, limit=1)
+    rows = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
     if not rows:
         raise HTTPException(404, "Faculty user not found.")
     pw = req.password.strip()
@@ -7814,9 +8281,9 @@ def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_adm
             "password_changed_at": now_ts,
             "updated_at": now_ts,
         },
-        {"email": email},
+        {"id": rows[0]["id"]},
     )
-    _invalidate_faculty_cache(email)
+    _invalidate_faculty_cache(email, tenant_id=eff_tid)
     service.audit(
         user["email"], user["role"], "FACULTY_PASSWORD_RESET_BY_ADMIN", target=email
     )
@@ -7825,11 +8292,18 @@ def reset_faculty_user_password(email: str, req: ResetPw, user=Depends(super_adm
 
 @app.patch("/api/faculty/profile")
 def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
-    rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
+    user_tid = user.get("tenant_id")
+    if user_tid is None:
+        rows = [
+            r for r in repo.select("faculty_users", {"email": user["email"]}, limit=10)
+            if not r.get("tenant_id")
+        ]
+    else:
+        rows = repo.select("faculty_users", {"tenant_id": user_tid, "email": user["email"]}, limit=1)
     if not rows:
         raise HTTPException(401, "User record not found or session expired.")
     cur_row = rows[0]
-    is_admin = user.get("role") == "SUPER_ADMIN"
+    is_admin = user.get("role") in ("ADMIN", "SUPER_ADMIN")
 
     upd = {}
     if "full_name" in req and req["full_name"] is not None:
@@ -7843,43 +8317,43 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
         cur_desig = str(cur_row.get("designation") or "Assistant Professor").strip()
         if new_desig != cur_desig and (is_admin or bool(new_desig)):
             if not is_admin:
-                raise HTTPException(403, "Only Super Admin can change academic designation.")
+                raise HTTPException(403, "Only College Administrator can change academic designation.")
             upd["designation"] = new_desig
     if "department" in req:
         new_dept = str(req["department"] or "").strip()
         if new_dept != str(cur_row.get("department") or "").strip():
             if not is_admin:
-                raise HTTPException(403, "Only Super Admin can change department assignment.")
+                raise HTTPException(403, "Only College Administrator can change department assignment.")
             upd["department"] = new_dept
     pic_changed = False
     if "profile_pic_b64" in req and req["profile_pic_b64"] is not None:
-        _set_faculty_avatar(user["email"], req["profile_pic_b64"])
+        _set_faculty_avatar(user["email"], req["profile_pic_b64"], tenant_id=user_tid)
         pic_changed = True
     if upd:
         upd["updated_at"] = utcnow()
-        repo.update("faculty_users", upd, {"email": user["email"]})
+        repo.update("faculty_users", upd, {"id": cur_row["id"]})
     if upd or pic_changed:
-        _invalidate_faculty_cache(user["email"])
+        _invalidate_faculty_cache(user["email"], tenant_id=user_tid)
         service.audit(
             user["email"],
             user["role"],
             "PROFILE_UPDATED",
             target=user["email"],
-            details={"has_photo": bool(_get_faculty_avatar(user["email"]))} if pic_changed else {},
+            details={"has_photo": bool(_get_faculty_avatar(user["email"], tenant_id=user_tid))} if pic_changed else {},
         )
-        hub.publish_faculty("faculty_profile_changed", email=user["email"])
-        hub.publish_faculty("faculty_users_changed", email=user["email"])
-    rows = repo.select("faculty_users", {"email": user["email"]}, limit=1)
-    updated = rows[0]
+        hub.publish_faculty("faculty_profile_changed", tenant_id=user_tid or "", email=user["email"])
+        hub.publish_faculty("faculty_users_changed", tenant_id=user_tid or "", email=user["email"])
+    rows = repo.select("faculty_users", {"id": cur_row["id"]}, limit=1)
+    updated = rows[0] if rows else cur_row
     user_pub = {k: v for k, v in updated.items() if k != "password_hash"}
     user_pub["profile_pic_b64"] = _get_faculty_avatar(
-        user["email"], updated.get("profile_pic_b64") or ""
+        user["email"], updated.get("profile_pic_b64") or "", tenant_id=user_tid
     )
     return {"user": user_pub}
 
 
 # =============================================================================
-# Institution Settings & Branding (Super Admin only)
+# Institution Settings & Branding (OPTION B: Read-Only for tenants, Write ONLY on admin.*)
 # =============================================================================
 @app.get("/api/faculty/settings/branding")
 def get_branding_settings(user=Depends(super_admin)):
@@ -7888,10 +8362,17 @@ def get_branding_settings(user=Depends(super_admin)):
 
 @app.put("/api/faculty/settings/branding")
 def update_branding_settings(
-    req: BrandingReq, request: Request, user=Depends(super_admin)
+    req: BrandingReq, request: Request, user=Depends(faculty_auth)
 ):
-    req_ip = client_ip(request)
-    return service.update_branding(req.model_dump(exclude_unset=True), user, req_ip)
+    if not (is_platform_context() and user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None):
+        raise HTTPException(
+            403,
+            "Institution branding and login background are locked and managed exclusively by the platform administrator.",
+        )
+    raise HTTPException(
+        403,
+        "Use PUT /api/platform/tenants/{tenant_id}/branding to update institution branding.",
+    )
 
 
 # =============================================================================
@@ -7902,11 +8383,17 @@ async def ws_faculty(websocket: WebSocket):
     if not _is_ws_origin_allowed(websocket):
         await websocket.close(code=1008)
         return
+    sv_param = (websocket.query_params.get("support_tenant_id") or "").strip()
+    ok_t, ws_toks, _t_err = _ws_bind_tenant(websocket, support_tid=sv_param)
+    if not ok_t:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     ws_token = websocket.query_params.get("token")
     try:
         user = await run_in_threadpool(_resolve_faculty, ws_token)
     except HTTPException as exc:
+        reset_request_context(ws_toks)
         try:
             await websocket.send_json({"event": "auth_error", "detail": exc.detail})
             await websocket.close()
@@ -7916,9 +8403,18 @@ async def ws_faculty(websocket: WebSocket):
     req_slot = websocket.query_params.get("slot_id") or None
     user_role = str(user.get("role") or "").strip().upper()
     user_email = str(user.get("email") or "").strip().lower()
+    is_plat_sa = user_role == "SUPER_ADMIN" and user.get("tenant_id") is None
+    eff_tid = (user.get("support_view_tenant_id") or "") if is_plat_sa else (user.get("tenant_id") or current_tenant_id())
+    if is_plat_sa and not eff_tid:
+        reset_request_context(ws_toks)
+        await websocket.send_json({"event": "auth_error", "detail": "Select a tenant (support_tenant_id) for Support View."})
+        await websocket.close(code=1008)
+        return
 
     def _ws_slot_ok(slot_obj: Optional[Dict[str, Any]]) -> bool:
-        if user_role in ("SUPER_ADMIN", "EXAM_DEPT"):
+        if slot_obj and eff_tid and slot_obj.get("tenant_id") and slot_obj.get("tenant_id") != eff_tid:
+            return False
+        if user_role in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT"):
             return True
         if not slot_obj:
             return False
@@ -7940,6 +8436,7 @@ async def ws_faculty(websocket: WebSocket):
     if req_slot:
         init_slot = await run_in_threadpool(service.get_slot, req_slot, True)
         if not _ws_slot_ok(init_slot):
+            reset_request_context(ws_toks)
             await websocket.send_json(
                 {
                     "event": "auth_error",
@@ -7949,7 +8446,7 @@ async def ws_faculty(websocket: WebSocket):
             await websocket.close()
             return
         canonical_slot = init_slot["id"] if init_slot else req_slot
-    sub = hub.subscribe_faculty(canonical_slot)
+    sub = hub.subscribe_faculty(canonical_slot, tenant_id=eff_tid)
 
     async def pump():
         nonlocal user_role
@@ -7977,11 +8474,11 @@ async def ws_faculty(websocket: WebSocket):
             if msg.get("event") == "audit_log":
                 if user_role == "INVIGILATOR":
                     continue
-                if not msg_sid and user_role != "SUPER_ADMIN":
+                if not msg_sid and user_role not in ("SUPER_ADMIN", "ADMIN"):
                     continue
             if msg_sid and sub.slot_id and str(sub.slot_id).strip() != str(msg_sid).strip():
                 continue
-            if user_role != "SUPER_ADMIN" and msg_sid:
+            if user_role not in ("SUPER_ADMIN", "ADMIN") and msg_sid:
                 slot_obj = await run_in_threadpool(service.get_slot, msg_sid, True)
                 if slot_obj is None:
                     slot_obj = service.get_deleted_slot_acl(msg_sid)
@@ -8020,6 +8517,7 @@ async def ws_faculty(websocket: WebSocket):
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         hub.unsubscribe_faculty(sub)
+        reset_request_context(ws_toks)
 
 
 # =============================================================================

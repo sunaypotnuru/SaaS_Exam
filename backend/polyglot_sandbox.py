@@ -706,11 +706,14 @@ if CAN_DROP_PRIVS:
 # =============================================================================
 # Workspace materialisation
 # =============================================================================
-def workspace_dir(slot_id: str, roll: str) -> Path:
+def workspace_dir(slot_id: str, roll: str, tenant_id: str = "") -> Path:
+    clean_tid = _safe_component(tenant_id) if tenant_id else ""
+    if clean_tid:
+        return WORKSPACES_DIR / clean_tid / _safe_component(slot_id) / _safe_component(roll.upper())
     return WORKSPACES_DIR / _safe_component(slot_id) / _safe_component(roll.upper())
 
 
-def _manifest_path(slot_id: str, roll: str) -> Path:
+def _manifest_path(slot_id: str, roll: str, tenant_id: str = "") -> Path:
     """Store workspace manifests outside student-writable workspace directories."""
     mdir = WORKSPACES_DIR / ".manifests"
     mdir.mkdir(parents=True, exist_ok=True)
@@ -719,7 +722,8 @@ def _manifest_path(slot_id: str, roll: str) -> Path:
             os.chmod(mdir, 0o700)
         except OSError:
             pass
-    return mdir / f"{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
+    prefix = f"{_safe_component(tenant_id)}__" if tenant_id else ""
+    return mdir / f"{prefix}{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
 
 
 def _open_rel_dir_fd(root: Path, parts: Sequence[str], create: bool = False) -> Optional[int]:
