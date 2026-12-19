@@ -133,6 +133,21 @@ def release_tenant_run(tenant_id: str) -> None:
             _active_runs_by_tenant[tid] = cur - 1
 
 
+async def acquire_tenant_run(
+    tenant_id: str,
+    limit: Optional[int] = None,
+    timeout: float = 30.0,
+) -> bool:
+    """Queue briefly for a per-tenant run slot so legitimate bursts never 429 immediately."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        if try_acquire_tenant_run(tenant_id, limit=limit):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.05)
+
+
 def try_acquire_tenant_interactive(tenant_id: str, limit: Optional[int] = None) -> bool:
     tid = (tenant_id or "_global").strip() or "_global"
     cap = max(1, int(limit if limit is not None else MAX_INTERACTIVE_PER_TENANT))

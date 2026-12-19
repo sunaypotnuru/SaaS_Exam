@@ -2200,7 +2200,7 @@ async def student_run(req: RunReq, request: Request):
     )
     eff_tid_run = ctx.slot.get("tenant_id") or current_tenant_id()
     await run_in_threadpool(_check_exec_entitlements, eff_tid_run, req.entry_file, files)
-    if not sandbox.try_acquire_tenant_run(eff_tid_run):
+    if not await sandbox.acquire_tenant_run(eff_tid_run):
         raise HTTPException(
             429,
             "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
@@ -6522,7 +6522,7 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     entry_file = req.entry_file or files[0]["file_path"]
     eff_tid_crun = slot.get("tenant_id") or current_tenant_id()
     await run_in_threadpool(_check_exec_entitlements, eff_tid_crun, entry_file, files)
-    if not sandbox.try_acquire_tenant_run(eff_tid_crun):
+    if not await sandbox.acquire_tenant_run(eff_tid_crun):
         raise HTTPException(
             429,
             "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
