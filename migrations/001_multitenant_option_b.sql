@@ -96,15 +96,25 @@ CREATE TRIGGER trg_billing_ledger_no_delete
 -- 4. faculty_users -> surrogate id PK, tenant_id, migrate in-college SUPER_ADMIN -> ADMIN
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS id TEXT;
 ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS tenant_id TEXT REFERENCES public.tenants(id) ON DELETE RESTRICT;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS can_publish_transcripts BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT 'Assistant Professor';
+ALTER TABLE public.faculty_users ADD COLUMN IF NOT EXISTS profile_pic_b64 TEXT NOT NULL DEFAULT '';
 UPDATE public.faculty_users SET id = 'fac-' || md5(LOWER(email)) WHERE id IS NULL OR id = '';
+ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS faculty_users_role_check;
 UPDATE public.faculty_users SET role = 'EXAM_DEPT', can_publish_transcripts = TRUE WHERE UPPER(role) = 'DEAN';
-UPDATE public.faculty_users SET tenant_id = 'tenant-default' WHERE tenant_id IS NULL;
-UPDATE public.faculty_users SET role = 'ADMIN' WHERE UPPER(role) = 'SUPER_ADMIN' AND tenant_id IS NOT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_faculty_role_tenant'
+    ) THEN
+        UPDATE public.faculty_users SET tenant_id = 'tenant-default' WHERE tenant_id IS NULL;
+        UPDATE public.faculty_users SET role = 'ADMIN' WHERE UPPER(role) = 'SUPER_ADMIN' AND tenant_id IS NOT NULL;
+    END IF;
+END $$;
 ALTER TABLE public.faculty_users ALTER COLUMN id SET NOT NULL;
 
 ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS faculty_users_pkey;
 ALTER TABLE public.faculty_users ADD CONSTRAINT faculty_users_pkey PRIMARY KEY (id);
-ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS faculty_users_role_check;
 ALTER TABLE public.faculty_users ADD CONSTRAINT faculty_users_role_check
     CHECK (role IN ('SUPER_ADMIN', 'ADMIN', 'EXAM_DEPT', 'FACULTY', 'INVIGILATOR'));
 ALTER TABLE public.faculty_users DROP CONSTRAINT IF EXISTS chk_faculty_role_tenant;
