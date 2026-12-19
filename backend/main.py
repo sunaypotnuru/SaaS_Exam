@@ -72,6 +72,9 @@ from config import (
     DATA_DIR,
     FACULTY_TOKEN_HOURS,
     HEARTBEAT_TIMEOUT_SECONDS,
+    MAX_CSV_ROWS_PER_UPLOAD,
+    MAX_CSV_UPLOAD_BYTES,
+    MAX_EXPORT_JOBS_PER_TENANT,
     MAX_FILE_SIZE_KB,
     MAX_FILES_PER_WORKSPACE,
     MULTI_TENANT_STRICT,
@@ -576,6 +579,23 @@ def _require_module(tenant_id_or_row: Any, key: str) -> None:
     ok, err = check_entitlement(tenant_id_or_row, key)
     if not ok:
         raise HTTPException(status_code=403, detail=err["detail"], headers={"X-Module-Disabled": key})
+
+
+def _check_exec_entitlements(
+    tenant_id: str, entry_file: str, files: Optional[List[Dict[str, Any]]] = None
+) -> None:
+    """Gate web_preview (HTML/CSS/React) and gpu_cuda (CUDA ML imports) fail-closed."""
+    lang = sandbox.detect_language(entry_file or "")
+    if sandbox.LANGUAGES.get(lang, {}).get("mode") == "preview":
+        _require_module(tenant_id, "web_preview")
+    if sandbox._uses_gpu_ml_frameworks(lang, files=files):
+        ok_g, err_g = check_entitlement(tenant_id, "gpu_cuda")
+        if not ok_g:
+            raise HTTPException(
+                status_code=403,
+                detail=err_g["detail"],
+                headers={"X-Module-Disabled": "gpu_cuda"},
+            )
 
 
 def _is_trusted_proxy(host: str) -> bool:
@@ -2156,16 +2176,26 @@ async def student_run(req: RunReq, request: Request):
     files = await run_in_threadpool(
         service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
     )
-    env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
-    return await sandbox.execute(
-        ctx.slot["id"],
-        ctx.cand["roll_number"],
-        files,
-        req.entry_file,
-        req.stdin,
-        _sql_factory(ctx.slot, ctx.cand["roll_number"]),
-        extra_env=env,
-    )
+    eff_tid_run = ctx.slot.get("tenant_id") or current_tenant_id()
+    await run_in_threadpool(_check_exec_entitlements, eff_tid_run, req.entry_file, files)
+    if not sandbox.try_acquire_tenant_run(eff_tid_run):
+        raise HTTPException(
+            429,
+            "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
+        )
+    try:
+        env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
+        return await sandbox.execute(
+            ctx.slot["id"],
+            ctx.cand["roll_number"],
+            files,
+            req.entry_file,
+            req.stdin,
+            _sql_factory(ctx.slot, ctx.cand["roll_number"]),
+            extra_env=env,
+        )
+    finally:
+        sandbox.release_tenant_run(eff_tid_run)
 
 
 @app.post("/api/student/tests/run")
@@ -4196,6 +4226,13 @@ def agent_snapshot_upload(
         if len(image_data) < 100 or not _is_valid_image_bytes(image_data):
             raise HTTPException(400, "Invalid image data")
 
+        from tenant_context import check_storage_quota, invalidate_storage_cache
+        snap_tid = slot.get("tenant_id") or current_tenant_id()
+        ok_st, err_st = check_storage_quota(snap_tid, adding_bytes=len(image_data))
+        if not ok_st:
+            raise HTTPException(413, err_st)
+        invalidate_storage_cache(snap_tid)
+
         # Save snapshot with automatic cleanup + DB first/latest persistence
         result = snapshot_manager.save_snapshot(slot["id"], roll, image_data)
 
@@ -4251,6 +4288,13 @@ def student_snapshot_upload(
             raise HTTPException(413, "Snapshot too large (max 2MB)")
         if len(image_data) < 100 or not _is_valid_image_bytes(image_data):
             raise HTTPException(400, "Invalid image data")
+
+        from tenant_context import check_storage_quota, invalidate_storage_cache
+        snap_tid = fresh_slot.get("tenant_id") or current_tenant_id()
+        ok_st, err_st = check_storage_quota(snap_tid, adding_bytes=len(image_data))
+        if not ok_st:
+            raise HTTPException(413, err_st)
+        invalidate_storage_cache(snap_tid)
 
         result = snapshot_manager.save_snapshot(slot_id, roll, image_data)
         if not result.get("saved"):
@@ -4737,35 +4781,49 @@ async def ws_run(websocket: WebSocket):
         files = await run_in_threadpool(
             service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
         )
-        env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
+        eff_tid_ws = ctx.slot.get("tenant_id") or current_tenant_id()
         try:
-            cols = max(20, min(300, int(q.get("cols") or 120)))
-        except (ValueError, TypeError):
-            cols = 120
+            await run_in_threadpool(_check_exec_entitlements, eff_tid_ws, entry, files)
+        except HTTPException as exc:
+            await websocket.send_json({"type": "error", "data": str(exc.detail)})
+            await websocket.close(code=1008)
+            return
+        if not sandbox.try_acquire_tenant_interactive(eff_tid_ws):
+            await websocket.send_json({"type": "error", "data": "Institution interactive terminal cap reached. Please retry shortly."})
+            await websocket.close(code=1008)
+            return
         try:
-            rows = max(5, min(100, int(q.get("rows") or 30)))
-        except (ValueError, TypeError):
-            rows = 30
-        guarded_ws = _RateLimitedWebSocket(websocket)
-        try:
-            await sandbox.interactive_session(
-                guarded_ws,
-                ctx.slot["id"],
-                ctx.cand["roll_number"],
-                files,
-                entry,
-                _sql_factory(ctx.slot, ctx.cand["roll_number"]),
-                cols=cols,
-                rows=rows,
-                extra_env=env,
-            )
-        except WebSocketDisconnect:
-            pass
-        except Exception as exc:
+            env = await run_in_threadpool(_program_env, ctx.slot, ctx.cand["roll_number"])
             try:
-                await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
-            except Exception:
+                cols = max(20, min(300, int(q.get("cols") or 120)))
+            except (ValueError, TypeError):
+                cols = 120
+            try:
+                rows = max(5, min(100, int(q.get("rows") or 30)))
+            except (ValueError, TypeError):
+                rows = 30
+            guarded_ws = _RateLimitedWebSocket(websocket)
+            try:
+                await sandbox.interactive_session(
+                    guarded_ws,
+                    ctx.slot["id"],
+                    ctx.cand["roll_number"],
+                    files,
+                    entry,
+                    _sql_factory(ctx.slot, ctx.cand["roll_number"]),
+                    cols=cols,
+                    rows=rows,
+                    extra_env=env,
+                )
+            except WebSocketDisconnect:
                 pass
+            except Exception as exc:
+                try:
+                    await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
+                except Exception:
+                    pass
+        finally:
+            sandbox.release_tenant_interactive(eff_tid_ws)
     finally:
         with _ws_run_active_lock:
             nxt = _ws_run_active.get(stu_ws_key, 1) - 1
@@ -4907,35 +4965,47 @@ async def ws_faculty_run(websocket: WebSocket):
         if not entry:
             entry = str(files[0].get("file_path") or "")
 
-        env = await run_in_threadpool(_program_env, slot, sql_roll)
+        eff_tid_fws = slot.get("tenant_id") or current_tenant_id()
         try:
-            cols = max(20, min(300, int(q.get("cols") or 120)))
-        except (ValueError, TypeError):
-            cols = 120
+            await run_in_threadpool(_check_exec_entitlements, eff_tid_fws, entry, files)
+        except HTTPException as exc:
+            await _abort(str(exc.detail))
+            return
+        if not sandbox.try_acquire_tenant_interactive(eff_tid_fws):
+            await _abort("Institution interactive terminal cap reached. Please retry shortly.")
+            return
         try:
-            rows = max(5, min(100, int(q.get("rows") or 30)))
-        except (ValueError, TypeError):
-            rows = 30
-        guarded_ws = _RateLimitedWebSocket(websocket)
-        try:
-            await sandbox.interactive_session(
-                guarded_ws,
-                slot["id"],
-                actor_key,
-                files,
-                entry,
-                _sql_factory(slot, sql_roll),
-                cols=cols,
-                rows=rows,
-                extra_env=env,
-            )
-        except WebSocketDisconnect:
-            pass
-        except Exception as exc:
+            env = await run_in_threadpool(_program_env, slot, sql_roll)
             try:
-                await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
-            except Exception:
+                cols = max(20, min(300, int(q.get("cols") or 120)))
+            except (ValueError, TypeError):
+                cols = 120
+            try:
+                rows = max(5, min(100, int(q.get("rows") or 30)))
+            except (ValueError, TypeError):
+                rows = 30
+            guarded_ws = _RateLimitedWebSocket(websocket)
+            try:
+                await sandbox.interactive_session(
+                    guarded_ws,
+                    slot["id"],
+                    actor_key,
+                    files,
+                    entry,
+                    _sql_factory(slot, sql_roll),
+                    cols=cols,
+                    rows=rows,
+                    extra_env=env,
+                )
+            except WebSocketDisconnect:
                 pass
+            except Exception as exc:
+                try:
+                    await websocket.send_json({"type": "error", "data": f"[SERVER] {exc}"})
+                except Exception:
+                    pass
+        finally:
+            sandbox.release_tenant_interactive(eff_tid_fws)
     finally:
         with _ws_run_active_lock:
             nxt = _ws_run_active.get(fac_ws_key, 1) - 1
@@ -6405,6 +6475,13 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
         raise HTTPException(400, "No code files found for this candidate.")
 
     entry_file = req.entry_file or files[0]["file_path"]
+    eff_tid_crun = slot.get("tenant_id") or current_tenant_id()
+    await run_in_threadpool(_check_exec_entitlements, eff_tid_crun, entry_file, files)
+    if not sandbox.try_acquire_tenant_run(eff_tid_crun):
+        raise HTTPException(
+            429,
+            "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
+        )
     fac_roll = f"FACULTY_{cand['roll_number']}"
     env = await run_in_threadpool(_program_env, slot, fac_roll)
     try:
@@ -6425,6 +6502,8 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    finally:
+        sandbox.release_tenant_run(eff_tid_crun)
 
 
 @app.put("/api/faculty/slots/{slot_id}/candidates/{roll}/marks")
@@ -7352,7 +7431,8 @@ async def create_export_job(slot_id: str, request: Request):
     )
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="export_archive")
-    await run_in_threadpool(_require_module, slot.get("tenant_id") or current_tenant_id(), "exports_advanced")
+    eff_tid_exp = slot.get("tenant_id") or current_tenant_id()
+    await run_in_threadpool(_require_module, eff_tid_exp, "exports_advanced")
     job_id = secrets.token_hex(8)
     filename = f"EXAM_ARCHIVE_{slot['exam_lab_id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     with _export_jobs_lock:
@@ -7368,8 +7448,20 @@ async def create_export_job(slot_id: str, request: Request):
                 old_job["file_path"] = None
                 old_job["status"] = "SUPERSEDED"
                 _export_jobs.pop(old_id, None)
+        active_for_tenant = sum(
+            1
+            for j in _export_jobs.values()
+            if j.get("tenant_id") == eff_tid_exp and j.get("status") == "BUILDING"
+        )
+        if active_for_tenant >= MAX_EXPORT_JOBS_PER_TENANT:
+            raise HTTPException(
+                429,
+                f"Your institution already has {active_for_tenant} active archive export(s) building "
+                f"(cap: {MAX_EXPORT_JOBS_PER_TENANT}). Please wait for one to complete.",
+            )
         _export_jobs[job_id] = {
             "job_id": job_id,
+            "tenant_id": eff_tid_exp,
             "slot_id": slot["id"],
             "exam_lab_id": slot["exam_lab_id"],
             "status": "BUILDING",
@@ -7901,10 +7993,10 @@ async def upload_students(
     await run_in_threadpool(_require_module, current_tenant_id(), "bulk_student_import")
     is_override = str(override_year).strip().lower() in ("true", "1", "yes")
     name = (file.filename or "").lower()
-    MAX_ROSTER_SIZE = 10 * 1024 * 1024  # 10 MB
+    MAX_ROSTER_SIZE = MAX_CSV_UPLOAD_BYTES
     data = await file.read(MAX_ROSTER_SIZE + 1)
     if len(data) > MAX_ROSTER_SIZE:
-        raise HTTPException(413, "Uploaded student roster exceeds the 10 MB limit.")
+        raise HTTPException(413, f"Uploaded student roster exceeds the {MAX_ROSTER_SIZE // (1024 * 1024)} MB limit.")
     records: List[Dict[str, Any]] = []
     aliases = {
         "roll_number": [
@@ -7955,14 +8047,14 @@ async def upload_students(
                     sheet = wb.active or (wb.worksheets[0] if wb.worksheets else None)
                     if sheet is None:
                         raise HTTPException(400, "Workbook contains no worksheets.")
-                    rows_local = list(itertools.islice(sheet.iter_rows(values_only=True), 5002))
+                    rows_local = list(itertools.islice(sheet.iter_rows(values_only=True), MAX_CSV_ROWS_PER_UPLOAD + 2))
                 finally:
                     wb.close()
             elif name.endswith(".csv"):
                 rows_local = list(
                     itertools.islice(
                         csv.reader(io.StringIO(data.decode("utf-8-sig", errors="replace"))),
-                        5002,
+                        MAX_CSV_ROWS_PER_UPLOAD + 2,
                     )
                 )
             else:
@@ -7973,10 +8065,10 @@ async def upload_students(
             raise HTTPException(400, f"Could not read file: {exc}")
         if not rows_local:
             raise HTTPException(400, "File is empty.")
-        if len(rows_local) > 5001:
+        if len(rows_local) > MAX_CSV_ROWS_PER_UPLOAD + 1:
             raise HTTPException(
                 400,
-                "Uploaded student roster exceeds maximum limit of 5,000 students per batch.",
+                f"Uploaded student roster exceeds maximum limit of {MAX_CSV_ROWS_PER_UPLOAD:,} students per batch.",
             )
         hmap = map_header(rows_local[0])
         if "roll_number" not in hmap:

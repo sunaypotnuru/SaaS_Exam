@@ -6425,6 +6425,14 @@ th{{background:#f1f5f9;}}
             cand = fresh_cand
             if not files:
                 return {"saved": 0}
+            _tid_draft = slot.get("tenant_id") or current_tenant_id()
+            if _tid_draft:
+                from tenant_context import check_storage_quota, invalidate_storage_cache
+                _add_bytes = sum(len(str(f.get("file_content") or "").encode("utf-8", "ignore")) for f in files)
+                ok_st, err_st = check_storage_quota(_tid_draft, adding_bytes=_add_bytes)
+                if not ok_st:
+                    raise ServiceError(413, err_st)
+                invalidate_storage_cache(_tid_draft)
             if len(files) > MAX_FILES_PER_WORKSPACE:
                 raise ServiceError(
                     400, f"Workspace file limit ({MAX_FILES_PER_WORKSPACE}) exceeded."
@@ -6965,7 +6973,10 @@ th{{background:#f1f5f9;}}
                     }
 
             if event_type in ("AUDIO_ANOMALY", "VOICE_DETECTED"):
-                if not bool(fresh_slot.get("audio_proctoring", False)):
+                _t_audio = get_tenant_by_id(fresh_slot.get("tenant_id") or current_tenant_id())
+                if not bool(fresh_slot.get("audio_proctoring", False)) or (
+                    _t_audio is not None and not is_module_enabled(_t_audio, "audio_proctoring")
+                ):
                     return {
                         "throttled": True,
                         "suppressed": True,

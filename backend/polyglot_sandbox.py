@@ -54,6 +54,8 @@ from config import (
     INTERACTIVE_TIMEOUT_SECONDS,
     MAX_CONCURRENT_COMPILATIONS,
     MAX_CONCURRENT_EXECUTIONS,
+    MAX_CONCURRENT_RUNS_PER_TENANT,
+    MAX_INTERACTIVE_PER_TENANT,
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT_MB,
     PROJECT_ROOT,
@@ -90,6 +92,66 @@ _gpu_semaphore: Optional[asyncio.Semaphore] = None
 _gpu_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
 MAX_INTERACTIVE_SESSIONS = int(os.environ.get("MAX_INTERACTIVE_SESSIONS", "320"))
+
+
+class TenantConcurrencyLimitError(RuntimeError):
+    """Raised when a single tenant exceeds its per-tenant in-process noisy-neighbor cap."""
+
+
+_tenant_runs_lock = threading.Lock()
+_active_runs_by_tenant: Dict[str, int] = {}
+_active_interactive_by_tenant: Dict[str, int] = {}
+
+
+def tenant_concurrency_snapshot() -> Dict[str, Dict[str, int]]:
+    """Return active in-process sandbox & interactive session counts per tenant (no PII)."""
+    with _tenant_runs_lock:
+        return {
+            "active_runs_by_tenant": dict(_active_runs_by_tenant),
+            "active_interactive_by_tenant": dict(_active_interactive_by_tenant),
+        }
+
+
+def try_acquire_tenant_run(tenant_id: str, limit: Optional[int] = None) -> bool:
+    tid = (tenant_id or "_global").strip() or "_global"
+    cap = max(1, int(limit if limit is not None else MAX_CONCURRENT_RUNS_PER_TENANT))
+    with _tenant_runs_lock:
+        cur = _active_runs_by_tenant.get(tid, 0)
+        if cur >= cap:
+            return False
+        _active_runs_by_tenant[tid] = cur + 1
+        return True
+
+
+def release_tenant_run(tenant_id: str) -> None:
+    tid = (tenant_id or "_global").strip() or "_global"
+    with _tenant_runs_lock:
+        cur = _active_runs_by_tenant.get(tid, 0)
+        if cur <= 1:
+            _active_runs_by_tenant.pop(tid, None)
+        else:
+            _active_runs_by_tenant[tid] = cur - 1
+
+
+def try_acquire_tenant_interactive(tenant_id: str, limit: Optional[int] = None) -> bool:
+    tid = (tenant_id or "_global").strip() or "_global"
+    cap = max(1, int(limit if limit is not None else MAX_INTERACTIVE_PER_TENANT))
+    with _tenant_runs_lock:
+        cur = _active_interactive_by_tenant.get(tid, 0)
+        if cur >= cap:
+            return False
+        _active_interactive_by_tenant[tid] = cur + 1
+        return True
+
+
+def release_tenant_interactive(tenant_id: str) -> None:
+    tid = (tenant_id or "_global").strip() or "_global"
+    with _tenant_runs_lock:
+        cur = _active_interactive_by_tenant.get(tid, 0)
+        if cur <= 1:
+            _active_interactive_by_tenant.pop(tid, None)
+        else:
+            _active_interactive_by_tenant[tid] = cur - 1
 
 
 def _sem() -> asyncio.Semaphore:
@@ -892,6 +954,8 @@ def _prepare_workspace_locked(
     if IS_POSIX:
         try:
             os.chmod(WORKSPACES_DIR, 0o711)
+            if wdir.parent.parent != WORKSPACES_DIR and wdir.parent.parent.is_dir():
+                os.chmod(wdir.parent.parent, 0o711)
             os.chmod(wdir.parent, 0o711)
         except OSError:
             pass

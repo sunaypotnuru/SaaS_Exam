@@ -19,10 +19,12 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import os
 import re
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import (
@@ -526,6 +528,98 @@ def check_concurrent_candidate_quota(
             False,
             f"Institution concurrent candidate limit ({lim_int} active exam takers) has been reached. "
             "Please wait for an active session to finish or contact the platform administrator.",
+        )
+    return True, ""
+
+
+# -----------------------------------------------------------------------------
+# Per-Tenant Storage Quota (cached 15s for efficiency)
+# -----------------------------------------------------------------------------
+_storage_cache: Dict[str, Tuple[float, int]] = {}
+_storage_cache_lock = threading.Lock()
+_STORAGE_CACHE_TTL_S = 15.0
+
+
+def invalidate_storage_cache(tenant_id: str = "") -> None:
+    with _storage_cache_lock:
+        if tenant_id:
+            _storage_cache.pop(tenant_id, None)
+        else:
+            _storage_cache.clear()
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    if not path.is_dir():
+        return 0
+    for root, _dirs, files in os.walk(path):
+        for fname in files:
+            fpath = os.path.join(root, fname)
+            try:
+                if not os.path.islink(fpath):
+                    total += os.path.getsize(fpath)
+            except OSError:
+                continue
+    return total
+
+
+def get_tenant_storage_bytes(tenant_id: str, *, force: bool = False) -> int:
+    """Compute approximate tenant storage usage across workspaces, snapshots, manifests, and branding blobs."""
+    tid = (tenant_id or "").strip()
+    if not tid:
+        return 0
+    now = time.monotonic()
+    if not force:
+        with _storage_cache_lock:
+            hit = _storage_cache.get(tid)
+            if hit and (now - hit[0]) < _STORAGE_CACHE_TTL_S:
+                return hit[1]
+    from config import DATA_DIR, WORKSPACES_DIR
+
+    safe_tid = re.sub(r"[^A-Za-z0-9._\-]", "_", tid)[:128]
+    total = 0
+    for base in (WORKSPACES_DIR, DATA_DIR / "snapshots", DATA_DIR / ".manifests"):
+        total += _dir_size_bytes(base / safe_tid)
+        if safe_tid != tid:
+            total += _dir_size_bytes(base / tid)
+    tenant = get_tenant_by_id(tid) or {}
+    for bkey in ("logo_url", "favicon_url", "login_bg_url"):
+        val = str(tenant.get(bkey) or "")
+        if val.startswith("data:"):
+            total += len(val.encode("utf-8", errors="ignore"))
+    with _storage_cache_lock:
+        _storage_cache[tid] = (now, total)
+    return total
+
+
+def check_storage_quota(
+    tenant_id: str, adding_bytes: int = 0, *, force: bool = False
+) -> Tuple[bool, str]:
+    """Return (allowed, error_message) against tenants.max_storage_mb (None = unlimited)."""
+    tid = (tenant_id or "").strip()
+    if not tid:
+        return True, ""
+    tenant = get_tenant_by_id(tid)
+    if not tenant:
+        return True, ""
+    lim = tenant.get("max_storage_mb")
+    if lim is None:
+        return True, ""
+    try:
+        lim_mb = int(lim)
+    except (TypeError, ValueError):
+        return True, ""
+    if lim_mb <= 0:
+        return True, ""
+    limit_bytes = lim_mb * 1024 * 1024
+    used_bytes = get_tenant_storage_bytes(tid, force=force)
+    projected = used_bytes + max(0, int(adding_bytes or 0))
+    if projected > limit_bytes:
+        used_mb = round(used_bytes / (1024 * 1024), 2)
+        return (
+            False,
+            f"Institution storage quota exceeded ({used_mb} MB used of {lim_mb} MB limit). "
+            "Contact the platform administrator to raise max_storage_mb.",
         )
     return True, ""
 

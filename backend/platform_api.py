@@ -697,11 +697,38 @@ def update_tenant_branding(
         raise HTTPException(400, str(exc))
     if not patch:
         return format_public_branding(tenant)
+    # Check per-tenant max_storage_mb quota for base64 branding blobs
+    add_bytes = sum(
+        len(str(patch[k]).encode("utf-8", "ignore"))
+        for k in ("logo_url", "favicon_url", "login_bg_url")
+        if k in patch and str(patch[k] or "").startswith("data:")
+    )
+    if add_bytes > 0:
+        from tenant_context import check_storage_quota, invalidate_storage_cache
+        ok_st, err_st = check_storage_quota(tenant_id, adding_bytes=add_bytes)
+        if not ok_st:
+            raise HTTPException(413, err_st)
+        invalidate_storage_cache(tenant_id)
     patch["updated_at"] = utcnow()
     repo.update("tenants", patch, {"id": tenant_id})
     invalidate_tenant_cache(tenant_id, tenant.get("slug") or "")
     updated = get_tenant_by_id(tenant_id) or tenant
     formatted = format_public_branding(updated)
+    feats = parse_entitlements(updated.get("entitlements"), default_if_empty=True)
+    staged_hidden: List[str] = []
+    if not feats.get("custom_branding", True) and (
+        updated.get("logo_url") or updated.get("favicon_url") or (updated.get("theme_colors") not in (None, "", "{}"))
+    ):
+        staged_hidden.append("custom_branding")
+    if not feats.get("custom_login_bg", True) and (
+        (updated.get("login_bg_mode") or "default") != "default" or updated.get("login_bg_url") or updated.get("login_bg_color")
+    ):
+        staged_hidden.append("custom_login_bg")
+    if staged_hidden:
+        formatted["staged_hidden_modules"] = staged_hidden
+        formatted["staged_notice"] = (
+            "Staged — hidden until module enabled: " + ", ".join(staged_hidden)
+        )
     hub.publish_faculty("branding_updated", tenant_id=tenant_id, branding=dict(formatted))
     from exam_service import service
     service.audit(

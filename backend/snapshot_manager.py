@@ -88,7 +88,10 @@ class SnapshotManager:
             slot_dir.mkdir(parents=True, exist_ok=True)
             candidate_dir.mkdir(parents=True, exist_ok=True)
             if hasattr(os, "chmod") and os.name != "nt":
-                for d in (self.snapshots_dir, slot_dir, candidate_dir):
+                dirs_to_lock = [self.snapshots_dir, slot_dir, candidate_dir]
+                if tenant_id:
+                    dirs_to_lock.insert(1, base)
+                for d in dirs_to_lock:
                     try:
                         os.chmod(d, 0o700)
                     except OSError:
