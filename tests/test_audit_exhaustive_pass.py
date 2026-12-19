@@ -452,12 +452,12 @@ def test_concluded_exam_live_proctoring_actions_banned(client):
     are strictly barred and return HTTP 400 once an exam slot or candidate submission concludes.
     """
     import time
-    from main import _faculty_cache
+    from main import _faculty_cache, _fc_key
     from security import sign_token
 
     email = "prof_concluded@universalai.in"
     actor = {"email": email, "role": "FACULTY", "full_name": "Prof Concluded", "tenant_id": "tenant-default"}
-    _faculty_cache[("tenant-default", email)] = (
+    _faculty_cache[_fc_key(email, "tenant-default")] = (
         time.time(),
         {
             "email": email,

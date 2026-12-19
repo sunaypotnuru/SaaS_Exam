@@ -70,7 +70,7 @@ def test_slot_and_cand():
     )
 
     slot = service.launch_slot(
-        slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"}
+        slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"}
     )
     return slot, cand
 

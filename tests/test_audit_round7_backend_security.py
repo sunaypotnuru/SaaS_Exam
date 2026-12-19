@@ -54,7 +54,7 @@ def test_slot_and_cand():
         {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"},
     )
     slot = service.launch_slot(
-        slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "SUPER_ADMIN"}
+        slot["id"], {"email": SUPER_ADMIN_EMAIL, "role": "ADMIN"}
     )
     return slot, cand
 
@@ -294,6 +294,8 @@ def test_invigilator_unassigned_slot_access_denied(client, test_slot_and_cand):
     repo.upsert(
         "faculty_users",
         {
+            "id": "fac-inv-unassigned",
+            "tenant_id": "tenant-default",
             "email": inv_email,
             "password_hash": "dummy",
             "full_name": "Unassigned Invigilator",
@@ -302,7 +304,7 @@ def test_invigilator_unassigned_slot_access_denied(client, test_slot_and_cand):
             "token_version": 1,
             "created_at": "2026-01-01T00:00:00Z",
         },
-        "email",
+        "id",
     )
 
     token = sign_token("faculty", {"email": inv_email, "tid": "tenant-default", "tv": 1}, 3600)
@@ -410,6 +412,8 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(
     repo.upsert(
         "faculty_users",
         {
+            "id": "fac-inv-assigned",
+            "tenant_id": "tenant-default",
             "email": inv_email,
             "password_hash": "dummy",
             "full_name": "Assigned Invigilator",
@@ -418,7 +422,7 @@ def test_invigilator_assigned_slot_permitted_and_restricted_actions(
             "token_version": 1,
             "created_at": "2026-01-01T00:00:00Z",
         },
-        "email",
+        "id",
     )
 
     # Assign invigilator to slot
@@ -655,22 +659,33 @@ def test_public_and_super_admin_branding(client):
     assert res.status_code == 403
 
     # 3. Tenant ADMIN cannot mutate locked branding (Option B lock -> 403)
-    repo.upsert(
-        "faculty_users",
-        {
-            "id": "fac-admin-brand-test",
-            "tenant_id": "tenant-default",
-            "email": SUPER_ADMIN_EMAIL,
-            "password_hash": hash_password(
-                SUPER_ADMIN_PASSWORD, validate_strength=False
-            ),
-            "full_name": "College Admin",
-            "role": "ADMIN",
-            "is_active": True,
-            "token_version": 1,
-        },
-        on_conflict="id",
-    )
+    existing_adm = repo.select("faculty_users", {"tenant_id": "tenant-default", "email": SUPER_ADMIN_EMAIL}, limit=1)
+    if existing_adm:
+        repo.update(
+            "faculty_users",
+            {
+                "password_hash": hash_password(SUPER_ADMIN_PASSWORD, validate_strength=False),
+                "full_name": "College Admin",
+                "role": "ADMIN",
+                "is_active": True,
+                "token_version": 1,
+            },
+            {"id": existing_adm[0]["id"]},
+        )
+    else:
+        repo.insert(
+            "faculty_users",
+            {
+                "id": "fac-admin-brand-test",
+                "tenant_id": "tenant-default",
+                "email": SUPER_ADMIN_EMAIL,
+                "password_hash": hash_password(SUPER_ADMIN_PASSWORD, validate_strength=False),
+                "full_name": "College Admin",
+                "role": "ADMIN",
+                "is_active": True,
+                "token_version": 1,
+            },
+        )
 
     admin_token = sign_token("faculty", {"email": SUPER_ADMIN_EMAIL, "tid": "tenant-default", "tv": 1}, 3600)
     new_branding = {
@@ -723,14 +738,22 @@ def test_public_and_super_admin_branding(client):
     assert res.status_code == 200
     assert res.json()["short_name"] == "MTU"
 
-    # 5. Oversized logo payload rejected
+    # 5. Tenant ADMIN gets 403; platform SUPER_ADMIN rejects oversized logo payload with 400
     oversized = {"logo_url": "data:image/png;base64," + ("A" * 2_600_000)}
     res = client.put(
         "/api/faculty/settings/branding",
         json=oversized,
         headers={"Authorization": f"Bearer {admin_token}"},
     )
-    assert res.status_code == 400
+    assert res.status_code == 403
+    with pytest.raises(ServiceError) as exc_ov:
+        _svc.update_branding(
+            oversized,
+            {"email": "platform@test", "role": "SUPER_ADMIN", "tenant_id": None},
+            "127.0.0.1",
+            tenant_id="tenant-default",
+        )
+    assert exc_ov.value.status == 400
 
 
 def test_custom_roll_and_exam_lab_id_prefixes(client):

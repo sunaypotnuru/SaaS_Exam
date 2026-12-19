@@ -220,6 +220,7 @@ async def test_run_tests_ignores_non_runnable_notes(tmp_path, monkeypatch):
         "question_sets",
         {
             "id": f"{slot_id}:SET_A",
+            "tenant_id": "tenant-default",
             "slot_id": slot_id,
             "set_code": "SET_A",
             "title": "Set A",
@@ -241,6 +242,7 @@ async def test_run_tests_ignores_non_runnable_notes(tmp_path, monkeypatch):
         "candidates",
         {
             "id": "c_runnable",
+            "tenant_id": "tenant-default",
             "slot_id": slot_id,
             "roll_number": roll,
             "full_name": "Test",
@@ -304,6 +306,7 @@ def test_timing_and_max_violations_none_safe():
         "candidates",
         {
             "id": "c_none",
+            "tenant_id": "tenant-default",
             "slot_id": slot_id,
             "roll_number": roll,
             "full_name": "Test None",
