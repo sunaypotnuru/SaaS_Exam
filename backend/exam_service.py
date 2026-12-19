@@ -1875,7 +1875,8 @@ class ExamService:
             )
         with self.slot_lock_for(slot["id"]):
             slot = self.require_slot(slot["id"])
-            self._assert_actor_slot_access(slot, actor, require_owner=True)
+            if not is_auto_sys:
+                self._assert_actor_slot_access(slot, actor, require_owner=True)
             if slot["status"] == "LAUNCHED":
                 return slot
             if slot["status"] == "COMPLETED":
@@ -3436,7 +3437,7 @@ class ExamService:
         sid_ref = student_id
         if not sid_ref:
             st = repo.select("academic_students", {"tenant_id": tid, "roll_number": roll}, columns="id", limit=1)
-            sid_ref = st[0]["id"] if st else None
+            sid_ref = st[0].get("id") if st else None
         return {
             "id": _id("c"),
             "tenant_id": tid,
