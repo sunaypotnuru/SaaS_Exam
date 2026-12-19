@@ -5,15 +5,19 @@ import { useAsync, useToast, fmtDateTime } from '../../facultyUtils';
 import CandidateDrawer from '../../CandidateDrawer';
 import { facultyApi } from '../../../../services/api';
 import { useLiveEvent } from '../../../../hooks/useFacultySocket';
+import { useBranding } from '../../../../hooks/useBranding';
 
 export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, onSlotUpdated }) {
+  const { branding } = useBranding() || {};
+  const exportsAdvancedEnabled = branding?.features?.exports_advanced !== false;
+  const transcriptsEnabled = branding?.features?.transcript_publishing !== false;
   const roleUp = String(user?.role || '').toUpperCase();
   const createdBy = (slot?.created_by || '').trim().toLowerCase();
   const isOwner = isOwnerProp ?? ([slot?.created_by, slot?.faculty_email].some(
     (e) => e && user?.email && e.trim().toLowerCase() === user.email.trim().toLowerCase()
   ) || (roleUp === 'ADMIN' && (!createdBy || createdBy === 'system')));
   const isRestricted = roleUp === 'INVIGILATOR' || !editor;
-  const canPublishTranscripts = ['ADMIN', 'EXAM_DEPT'].includes(roleUp) || (roleUp === 'FACULTY' && !!user?.can_publish_transcripts);
+  const canPublishTranscripts = transcriptsEnabled && (['ADMIN', 'EXAM_DEPT'].includes(roleUp) || (roleUp === 'FACULTY' && !!user?.can_publish_transcripts));
   const canPublishMarks = ['ADMIN', 'EXAM_DEPT'].includes(roleUp) || !!isOwner;
   const toast = useToast();
   const { data, loading, error, reload } = useAsync(() => (isRestricted ? Promise.resolve({ candidates: [] }) : facultyApi.candidates(slot.id)), [slot.id, isRestricted]);
@@ -251,8 +255,8 @@ export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, o
           )}
           {isOwner && <button className="f-btn sm" onClick={evaluateAll} disabled={busy || !submitted}><FlaskConical size={14} /> {busy ? 'Evaluating…' : 'Evaluate all (incl. hidden tests)'}</button>}
           <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.csv`, `${slot.exam_lab_id}_results.csv`).catch((e) => toast(e.message, 'error'))}><Download size={14} /> CSV</button>
-          <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Excel</button>
-          {isOwner && <button className="f-btn sm" disabled={exporting} onClick={() => { if (exporting) return; setExporting(true); facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error')).finally(() => { if (mountedRef.current) setExporting(false); }); }}><Download size={14} /> {exporting ? 'Preparing ZIP…' : 'Full archive'}</button>}
+          <button className="f-btn sm" disabled={!exportsAdvancedEnabled} title={!exportsAdvancedEnabled ? 'Locked — Advanced Exports (XLSX/ZIP) module disabled' : ''} onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={14} /> Excel{!exportsAdvancedEnabled ? ' (Locked)' : ''}</button>
+          {isOwner && <button className="f-btn sm" disabled={exporting || !exportsAdvancedEnabled} title={!exportsAdvancedEnabled ? 'Locked — Advanced Exports (XLSX/ZIP) module disabled' : ''} onClick={() => { if (exporting) return; setExporting(true); facultyApi.downloadArchive(slot.id, `${slot.exam_lab_id}_archive.zip`).catch((e) => toast(e.message, 'error')).finally(() => { if (mountedRef.current) setExporting(false); }); }}><Download size={14} /> {exporting ? 'Preparing ZIP…' : `Full archive${!exportsAdvancedEnabled ? ' (Locked)' : ''}`}</button>}
           <button className="f-btn sm" onClick={() => fileRef.current?.click()}><Upload size={14} /> Verify evidence file</button>
           <input ref={fileRef} type="file" accept=".py,.txt" hidden onChange={onVerify} />
           <div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div>

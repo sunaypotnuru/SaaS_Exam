@@ -748,12 +748,23 @@ export const facultyApi = {
   updateBranding: (body) => f('PUT', '/faculty/settings/branding', body),
   billing: (semesterCode = '') => f('GET', `/faculty/billing${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
   billingLedger: (semesterCode = '') => f('GET', `/faculty/billing/ledger${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+  billingInvoices: () => f('GET', '/faculty/billing/invoices'),
   institution: () => f('GET', '/faculty/institution'),
   entitlements: () => f('GET', '/faculty/entitlements'),
+  openInvoicePrint: async (invoiceId) => {
+    const res = await fetch(`${API}/faculty/billing/invoices/${enc(invoiceId)}/print`, {
+      headers: { Authorization: `Bearer ${tokens.faculty() || ''}` },
+    });
+    if (!res.ok) throw new Error('Unable to load invoice print view');
+    const html = await res.text();
+    const w = window.open('', '_blank', 'noopener,noreferrer');
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+  },
 };
 
 export const platformApi = {
   health: () => f('GET', '/platform/health'),
+  metrics: () => f('GET', '/platform/metrics'),
   entitlementCatalog: () => f('GET', '/platform/entitlements/catalog'),
   listPlatformAdmins: () => f('GET', '/platform/admins'),
   createPlatformAdmin: (body) => f('POST', '/platform/admins', body),
@@ -769,6 +780,20 @@ export const platformApi = {
   createAdmin: (id, body) => f('POST', `/platform/tenants/${enc(id)}/admins`, body),
   tenantBilling: (id, semesterCode = '') => f('GET', `/platform/tenants/${enc(id)}/billing${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
   billingSummary: (semesterCode = '') => f('GET', `/platform/billing/summary${semesterCode ? `?semester_code=${enc(semesterCode)}` : ''}`),
+  listInvoices: (tenantId) => f('GET', `/platform/tenants/${enc(tenantId)}/invoices`),
+  createInvoice: (tenantId, body) => f('POST', `/platform/tenants/${enc(tenantId)}/invoices`, body),
+  issueInvoice: (invoiceId) => f('POST', `/platform/invoices/${enc(invoiceId)}/issue`),
+  markInvoicePaid: (invoiceId, body) => f('POST', `/platform/invoices/${enc(invoiceId)}/mark-paid`, body),
+  voidInvoice: (invoiceId, body) => f('POST', `/platform/invoices/${enc(invoiceId)}/void`, body),
+  openInvoicePrint: async (invoiceId) => {
+    const res = await fetch(`${API}/platform/invoices/${enc(invoiceId)}/print`, {
+      headers: { Authorization: `Bearer ${tokens.faculty() || ''}` },
+    });
+    if (!res.ok) throw new Error('Unable to load invoice print view');
+    const html = await res.text();
+    const w = window.open('', '_blank', 'noopener,noreferrer');
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+  },
   audit: (limit = 300, tenantId = '') => {
     const params = [`limit=${enc(limit)}`];
     if (tenantId) params.push(`tenant_id=${enc(tenantId)}`);

@@ -5,9 +5,12 @@ import { executeWithConfirm } from '../confirmHelper';
 import { useAsync, useToast, useThrottled, getStoredAcademicYears, getStoredDepartments, copyToClipboard } from '../facultyUtils';
 import { facultyApi } from '../../../services/api';
 import { useLiveEvent } from '../../../hooks/useFacultySocket';
+import { useBranding } from '../../../hooks/useBranding';
 import { compressImageToDataUrl } from '../../../utils/imageUpload';
 
 export default function StudentsPage({ user }) {
+  const { branding } = useBranding() || {};
+  const bulkImportEnabled = branding?.features?.bulk_student_import !== false;
   const toast = useToast();
   const [academicYears, setAcademicYears] = useState(getStoredAcademicYears);
   const [departmentsList, setDepartmentsList] = useState(getStoredDepartments);
@@ -293,8 +296,8 @@ export default function StudentsPage({ user }) {
         {editor && <div className="f-btn-row">
           <button className="f-btn" onClick={() => facultyApi.downloadFile('/faculty/students/template', 'Student_Directory_Template.xlsx').catch((e) => toast(e.message, 'error'))}><Download size={15} /> Excel template</button>
           <button className="f-btn" onClick={exportDirectoryCsv} title="Export current student list as CSV"><FileSpreadsheet size={15} /> Export CSV</button>
-          <button className="f-btn" onClick={openUploadModal}><Upload size={15} /> Import Excel / CSV</button>
-          <button className="f-btn" onClick={openBulkModal}><ClipboardList size={15} /> Paste list</button>
+          <button className="f-btn" disabled={!bulkImportEnabled} title={!bulkImportEnabled ? 'Locked — Bulk Student Import module is not licensed for this institution' : ''} onClick={openUploadModal}><Upload size={15} /> Import Excel / CSV{!bulkImportEnabled ? ' (Locked)' : ''}</button>
+          <button className="f-btn" disabled={!bulkImportEnabled} title={!bulkImportEnabled ? 'Locked — Bulk Student Import module is not licensed for this institution' : ''} onClick={openBulkModal}><ClipboardList size={15} /> Paste list{!bulkImportEnabled ? ' (Locked)' : ''}</button>
           <button className="f-btn f-btn-primary" onClick={openAddModal}><UserPlus size={15} /> Add student</button>
         </div>}
       </div>

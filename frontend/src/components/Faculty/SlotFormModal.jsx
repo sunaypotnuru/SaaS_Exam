@@ -33,6 +33,16 @@ const randomPw = (prefix) => {
 
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const { branding } = useBranding();
+  const feats = branding?.features || {};
+  const allowCoding = feats.coding_lab !== false;
+  const allowMcq = feats.mcq_exams !== false;
+  const allowSqlMysql = feats.sql_mariadb !== false;
+  const allowSqlPg = feats.sql_postgres !== false;
+  const allowSqlSqlite = feats.sql_sqlite !== false;
+  const allowCamera = feats.camera_proctoring !== false;
+  const allowAudio = feats.audio_proctoring !== false;
+  const allowViva = feats.viva_pause !== false;
+  const defaultType = slot?.exam_type || (!allowCoding && allowMcq ? 'MCQ' : 'LAB');
   const brandPrefix = ((branding?.short_name || 'EXAM').trim() || 'EXAM');
   const defaultExamId = `${brandPrefix}-`;
 
@@ -46,8 +56,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const [error, setError] = useState('');
   const [availableUsers, setAvailableUsers] = useState([]);
   const [f, setF] = useState(() => ({
-    exam_type: slot?.exam_type || 'LAB',
-    allow_viva_pause: slot?.allow_viva_pause ?? true,
+    exam_type: defaultType,
+    allow_viva_pause: allowViva ? (slot?.allow_viva_pause ?? true) : false,
     shuffle_questions: slot?.shuffle_questions ?? true,
     shuffle_options: slot?.shuffle_options ?? true,
     negative_marking: slot?.negative_marking ?? false,
@@ -75,8 +85,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     block_vm: slot?.block_vm ?? true,
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
-    enable_camera_proctoring: slot?.enable_camera_proctoring ?? true,
-    audio_proctoring: slot?.audio_proctoring ?? false,
+    enable_camera_proctoring: allowCamera ? (slot?.enable_camera_proctoring ?? true) : false,
+    audio_proctoring: allowAudio ? (slot?.audio_proctoring ?? false) : false,
     allow_file_create: slot?.allow_file_create ?? true,
     allow_code_completion: slot?.allow_code_completion ?? true,
     assigned_invigilators: slot?.assigned_invigilators || [],
@@ -450,11 +460,11 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
             <div className="f-section-title">Viva Voce Configuration</div>
             <div style={{ marginBottom: 14 }}>
               <Toggle
-                checked={f.allow_viva_pause}
+                checked={allowViva && f.allow_viva_pause}
                 onChange={set('allow_viva_pause')}
-                disabled={live}
-                label="Allow Pause for Viva Voce"
-                hint="When disabled, Viva Voce pause is completely removed: students cannot pause the examination and can only submit."
+                disabled={live || !allowViva}
+                label={`Allow Pause for Viva Voce${!allowViva ? ' (Locked)' : ''}`}
+                hint={!allowViva ? 'Module disabled by platform administrator.' : 'When disabled, Viva Voce pause is completely removed: students cannot pause the examination and can only submit.'}
               />
             </div>
             <div className="f-section-title">Passwords</div>
@@ -487,7 +497,9 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
             <div className="f-grid2" style={{ marginTop: 10 }}>
               <Field label="SQL engine for .sql files" hint="Each student gets a private database">
                 <select value={f.sql_dialect} onChange={set('sql_dialect')} disabled={live}>
-                  <option value="mysql">MySQL (MariaDB 11 LTS)</option><option value="postgresql">PostgreSQL 16</option><option value="sqlite">SQLite 3</option>
+                  <option value="mysql" disabled={!allowSqlMysql}>MySQL (MariaDB 11 LTS){!allowSqlMysql ? ' (Locked)' : ''}</option>
+                  <option value="postgresql" disabled={!allowSqlPg}>PostgreSQL 16{!allowSqlPg ? ' (Locked)' : ''}</option>
+                  <option value="sqlite" disabled={!allowSqlSqlite}>SQLite 3{!allowSqlSqlite ? ' (Locked)' : ''}</option>
                 </select>
               </Field>
             </div>
@@ -502,8 +514,8 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Field label="Auto-lock threshold (violation points)" hint={!f.auto_lock ? 'Enable Auto-lock on threshold above for this limit to lock automatically.' : undefined}>
             <input type="number" min={1} max={1000} disabled={!f.auto_lock} style={!f.auto_lock ? { opacity: 0.6 } : undefined} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} />
           </Field>
-          <Toggle checked={f.enable_camera_proctoring} onChange={set('enable_camera_proctoring')} label="Camera Proctoring (Webcam & Face Monitor)" hint="Default ON. Captures webcam snapshots and flags blocked lenses on systems with a camera. Desktops with no camera attached are never penalized." />
-          <Toggle checked={f.audio_proctoring} onChange={set('audio_proctoring')} label="Audio Recognition (Speech Detection)" hint="Detect sustained candidate speech via microphone (temporarily pauses automatically during system & faculty voice warnings). Off by default." />
+          <Toggle checked={allowCamera && f.enable_camera_proctoring} onChange={set('enable_camera_proctoring')} disabled={!allowCamera} label={`Camera Proctoring (Webcam & Face Monitor)${!allowCamera ? ' (Locked)' : ''}`} hint={!allowCamera ? 'Module disabled by platform administrator.' : 'Default ON. Captures webcam snapshots and flags blocked lenses on systems with a camera. Desktops with no camera attached are never penalized.'} />
+          <Toggle checked={allowAudio && f.audio_proctoring} onChange={set('audio_proctoring')} disabled={!allowAudio} label={`Audio Recognition (Speech Detection)${!allowAudio ? ' (Locked)' : ''}`} hint={!allowAudio ? 'Module disabled by platform administrator.' : 'Detect sustained candidate speech via microphone (temporarily pauses automatically during system & faculty voice warnings). Off by default.'} />
           {f.exam_type === 'LAB' && (
             <>
               <Toggle checked={f.allow_code_completion} onChange={set('allow_code_completion')} label="Enable IDE Autocomplete & IntelliSense" hint="Enables VS Code-style suggestions, standard library autocomplete, and parameter hints. Turn OFF for a plain unassisted exam." />

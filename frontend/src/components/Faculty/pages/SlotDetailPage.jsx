@@ -15,6 +15,7 @@ import ResultsTab from './slot/ResultsTab';
 import SimilarityTab from './slot/SimilarityTab';
 import ActivityTab from './slot/ActivityTab';
 import { facultyApi } from '../../../services/api';
+import { useBranding } from '../../../hooks/useBranding';
 import { LiveContext, useLiveEvent } from '../../../hooks/useFacultySocket';
 
 const TABS = [
@@ -136,13 +137,15 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
   ) || (user?.role === 'ADMIN' && (!createdBy || createdBy === 'system'));
   const isViewOnlyOversight = isInstitutional && !isOwner;
 
+  const { branding } = useBranding() || {};
+  const similarityEnabled = branding?.features?.similarity_check !== false;
   const accessibleTabs = (isInvigilator || (!isOwner && !isInstitutional))
     ? [
         ['monitor', Activity, 'Live Monitor'],
         ['candidates', Users, 'Candidates'],
         ['anomalies', ShieldAlert, 'Anomalies'],
       ]
-    : TABS;
+    : (similarityEnabled ? TABS : TABS.filter(([k]) => k !== 'similarity'));
 
   const allowedTabKeys = new Set(accessibleTabs.map(([k]) => k));
   const activeTab = allowedTabKeys.has(tab) ? tab : 'monitor';

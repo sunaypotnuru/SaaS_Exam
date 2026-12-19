@@ -229,6 +229,42 @@ function Shell({ user, setUser, onLogout, isFacultyNative = false }) {
   const tenantStatus = String(branding?.status || 'ACTIVE').toUpperCase();
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'ADMIN';
+  const [adminAlerts, setAdminAlerts] = useState([]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) return undefined;
+    let alive = true;
+    Promise.all([
+      facultyApi.billing().catch(() => null),
+      facultyApi.institution().catch(() => null),
+    ]).then(([bill, inst]) => {
+      if (!alive) return;
+      const alerts = [];
+      if (bill?.plan_type === 'SEAT_PACK' && bill?.seat_quota > 0) {
+        const pct = Math.round((Number(bill.billable_students || 0) / Number(bill.seat_quota)) * 100);
+        if (pct >= 80) {
+          alerts.push({
+            key: 'seat-quota',
+            level: pct >= 100 ? 'red' : 'amber',
+            text: `Seat quota alert: ${bill.billable_students}/${bill.seat_quota} students billed (${pct}%) for ${bill.active_semester_code}.`,
+          });
+        }
+      }
+      const endDate = inst?.contract_end_date || bill?.contract_end_date || '';
+      if (endDate) {
+        const days = Math.ceil((new Date(`${endDate}T23:59:59Z`).getTime() - Date.now()) / 86400000);
+        if (days >= 0 && days <= 30) {
+          alerts.push({
+            key: 'contract-expiry',
+            level: days <= 7 ? 'red' : 'amber',
+            text: `Contract renewal reminder: Your institution agreement expires in ${days} day(s) (${endDate}).`,
+          });
+        }
+      }
+      setAdminAlerts(alerts);
+    });
+    return () => { alive = false; };
+  }, [isSuperAdmin]);
 
   let content;
   if (page === 'dashboard') {
@@ -334,6 +370,11 @@ function Shell({ user, setUser, onLogout, isFacultyNative = false }) {
                 READ_ONLY Billing Mode: Creating or launching new exam slots is paused. Completed transcripts, exports, and evidence bundles remain downloadable.
               </div>
             )}
+            {(isSuperAdmin ? adminAlerts : []).map((a) => (
+              <div key={a.key} style={{ margin: '8px 24px 0', padding: '9px 14px', borderRadius: 8, background: a.level === 'red' ? '#fef2f2' : '#fffbeb', border: `1px solid ${a.level === 'red' ? '#fecaca' : '#fcd34d'}`, color: a.level === 'red' ? '#991b1b' : '#92400e', fontSize: '.83rem', fontWeight: 600 }}>
+                {a.text}
+              </div>
+            ))}
             <ErrorBoundary>{content}</ErrorBoundary>
           </div>
         </main>

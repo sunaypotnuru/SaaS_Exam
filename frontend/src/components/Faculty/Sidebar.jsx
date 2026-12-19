@@ -51,6 +51,7 @@ export default function Sidebar({ page, go, user, connected, onLogout, mobileOpe
     return undefined;
   }, [page, markAnomaliesSeen]);
 
+  const auditEnabled = branding?.features?.api_audit_viewer !== false;
   const navItems = user?.role === 'INVIGILATOR'
     ? [
         ['slots', CalendarClock, 'My Exam Duties'],
@@ -63,7 +64,7 @@ export default function Sidebar({ page, go, user, connected, onLogout, mobileOpe
         ['students', Users, 'Student Directory'],
       ]
     : user?.role === 'ADMIN'
-    ? NAV
+    ? (auditEnabled ? NAV : NAV.filter(([k]) => k !== 'audit'))
     : NAV.filter(([k]) => k !== 'audit');
 
   const critical = page === 'anomalies'

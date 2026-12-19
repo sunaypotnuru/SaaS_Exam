@@ -170,6 +170,8 @@ export default function PlatformAdminApp() {
 
   // Billing / Audit / Health / Support View / Entitlement Catalog
   const [billing, setBilling] = useState(null);
+  const [invoices, setInvoices] = useState([]);
+  const [metrics, setMetrics] = useState(null);
   const [auditRows, setAuditRows] = useState([]);
   const [health, setHealth] = useState(null);
   const [platAdmins, setPlatAdmins] = useState([]);
@@ -245,7 +247,9 @@ export default function PlatformAdminApp() {
       }).catch((e) => flash(e.message, 'err'));
     } else if (tab === 'billing') {
       platformApi.billingSummary().then(setBilling).catch((e) => flash(e.message, 'err'));
+      if (selectedTid) platformApi.listInvoices(selectedTid).then((r) => setInvoices(r?.invoices || [])).catch(() => setInvoices([]));
     } else if (tab === 'health') {
+      platformApi.metrics().then(setMetrics).catch(() => setMetrics(null));
       Promise.all([platformApi.health(), platformApi.audit(200), platformApi.listPlatformAdmins()])
         .then(([h, a, pa]) => {
           setHealth(h);
@@ -315,7 +319,11 @@ export default function PlatformAdminApp() {
     try {
       const saved = await platformApi.updateBranding(selectedTid, brand);
       setBrand((prev) => ({ ...prev, ...saved }));
-      flash('Branding & login background saved (locked for college admins).');
+      flash(
+        saved?.staged_notice
+          ? `Saved! ${saved.staged_notice}`
+          : 'Branding & login background saved (locked for college admins).'
+      );
     } catch (ex) {
       flash(ex.message, 'err');
     }
@@ -667,6 +675,66 @@ export default function PlatformAdminApp() {
                 </table>
               </>
             ) : <div style={{ color: '#64748b' }}>Loading billing summary…</div>}
+            {selectedTid && (
+              <div style={{ marginTop: 22, paddingTop: 18, borderTop: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <h3 style={{ margin: 0, fontSize: '0.96rem' }}>GST Invoices — {activeTenant?.display_name || selectedTid}</h3>
+                  <button
+                    type="button"
+                    style={btnPrimary}
+                    onClick={async () => {
+                      try {
+                        await platformApi.createInvoice(selectedTid, { semester_code: activeTenant?.active_semester_code });
+                        const r = await platformApi.listInvoices(selectedTid);
+                        setInvoices(r?.invoices || []);
+                        flash('Draft GST invoice generated.');
+                      } catch (ex) { flash(ex.message, 'err'); }
+                    }}
+                  >
+                    + Generate Draft Invoice
+                  </button>
+                </div>
+                {invoices.length === 0 ? (
+                  <div style={{ color: '#64748b', fontSize: '0.84rem' }}>No invoices yet for this college.</div>
+                ) : (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                        <th style={thStyle}>Invoice #</th>
+                        <th style={thStyle}>Sem / FY</th>
+                        <th style={thStyle}>Status</th>
+                        <th style={thStyle}>Split</th>
+                        <th style={thStyle}>Total (₹)</th>
+                        <th style={thStyle}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices.map((inv) => (
+                        <tr key={inv.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={tdStyle}><code>{inv.invoice_number}</code></td>
+                          <td style={tdStyle}>{inv.semester_code} · {inv.financial_year}</td>
+                          <td style={tdStyle}><b>{inv.status}</b></td>
+                          <td style={tdStyle}>{Number(inv.cgst_paise || 0) > 0 ? 'CGST+SGST' : 'IGST'}</td>
+                          <td style={tdStyle}><b>₹{Number(inv.total_amount_inr || 0).toFixed(2)}</b></td>
+                          <td style={{ ...tdStyle, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button type="button" style={btnSm} onClick={() => platformApi.openInvoicePrint(inv.id).catch((e) => flash(e.message, 'err'))}>Print</button>
+                            {inv.status === 'DRAFT' && (
+                              <button type="button" style={btnSm} onClick={async () => { try { await platformApi.issueInvoice(inv.id); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice issued.'); } catch (ex) { flash(ex.message, 'err'); } }}>Issue</button>
+                            )}
+                            {inv.status === 'ISSUED' && (
+                              <button type="button" style={btnSm} onClick={async () => { const ref = window.prompt('Payment reference (UTR / NEFT / Cheque):', '') || ''; try { await platformApi.markInvoicePaid(inv.id, { payment_reference: ref }); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice marked paid.'); } catch (ex) { flash(ex.message, 'err'); } }}>Mark Paid</button>
+                            )}
+                            {inv.status !== 'VOID' && (
+                              <button type="button" style={btnSm} onClick={async () => { const reason = window.prompt('Reason for voiding invoice:'); if (!reason) return; try { await platformApi.voidInvoice(inv.id, { void_reason: reason }); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice voided.'); } catch (ex) { flash(ex.message, 'err'); } }}>Void</button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
           </section>
         )}
 
@@ -725,6 +793,17 @@ export default function PlatformAdminApp() {
 
         {tab === 'health' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {metrics && (
+              <section style={cardStyle}>
+                <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Live Platform Metrics (Zero PII)</h2>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                  <div style={statBox}><span>HTTP Requests</span><b>{metrics.http?.requests_total ?? 0}</b></div>
+                  <div style={statBox}><span>Avg / Max Latency</span><b>{metrics.http?.latency_ms_avg ?? 0} / {metrics.http?.latency_ms_max ?? 0} ms</b></div>
+                  <div style={statBox}><span>Active WebSockets</span><b>{metrics.websockets?.total_ws ?? 0}</b></div>
+                  <div style={statBox}><span>Dropped Events</span><b>{metrics.dropped_events ?? 0}</b></div>
+                </div>
+              </section>
+            )}
             <section style={cardStyle}>
               <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Platform SUPER_ADMIN Accounts ({platAdmins.length})</h2>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', marginBottom: 12 }}>
@@ -834,3 +913,4 @@ const labelStyle = { display: 'block', marginBottom: 10, fontSize: '0.8rem', fon
 const thStyle = { padding: '8px 6px', fontWeight: 600 };
 const tdStyle = { padding: '9px 6px', verticalAlign: 'middle' };
 const statBox = { background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem', color: '#475569' };
+const btnSm = { border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', borderRadius: 6, padding: '3px 8px', fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer' };

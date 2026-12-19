@@ -460,6 +460,9 @@ function InstitutionSection() {
                 {enabledCount} / {catalog.length} enabled
               </span>
             </div>
+            <div style={{ fontSize: '.76rem', color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 12px', marginBottom: 10 }}>
+              <b>Runtime note:</b> Python 3 AI/ML libraries (NumPy, Pandas, Scikit-Learn, PyTorch, TensorFlow) share the Python 3 runtime with <code>coding_lab</code> (plus <code>gpu_cuda</code> for CUDA acceleration).
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
               {groups.map((grp) => (
                 <div key={grp} style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
@@ -488,6 +491,8 @@ function InstitutionSection() {
 function BillingSection() {
   const toast = useToast();
   const { data, loading, reload } = useAsync(() => facultyApi.billingLedger(), []);
+  const { data: invData } = useAsync(() => facultyApi.billingInvoices().catch(() => ({ invoices: [] })), []);
+  const invoices = invData?.invoices || [];
   const s = data || {};
   const entries = s.entries || [];
   const quota = s.seat_quota;
@@ -609,6 +614,31 @@ function BillingSection() {
               </div>
             )}
           </>
+        )}
+      </section>
+      <section className="f-card">
+        <div className="f-card-head"><h3><FileCheck2 size={18} /> Tax Invoices (Read-Only)</h3></div>
+        {invoices.length === 0 ? (
+          <Empty text="No invoices generated for your institution yet." />
+        ) : (
+          <div className="f-table-wrap">
+            <table className="f-table">
+              <thead><tr><th>Invoice #</th><th>FY / Semester</th><th>Status</th><th>Base (₹)</th><th>GST (₹)</th><th>Total (₹)</th><th /></tr></thead>
+              <tbody>
+                {invoices.map((inv) => (
+                  <tr key={inv.id}>
+                    <td className="mono"><b>{inv.invoice_number}</b></td>
+                    <td className="mono">{inv.financial_year} · {inv.semester_code}</td>
+                    <td><span className="f-tag">{inv.status}</span></td>
+                    <td>{Number(inv.base_amount_inr || 0).toFixed(2)}</td>
+                    <td>{Number(inv.gst_amount_inr || 0).toFixed(2)}</td>
+                    <td><b>{Number(inv.total_amount_inr || 0).toFixed(2)}</b></td>
+                    <td><button type="button" className="f-btn sm" onClick={() => facultyApi.openInvoicePrint(inv.id).catch((e) => toast(e.message, 'error'))}>Print / PDF</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>
