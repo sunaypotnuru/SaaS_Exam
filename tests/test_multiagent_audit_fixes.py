@@ -101,3 +101,15 @@ def test_updater_refuses_unsafe_filename():
         raise AssertionError("Expected ValueError for unsafe filename")
     except ValueError as exc:
         assert "unsafe" in str(exc).lower()
+
+
+def test_sql_engines_callers_pass_tenant_id():
+    svc = (ROOT / "backend" / "exam_service.py").read_text(encoding="utf-8")
+    main = (ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    assert 'sql_engines.program_env, dialect, slot["id"], cand["roll_number"], slot_tid' in svc
+    assert 'sql_engines.context(\n                dialect, slot["id"], cand["roll_number"], wdir, tenant_id=slot_tid' in svc
+    assert 'tenant_id=str(fresh_slot.get("tenant_id") or "")' in main
+    # Ensure cand_run_code keeps _program_env inside try/finally releasing tenant run
+    idx = main.index("def cand_run_code(")
+    chunk = main[idx : idx + 2000]
+    assert chunk.index("try:") < chunk.index("run_in_threadpool(_program_env, slot, fac_roll)")

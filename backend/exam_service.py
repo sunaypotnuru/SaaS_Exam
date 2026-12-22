@@ -8889,16 +8889,19 @@ th{{background:#f1f5f9;}}
         score = 0.0
         max_score = 0.0
         dialect = slot.get("sql_dialect", "mysql")
+        slot_tid = slot.get("tenant_id") or ""
         prog_env = (
             await _aio.to_thread(
-                sql_engines.program_env, dialect, slot["id"], cand["roll_number"]
+                sql_engines.program_env, dialect, slot["id"], cand["roll_number"], slot_tid
             )
             if self._sql_enabled(slot)
             else {}
         )
 
         def factory(wdir):
-            return sql_engines.context(dialect, slot["id"], cand["roll_number"], wdir)
+            return sql_engines.context(
+                dialect, slot["id"], cand["roll_number"], wdir, tenant_id=slot_tid
+            )
 
         selected_cases = []
         for tc in tests:

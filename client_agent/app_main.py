@@ -648,6 +648,8 @@ def download_and_apply_update(
                     break
                 read_bytes += len(chunk)
                 if read_bytes > max_installer_bytes:
+                    fh.close()
+                    tmp_dest.unlink(missing_ok=True)
                     raise ValueError("Installer download exceeded maximum permitted size")
                 fh.write(chunk)
                 h.update(chunk)

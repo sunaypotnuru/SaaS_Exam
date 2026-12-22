@@ -2904,6 +2904,7 @@ def student_sql_info(ctx: StudentCtx = Depends(student_auth)):
         fresh_slot.get("sql_dialect", "mysql"),
         fresh_slot["id"],
         fresh_cand["roll_number"],
+        tenant_id=str(fresh_slot.get("tenant_id") or ""),
     )
 
 
@@ -6763,8 +6764,8 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
             "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
         )
     fac_roll = f"FACULTY_{cand['roll_number']}"
-    env = await run_in_threadpool(_program_env, slot, fac_roll)
     try:
+        env = await run_in_threadpool(_program_env, slot, fac_roll)
         if service._sql_enabled(slot) and str(slot.get("sql_dialect") or "mysql").lower() == "sqlite":
             cand_sqlite = sandbox.workspace_dir(slot["id"], cand["roll_number"], tenant_id=eff_tid_crun) / "lab_workspace.sqlite"
             if cand_sqlite.is_file() and not cand_sqlite.is_symlink():
