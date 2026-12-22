@@ -192,7 +192,7 @@ function PlatformLogin({ onLogin }) {
           </button>
 
           <div className="ep-plat-card-foot">
-            <ShieldCheck size={15} style={{ color: '#2563eb', flexShrink: 0, marginTop: 1 }} />
+            <ShieldCheck size={15} style={{ color: '#34d399', flexShrink: 0, marginTop: 1 }} />
             <span>
               Restricted to authorized ExamProctor Founder accounts. Every login, configuration change, and Support View read is recorded in the immutable audit log.
             </span>
@@ -475,13 +475,13 @@ export default function PlatformAdminApp() {
     <div className="ep-plat-root">
       <header className="ep-plat-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ width: 38, height: 38, borderRadius: 10, background: 'linear-gradient(135deg,#2563eb,#0ea5e9)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px rgba(37,99,235,0.4)' }}>
-            <ShieldCheck size={22} color="#fff" />
+          <div style={{ width: 38, height: 38, borderRadius: 10, background: 'linear-gradient(135deg,#10b981,#0d9488)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px rgba(16,185,129,0.38)' }}>
+            <ShieldCheck size={22} color="#041310" strokeWidth={2.3} />
           </div>
           <div>
             <div style={{ fontWeight: 800, fontSize: '1.06rem', display: 'flex', alignItems: 'center', gap: 8, letterSpacing: '-0.015em' }}>
               ExamProctor
-              <span style={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '2px 7px', borderRadius: 999, background: 'rgba(96,165,250,0.18)', color: '#93c5fd', border: '1px solid rgba(96,165,250,0.35)' }}>
+              <span style={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '2px 7px', borderRadius: 999, background: 'rgba(245,158,11,0.16)', color: '#fcd34d', border: '1px solid rgba(245,158,11,0.4)' }}>
                 Founder Console
               </span>
             </div>
@@ -516,9 +516,9 @@ export default function PlatformAdminApp() {
             style={{
               padding: '13px 16px',
               border: 'none',
-              borderBottom: tab === id ? '2.5px solid #2563eb' : '2.5px solid transparent',
+              borderBottom: tab === id ? '2.5px solid #0d9488' : '2.5px solid transparent',
               background: 'transparent',
-              color: tab === id ? '#1d4ed8' : '#475569',
+              color: tab === id ? '#0f766e' : '#475569',
               fontWeight: tab === id ? 700 : 600,
               fontSize: '0.86rem',
               cursor: 'pointer',
