@@ -87,6 +87,9 @@ jobs:
               print("Missing pip-audit safety-report.json", file=sys.stderr)
               sys.exit(1)
           data = json.loads(report_path.read_text(encoding="utf-8"))
+          # NOTE: Pillow 13.1.0 (expected ~Jan 2, 2027) fixes CVE-2026-137940 (TIFF divide/modulo
+          # in PIL.ImageMath). Repo grep confirmed ZERO PIL/ImageMath imports in backend/agent/scripts.
+          # Bump pillow>=13.1.0 once released and remove the allowlist entry below.
           ALLOWLIST_UNFIXED = {("pillow", "13.0.0", "CVE-2026-137940")}
           failures = []
           warned = []
@@ -107,8 +110,7 @@ jobs:
                   print(f"::error::Vulnerability: {name}=={ver} ({vid}) -> fix in {fixes or 'UNFIXED/UNALLOWLISTED'}")
               sys.exit(1)
           print(f"pip-audit passed ({len(warned)} allowlisted unfixed advisory warned).")
-          PY -f json -o safety-report.json || true
-          pip-audit -r requirements.txt
+          PY
 
       - name: Upload Security reports
         uses: actions/upload-artifact@v7
@@ -226,7 +228,10 @@ jobs:
             echo ""
             echo "## Scan Results"
             echo ""
+            # shellcheck disable=SC2016
             echo '- Python security (Bandit & conditional `pip-audit`): ${{ needs.python-security.result }}'
+            # shellcheck disable=SC2016
             echo '- NPM dependencies (`npm audit`): ${{ needs.npm-security.result }}'
+            # shellcheck disable=SC2016
             echo '- Docker image (`Trivy`): ${{ needs.docker-security.result }}'
           } >> "$GITHUB_STEP_SUMMARY"

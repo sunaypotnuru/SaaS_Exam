@@ -51,3 +51,9 @@ MULTI_TENANT_AUDIT_REPORT.md
 MULTITENANT_*.md
 POST_EXAM_INTEGRATION_REPORT.md
 FINAL_PRE_CUTOVER_AUDIT_REPORT.md
+coverage_html/
+.coverage
+.coverage.*
+test-results/
+playwright-report/
+

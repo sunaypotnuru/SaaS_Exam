@@ -71,9 +71,11 @@ jobs:
             MATRIX='["ubuntu-latest"]'
           fi
 
-          echo "run_cross_os=$RUN_CROSS_OS" >> "$GITHUB_OUTPUT"
-          echo "run_agent_builds=$RUN_AGENTS" >> "$GITHUB_OUTPUT"
-          echo "test_os_matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          {
+            echo "run_cross_os=$RUN_CROSS_OS"
+            echo "run_agent_builds=$RUN_AGENTS"
+            echo "test_os_matrix=$MATRIX"
+          } >> "$GITHUB_OUTPUT"
           echo "CI/CD scope active: cross_os=$RUN_CROSS_OS, agent_builds=$RUN_AGENTS, matrix=$MATRIX"
 
   # =============================================================================
@@ -316,6 +318,7 @@ jobs:
 
       - name: Run comprehensive pytest suite (Windows)
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           python -m pytest tests/ `
             --ignore=tests/test_docker_comprehensive.py `
@@ -947,16 +950,18 @@ jobs:
     steps:
       - name: Compile Pipeline Status
         run: |
-          echo "# CI/CD Pipeline Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Job | Result |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Detect Scope | ${{ needs.detect-changes.result }} (cross_os=${{ needs.detect-changes.outputs.run_cross_os }}, agents=${{ needs.detect-changes.outputs.run_agent_builds }}) |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Frontend Build & Test | ${{ needs.frontend-build-test.result }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Backend Matrix Tests | ${{ needs.backend-matrix-test.result }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Docker Build & Verification | ${{ needs.docker-build-verify.result }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Release Asset Packaging | ${{ needs.package-release-assets.result }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "# CI/CD Pipeline Summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| Detect Scope | ${{ needs.detect-changes.result }} (cross_os=${{ needs.detect-changes.outputs.run_cross_os }}, agents=${{ needs.detect-changes.outputs.run_agent_builds }}) |"
+            echo "| Frontend Build & Test | ${{ needs.frontend-build-test.result }} |"
+            echo "| Backend Matrix Tests | ${{ needs.backend-matrix-test.result }} |"
+            echo "| Docker Build & Verification | ${{ needs.docker-build-verify.result }} |"
+            echo "| Release Asset Packaging | ${{ needs.package-release-assets.result }} |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
           PKG_OK="false"
           if [ "${{ needs.package-release-assets.result }}" = "success" ] || \
@@ -966,7 +971,7 @@ jobs:
 
           if [ "${{ needs.frontend-build-test.result }}" != "success" ] || \
              [ "${{ needs.backend-matrix-test.result }}" != "success" ] || \
-             ( [ "${{ needs.docker-build-verify.result }}" != "success" ] && [ "${{ needs.docker-build-verify.result }}" != "skipped" ] ) || \
+             { [ "${{ needs.docker-build-verify.result }}" != "success" ] && [ "${{ needs.docker-build-verify.result }}" != "skipped" ]; } || \
              [ "$PKG_OK" != "true" ]; then
             echo "One or more critical pipeline jobs failed." >> "$GITHUB_STEP_SUMMARY"
             exit 1
