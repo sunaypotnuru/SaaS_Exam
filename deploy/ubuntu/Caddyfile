@@ -1,12 +1,12 @@
 # ExamProctor Multi-Tenant Production Reverse Proxy (Caddy 2)
-# Requires Caddy built with your DNS provider plugin for wildcard TLS (*.examproctor.in),
+# Requires Caddy built with your DNS provider plugin for wildcard TLS (*.<your-domain>),
 # or replace with HTTP-01 / corporate CA certificate on LAN/staging.
 
 {
-	email {$ACME_EMAIL:ops@examproctor.in}
+	email {$ACME_EMAIL:ops@example.com}
 }
 
-*.{$BASE_DOMAIN:examproctor.in} {
+*.{$BASE_DOMAIN:10.0.11.155.sslip.io} {
 	# Uncomment and configure DNS-01 provider module for automatic wildcard TLS:
 	# tls {
 	#     dns cloudflare {env.CLOUDFLARE_API_TOKEN}

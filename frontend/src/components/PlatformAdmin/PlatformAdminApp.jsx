@@ -79,7 +79,7 @@ function PlatformLogin({ onLogin }) {
         )}
         <label style={{ display: 'block', marginBottom: 14, fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
           Founder Email
-          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={inputStyle} placeholder="founder@examproctor.in" />
+          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={inputStyle} placeholder="founder@example.com" />
         </label>
         <label style={{ display: 'block', marginBottom: 20, fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
           Password
@@ -493,7 +493,7 @@ export default function PlatformAdminApp() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
               <form style={cardStyle} onSubmit={handleCreateTenant}>
                 <h3 style={{ margin: '0 0 12px', fontSize: '0.98rem' }}><Plus size={15} /> Provision New College</h3>
-                <label style={labelStyle}>Subdomain Slug <input required value={newTenant.slug} onChange={(e) => setNewTenant({ ...newTenant, slug: e.target.value.toLowerCase() })} style={inputStyle} placeholder="collegea" /></label>
+                <label style={labelStyle}>Subdomain Slug <input required value={newTenant.slug} onChange={(e) => setNewTenant({ ...newTenant, slug: e.target.value.toLowerCase() })} style={inputStyle} placeholder="uai" /></label>
                 <label style={labelStyle}>Display Name <input required value={newTenant.display_name} onChange={(e) => setNewTenant({ ...newTenant, display_name: e.target.value })} style={inputStyle} placeholder="College Alpha" /></label>
                 <label style={labelStyle}>Active Semester <input required value={newTenant.active_semester_code} onChange={(e) => setNewTenant({ ...newTenant, active_semester_code: e.target.value })} style={inputStyle} /></label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', margin: '10px 0 14px' }}>

@@ -273,7 +273,7 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
     # Check configured base domains first (plus automatic *.sslip.io wildcard in non-strict/dev mode)
     candidate_bases = list(ALLOWED_BASE_DOMAINS)
     if ".sslip.io" in hostname and hostname.endswith(".sslip.io"):
-        # Support `<sub_or_admin>.<ip>.sslip.io` dynamically (e.g. collegea.10.0.11.155.sslip.io)
+        # Support `<sub_or_admin>.<ip>.sslip.io` dynamically (e.g. uai.10.0.11.155.sslip.io)
         # Reject multi-level nested subdomains like `a.b.10.0.11.155.sslip.io` unconditionally
         parts = hostname.split(".")
         if len(parts) >= 7 and parts[-2:] == ["sslip", "io"] and all(p.isdigit() for p in parts[-6:-2]):

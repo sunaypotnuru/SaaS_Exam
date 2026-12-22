@@ -73,7 +73,6 @@ def _trusted_domain_patterns() -> List[str]:
         "::1",
         "10.0.11.155",
         "10.0.11.155.sslip.io",
-        "examproctor.in",
     ):
         if base not in pats:
             pats.append(base)

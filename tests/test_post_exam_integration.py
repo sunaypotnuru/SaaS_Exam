@@ -308,13 +308,13 @@ def test_desktop_host_rewrite_and_trusted_domain_allowlist(monkeypatch):
 
     monkeypatch.delenv("EXAMPROCTOR_ALLOW_ANY_SERVER", raising=False)
     assert app_main.is_trusted_server_url("http://10.0.11.155:8473") is True
-    assert app_main.is_trusted_server_url("http://collegea.10.0.11.155.sslip.io") is True
-    assert app_main.is_trusted_server_url("https://collegeb.examproctor.in") is True
+    assert app_main.is_trusted_server_url("http://uai.10.0.11.155.sslip.io") is True
+    assert app_main.is_trusted_server_url("https://collegeb.examproctor.in") is False
     assert app_main.is_trusted_server_url("http://10.0.11." + "154:8473") is False
     assert app_main.is_trusted_server_url("https://evil.example.com") is False
 
     bridge = web_shell._LocalhostTcpBridge.__new__(web_shell._LocalhostTcpBridge)
-    bridge._target_host = "collegea.10.0.11.155.sslip.io"
+    bridge._target_host = "uai.10.0.11.155.sslip.io"
     bridge._target_port = 80
     bridge.port = 55123
 
@@ -326,9 +326,9 @@ def test_desktop_host_rewrite_and_trusted_domain_allowlist(monkeypatch):
     )
     out, ws_up = bridge._rewrite_http_headers(raw)
     assert ws_up is False
-    assert b"Host: collegea.10.0.11.155.sslip.io\r\n" in out
-    assert b"Origin: http://collegea.10.0.11.155.sslip.io\r\n" in out
-    assert b"Referer: http://collegea.10.0.11.155.sslip.io/faculty\r\n" in out
+    assert b"Host: uai.10.0.11.155.sslip.io\r\n" in out
+    assert b"Origin: http://uai.10.0.11.155.sslip.io\r\n" in out
+    assert b"Referer: http://uai.10.0.11.155.sslip.io/faculty\r\n" in out
 
     ws_raw = (
         b"GET /ws/faculty HTTP/1.1\r\n"
@@ -338,7 +338,7 @@ def test_desktop_host_rewrite_and_trusted_domain_allowlist(monkeypatch):
     )
     ws_out, ws_flag = bridge._rewrite_http_headers(ws_raw)
     assert ws_flag is True
-    assert b"Host: collegea.10.0.11.155.sslip.io\r\n" in ws_out
+    assert b"Host: uai.10.0.11.155.sslip.io\r\n" in ws_out
 
 
 def test_backup_mcq_only_tenant_without_fs_dirs(tmp_path, monkeypatch):

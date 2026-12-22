@@ -28,14 +28,11 @@
 - **Firewall (UFW):** Allow only `22/tcp` (restricted SSH), `80/tcp`, and `443/tcp+udp`. Never expose `8000`, `3306`, or `5432` publicly.
 
 ## 4. Desktop / macOS Handoff Checklist (After macOS Team Merges)
-Apply the Desktop Handoff Spec from the Phase 1–6 implementation summary:
-- `client_agent/web_shell.py:323-471, 1084-1091` — rewrite HTTP `Host` header inside `_LocalhostTcpBridge` so HTTP LAN `*.sslip.io` testing routes to the right tenant subdomain (HTTPS prod bypasses the TCP bridge).
-- `client_agent/app_main.py:63, 93-107, 201-213, 486` — neutral empty `DEFAULT_SERVER_URL`, explicit scheme handling for `*.sslip.io` HTTP testing, and workspace/college selector.
-- `scripts/build_macos_installer.sh:24` — replace hardcoded university/IP defaults with empty/env-driven overrides.
+- Desktop/macOS `web_shell.py` (`_LocalhostTcpBridge` Host rewrite), `app_main.py` (neutral `DEFAULT_SERVER_URL` + `is_trusted_server_url()` allowlist), and `build_macos_installer.sh` are ALREADY integrated on `develop`. Pass `EXAMPROCTOR_DEFAULT_SERVER_URL` / `-DefaultServerUrl` at build time (e.g. `http://uai.10.0.11.155.sslip.io` for Universal AI University LAN testing, or empty `""` for multi-college distribution).
 
 ## 5. Post-Cutover Smoke Tests
 - `https://admin.<BASE_DOMAIN>` loads Founder Console (`PlatformAdminApp`).
-- `https://<collegea>.<BASE_DOMAIN>` and `https://<collegeb>.<BASE_DOMAIN>` load distinct logos, titles, themes, and login backgrounds.
+- `https://<uai>.<BASE_DOMAIN>` and `https://<collegeb>.<BASE_DOMAIN>` load distinct logos, titles, themes, and login backgrounds.
 - Unknown host (e.g. `https://unknown.<BASE_DOMAIN>`) returns `404`.
 - Verify `GET /api/health` returns minimal `{"status": "ok", "time": "..."}` and `GET /api/platform/health` returns full diagnostics only to platform `SUPER_ADMIN`.
 - Run one sandbox exam start/finish and verify `semester_billing_ledger` skips `is_sandbox=true` tenants.
