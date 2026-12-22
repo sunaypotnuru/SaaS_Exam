@@ -112,6 +112,11 @@ export function BrandingProvider({ children }) {
   }, [reloadBranding]);
 
   useEffect(() => {
+    const isPlatform = typeof window !== 'undefined' && (window.location.hostname || '').toLowerCase().startsWith('admin.');
+    if (isPlatform) {
+      document.title = 'ExamProctor — Founder & Super Admin Console';
+      return;
+    }
     const title = branding?.portal_title || DEFAULT_BRANDING.portal_title;
     document.title = title;
     const shortName = (branding?.short_name || '').trim();

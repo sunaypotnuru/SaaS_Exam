@@ -1,19 +1,45 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
+  ArrowRight,
   Building2,
+  CheckCircle2,
   CreditCard,
+  ExternalLink,
   Eye,
+  EyeOff,
+  Lock,
   LogOut,
+  Mail,
   Palette,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { facultyApi, platformApi, tokens } from '../../services/api';
 import TenantOnboardingEditor from './TenantOnboardingEditor';
+import '../../styles/platform.css';
+
+function getBaseDomain() {
+  if (typeof window === 'undefined') return '';
+  const host = (window.location.hostname || '').toLowerCase();
+  if (host.startsWith('admin.')) return host.slice(6);
+  return host;
+}
+
+function buildTenantUrl(slug, path = '') {
+  if (typeof window === 'undefined' || !slug || slug === 'default') return '';
+  const base = getBaseDomain();
+  if (!base) return '';
+  const proto = window.location.protocol || 'http:';
+  const port = window.location.port || '';
+  const cleanPort = !port || port === '80' || port === '443' ? '' : `:${port}`;
+  return `${proto}//${slug}.${base}${cleanPort}${path}`;
+}
 
 const STATUS_COLORS = {
   ACTIVE: { bg: '#dcfce7', color: '#166534' },
@@ -41,6 +67,7 @@ function readFileAsDataUrl(file, maxBytes = 2_800_000) {
 function PlatformLogin({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -62,33 +89,117 @@ function PlatformLogin({ onLogin }) {
     }
   };
 
+  const baseDomain = getBaseDomain();
+
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg,#0f172a,#1e3a8a)', padding: 24 }}>
-      <form onSubmit={submit} style={{ background: '#fff', borderRadius: 16, padding: 36, width: '100%', maxWidth: 420, boxShadow: '0 24px 60px rgba(0,0,0,0.35)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-          <ShieldCheck size={28} color="#1d4ed8" />
-          <h1 style={{ margin: 0, fontSize: '1.35rem', color: '#0f172a' }}>ExamProctor Platform</h1>
-        </div>
-        <p style={{ margin: '0 0 22px', color: '#64748b', fontSize: '0.88rem' }}>
-          Founder control plane · Multi-tenant governance, branding &amp; billing.
-        </p>
-        {err && (
-          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 8, padding: '10px 12px', fontSize: '0.84rem', marginBottom: 14 }}>
-            {err}
+    <div className="ep-plat-login">
+      <div className="ep-plat-login-grid" aria-hidden="true" />
+      <section className="ep-plat-login-art">
+        <div className="ep-plat-brand-row">
+          <div className="ep-plat-brand-icon">
+            <ShieldCheck size={30} strokeWidth={2.2} />
           </div>
-        )}
-        <label style={{ display: 'block', marginBottom: 14, fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
-          Founder Email
-          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={inputStyle} placeholder="founder@example.com" />
-        </label>
-        <label style={{ display: 'block', marginBottom: 20, fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
-          Password
-          <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} style={inputStyle} placeholder="••••••••" />
-        </label>
-        <button type="submit" disabled={busy} style={{ ...btnPrimary, width: '100%' }}>
-          {busy ? 'Signing in…' : 'Sign in to Platform Plane'}
-        </button>
-      </form>
+          <div>
+            <div className="ep-plat-brand-name">
+              ExamProctor
+              <span className="ep-plat-pill">Super Admin</span>
+            </div>
+            <div className="ep-plat-brand-sub">Multi-Tenant SaaS Control Plane</div>
+          </div>
+        </div>
+
+        <h1>ExamProctor Founder Console</h1>
+        <p>
+          Central command plane to onboard institutions, enforce locked branding,
+          license exam modules, inspect audited Support View telemetry, and manage
+          GST-compliant semester billing.
+        </p>
+
+        <ul className="ep-plat-features">
+          <li><CheckCircle2 size={18} className="ep-plat-check" /> Subdomain-isolated multi-tenant governance ({baseDomain ? `*.${baseDomain}` : 'wildcard DNS'})</li>
+          <li><CheckCircle2 size={18} className="ep-plat-check" /> 17 granular module entitlements &amp; hardware quota enforcement</li>
+          <li><CheckCircle2 size={18} className="ep-plat-check" /> Founder-locked branding, themes &amp; login experiences</li>
+          <li><CheckCircle2 size={18} className="ep-plat-check" /> Immutable billing ledger, GST invoices &amp; audited Support View</li>
+        </ul>
+
+        <div className="ep-plat-plane-chip">
+          <span className="ep-plat-dot" />
+          Platform Plane · Strictly Audited SUPER_ADMIN Access
+        </div>
+      </section>
+
+      <section className="ep-plat-login-right">
+        <form className="ep-plat-login-card" onSubmit={submit}>
+          <div className="ep-plat-card-head">
+            <h2>Sign in</h2>
+            <span className="ep-plat-role-tag">ExamProctor HQ</span>
+          </div>
+          <p className="ep-plat-card-sub">
+            ExamProctor — Founder &amp; Platform Super Admin Portal. Authenticate to manage all institutions.
+          </p>
+
+          {err && (
+            <div className="ep-plat-error" role="alert">
+              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{err}</span>
+            </div>
+          )}
+
+          <label className="ep-plat-field">
+            <span className="ep-plat-field-lbl">Super Admin Email</span>
+            <div className="ep-plat-input-wrap">
+              <span className="ep-plat-input-icon"><Mail size={16} /></span>
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                autoFocus
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="ep-plat-input"
+                placeholder="name@examproctor.org"
+              />
+            </div>
+          </label>
+
+          <label className="ep-plat-field">
+            <span className="ep-plat-field-lbl">Password</span>
+            <div className="ep-plat-input-wrap">
+              <span className="ep-plat-input-icon"><Lock size={16} /></span>
+              <input
+                type={showPw ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="ep-plat-input has-toggle"
+                placeholder="••••••••••••"
+              />
+              <button
+                type="button"
+                className="ep-plat-pw-toggle"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? 'Hide password' : 'Show password'}
+                title={showPw ? 'Hide password' : 'Show password'}
+              >
+                {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </label>
+
+          <button type="submit" disabled={busy} className="ep-plat-submit">
+            {busy ? 'Authenticating…' : <>Sign in to ExamProctor <ArrowRight size={17} /></>}
+          </button>
+
+          <div className="ep-plat-card-foot">
+            <ShieldCheck size={15} style={{ color: '#2563eb', flexShrink: 0, marginTop: 1 }} />
+            <span>
+              Restricted to authorized ExamProctor Founder accounts. Every login, configuration change, and Support View read is recorded in the immutable audit log.
+            </span>
+          </div>
+        </form>
+        <div className="ep-plat-powered">ExamProctor Multi-Tenant SaaS Platform</div>
+      </section>
     </div>
   );
 }
@@ -181,6 +292,10 @@ export default function PlatformAdminApp() {
   const [entCatalog, setEntCatalog] = useState([]);
   const [entPresets, setEntPresets] = useState({});
   const [editorMode, setEditorMode] = useState(null);
+
+  useEffect(() => {
+    document.title = 'ExamProctor — Founder & Super Admin Console';
+  }, []);
 
   const flash = (text, type = 'ok') => {
     setMsg({ type, text });
@@ -351,23 +466,40 @@ export default function PlatformAdminApp() {
     { id: 'health', label: 'Health & Audit', icon: Activity },
   ];
 
+  const activeCount = tenants.filter((t) => (t.effective_status || t.status) === 'ACTIVE').length;
+  const sandboxCount = tenants.filter((t) => t.is_sandbox).length;
+  const totalModules = entCatalog.length || 17;
+  const activeTenantUrl = activeTenant ? buildTenantUrl(activeTenant.slug) : '';
+
   return (
-    <div style={{ minHeight: '100vh', background: '#f1f5f9', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#0f172a' }}>
-      <header style={{ background: '#0f172a', color: '#fff', padding: '14px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <ShieldCheck size={24} color="#60a5fa" />
+    <div className="ep-plat-root">
+      <header className="ep-plat-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ width: 38, height: 38, borderRadius: 10, background: 'linear-gradient(135deg,#2563eb,#0ea5e9)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px rgba(37,99,235,0.4)' }}>
+            <ShieldCheck size={22} color="#fff" />
+          </div>
           <div>
-            <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>ExamProctor Founder Console</div>
-            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{user.email} · Platform Plane (SUPER_ADMIN)</div>
+            <div style={{ fontWeight: 800, fontSize: '1.06rem', display: 'flex', alignItems: 'center', gap: 8, letterSpacing: '-0.015em' }}>
+              ExamProctor
+              <span style={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '2px 7px', borderRadius: 999, background: 'rgba(96,165,250,0.18)', color: '#93c5fd', border: '1px solid rgba(96,165,250,0.35)' }}>
+                Founder Console
+              </span>
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{user.email} · SUPER_ADMIN · Platform Plane</div>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {tenants.length > 0 && (
-            <select value={selectedTid} onChange={(e) => setSelectedTid(e.target.value)} style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #334155', background: '#1e293b', color: '#fff', fontSize: '0.82rem' }}>
+            <select value={selectedTid} onChange={(e) => setSelectedTid(e.target.value)} style={{ padding: '7px 11px', borderRadius: 9, border: '1px solid #334155', background: '#1e293b', color: '#fff', fontSize: '0.82rem', fontWeight: 600 }}>
               {tenants.map((t) => (
-                <option key={t.id} value={t.id}>{t.display_name} ({t.slug})</option>
+                <option key={t.id} value={t.id}>{t.display_name || t.slug} ({t.slug})</option>
               ))}
             </select>
+          )}
+          {activeTenantUrl && (
+            <a href={activeTenantUrl} target="_blank" rel="noreferrer" style={{ ...btnGhost, background: 'rgba(37,99,235,0.2)', color: '#bfdbfe', borderColor: 'rgba(96,165,250,0.4)', textDecoration: 'none' }}>
+              <ExternalLink size={13} /> Open Portal
+            </a>
           )}
           <button type="button" onClick={() => { tokens.setFaculty(null); setUser(null); }} style={{ ...btnGhost, background: '#1e293b', color: '#f8fafc', borderColor: '#334155' }}>
             <LogOut size={14} /> Sign Out
@@ -375,24 +507,25 @@ export default function PlatformAdminApp() {
         </div>
       </header>
 
-      <nav style={{ background: '#fff', borderBottom: '1px solid #e2e8f0', padding: '0 24px', display: 'flex', gap: 4, overflowX: 'auto' }}>
+      <nav className="ep-plat-nav">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             style={{
-              padding: '12px 16px',
+              padding: '13px 16px',
               border: 'none',
-              borderBottom: tab === id ? '2px solid #1d4ed8' : '2px solid transparent',
+              borderBottom: tab === id ? '2.5px solid #2563eb' : '2.5px solid transparent',
               background: 'transparent',
               color: tab === id ? '#1d4ed8' : '#475569',
-              fontWeight: 600,
+              fontWeight: tab === id ? 700 : 600,
               fontSize: '0.86rem',
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
+              gap: 7,
+              whiteSpace: 'nowrap',
             }}
           >
             <Icon size={15} /> {label}
@@ -400,12 +533,44 @@ export default function PlatformAdminApp() {
         ))}
       </nav>
 
-      <main style={{ maxWidth: 1200, margin: '0 auto', padding: 24 }}>
+      <main style={{ maxWidth: 1280, margin: '0 auto', padding: '22px 24px 36px' }}>
         {msg.text && (
-          <div style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 8, background: msg.type === 'err' ? '#fef2f2' : '#f0fdf4', color: msg.type === 'err' ? '#991b1b' : '#166534', border: `1px solid ${msg.type === 'err' ? '#fecaca' : '#bbf7d0'}`, fontSize: '0.86rem' }}>
+          <div style={{ marginBottom: 16, padding: '11px 14px', borderRadius: 10, background: msg.type === 'err' ? '#fef2f2' : '#f0fdf4', color: msg.type === 'err' ? '#991b1b' : '#166534', border: `1px solid ${msg.type === 'err' ? '#fecaca' : '#bbf7d0'}`, fontSize: '0.86rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+            {msg.type === 'err' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
             {msg.text}
           </div>
         )}
+
+        <div className="ep-plat-kpi-grid">
+          <div className="ep-plat-kpi">
+            <div>
+              <div className="ep-plat-kpi-lbl">Total Institutions</div>
+              <div className="ep-plat-kpi-val">{tenants.length}</div>
+            </div>
+            <div className="ep-plat-kpi-icon" style={{ background: '#eff6ff', color: '#2563eb' }}><Building2 size={20} /></div>
+          </div>
+          <div className="ep-plat-kpi">
+            <div>
+              <div className="ep-plat-kpi-lbl">Active Tenants</div>
+              <div className="ep-plat-kpi-val" style={{ color: '#15803d' }}>{activeCount}</div>
+            </div>
+            <div className="ep-plat-kpi-icon" style={{ background: '#f0fdf4', color: '#16a34a' }}><CheckCircle2 size={20} /></div>
+          </div>
+          <div className="ep-plat-kpi">
+            <div>
+              <div className="ep-plat-kpi-lbl">Sandbox / Demo</div>
+              <div className="ep-plat-kpi-val" style={{ color: '#475569' }}>{sandboxCount}</div>
+            </div>
+            <div className="ep-plat-kpi-icon" style={{ background: '#f1f5f9', color: '#475569' }}><Sparkles size={20} /></div>
+          </div>
+          <div className="ep-plat-kpi">
+            <div>
+              <div className="ep-plat-kpi-lbl">Module Catalog</div>
+              <div className="ep-plat-kpi-val" style={{ color: '#1d4ed8' }}>{totalModules}</div>
+            </div>
+            <div className="ep-plat-kpi-icon" style={{ background: '#eef2ff', color: '#4f46e5' }}><ShieldCheck size={20} /></div>
+          </div>
+        </div>
 
         {tab === 'tenants' && (
           <div>
@@ -443,51 +608,74 @@ export default function PlatformAdminApp() {
                 }}
               />
             )}
-          <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 20 }}>
+          <div className="ep-plat-main-grid">
             <section style={cardStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Registered Institutions ({tenants.length})</h2>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>Registered Institutions ({tenants.length})</h2>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button type="button" style={btnPrimary} onClick={() => setEditorMode('create')}><Plus size={13} /> Onboard College</button>
                   {activeTenant && <button type="button" style={btnGhost} onClick={() => setEditorMode('edit')}>Edit Profile &amp; Modules</button>}
                   <button type="button" style={btnGhost} onClick={loadTenants}><RefreshCw size={13} /> Refresh</button>
                 </div>
               </div>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
-                    <th style={thStyle}>Institution</th>
-                    <th style={thStyle}>Subdomain</th>
-                    <th style={thStyle}>Modules</th>
-                    <th style={thStyle}>Rate</th>
-                    <th style={thStyle}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tenants.map((t) => {
-                    const st = STATUS_COLORS[t.effective_status || t.status] || STATUS_COLORS.ACTIVE;
-                    const ent = t.entitlements || {};
-                    const modOn = entCatalog.length ? entCatalog.filter((m) => ent[m.key] !== false).length : Object.values(ent).filter(Boolean).length;
-                    return (
-                      <tr key={t.id} style={{ borderBottom: '1px solid #f1f5f9', background: t.id === selectedTid ? '#eff6ff' : 'transparent', cursor: 'pointer' }} onClick={() => setSelectedTid(t.id)}>
-                        <td style={tdStyle}>
-                          <b>{t.display_name}</b>
-                          {t.is_sandbox ? <span style={{ marginLeft: 6, fontSize: '0.68rem', background: '#e2e8f0', padding: '1px 6px', borderRadius: 4 }}>SANDBOX</span> : null}
-                          {t.contract_expired ? <span style={{ marginLeft: 6, fontSize: '0.68rem', background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: 4 }}>EXPIRED→RO</span> : null}
-                        </td>
-                        <td style={tdStyle}><code>{t.slug}</code></td>
-                        <td style={tdStyle}>{modOn}/{entCatalog.length || 17}</td>
-                        <td style={tdStyle}>₹{((t.unit_price_paise ?? 10000) / 100).toFixed(0)} + {((t.gst_rate_bps ?? 1800) / 100).toFixed(0)}%</td>
-                        <td style={tdStyle}>
-                          <select value={t.status} onClick={(e) => e.stopPropagation()} onChange={(e) => handleStatusChange(t.id, e.target.value)} style={{ background: st.bg, color: st.color, border: 'none', borderRadius: 6, padding: '3px 8px', fontWeight: 700, fontSize: '0.76rem' }}>
-                            {['ACTIVE', 'GRACE', 'READ_ONLY', 'SUSPENDED'].map((s) => <option key={s} value={s}>{s}</option>)}
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                  <thead>
+                    <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      <th style={thStyle}>Institution</th>
+                      <th style={thStyle}>Portal Links (Port 80)</th>
+                      <th style={thStyle}>Modules</th>
+                      <th style={thStyle}>Rate</th>
+                      <th style={thStyle}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tenants.map((t) => {
+                      const st = STATUS_COLORS[t.effective_status || t.status] || STATUS_COLORS.ACTIVE;
+                      const ent = t.entitlements || {};
+                      const modOn = entCatalog.length ? entCatalog.filter((m) => ent[m.key] !== false).length : Object.values(ent).filter(Boolean).length;
+                      const pct = Math.round((modOn / Math.max(1, totalModules)) * 100);
+                      const stuUrl = buildTenantUrl(t.slug);
+                      const facUrl = buildTenantUrl(t.slug, '/faculty');
+                      return (
+                        <tr key={t.id} style={{ borderBottom: '1px solid #f1f5f9', background: t.id === selectedTid ? '#eff6ff' : 'transparent', cursor: 'pointer' }} onClick={() => setSelectedTid(t.id)}>
+                          <td style={tdStyle}>
+                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{t.display_name || '(Default Fallback)'}</div>
+                            <div style={{ marginTop: 2, display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <code style={{ fontSize: '0.72rem', color: '#475569', background: '#f1f5f9', padding: '1px 5px', borderRadius: 4 }}>{t.slug}</code>
+                              {t.is_sandbox ? <span style={{ fontSize: '0.65rem', fontWeight: 700, background: '#e2e8f0', color: '#334155', padding: '1px 6px', borderRadius: 4 }}>SANDBOX</span> : null}
+                              {t.contract_expired ? <span style={{ fontSize: '0.65rem', fontWeight: 700, background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: 4 }}>EXPIRED→RO</span> : null}
+                            </div>
+                          </td>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
+                            {stuUrl ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <a href={stuUrl} target="_blank" rel="noreferrer" className="ep-plat-link">Student <ExternalLink size={11} /></a>
+                                <a href={facUrl} target="_blank" rel="noreferrer" className="ep-plat-link" style={{ color: '#475569' }}>Admin / Faculty <ExternalLink size={11} /></a>
+                              </div>
+                            ) : <span style={{ color: '#94a3b8', fontSize: '0.74rem' }}>Internal fallback</span>}
+                          </td>
+                          <td style={tdStyle}>
+                            <div style={{ fontWeight: 700, fontSize: '0.78rem' }}>{modOn}/{totalModules}</div>
+                            <div style={{ width: 64, height: 5, borderRadius: 99, background: '#e2e8f0', marginTop: 4, overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: pct === 100 ? '#16a34a' : '#2563eb' }} />
+                            </div>
+                          </td>
+                          <td style={tdStyle}>
+                            <div style={{ fontWeight: 600 }}>₹{((t.unit_price_paise ?? 10000) / 100).toFixed(0)}</div>
+                            <div style={{ fontSize: '0.7rem', color: '#64748b' }}>+ {((t.gst_rate_bps ?? 1800) / 100).toFixed(0)}% GST</div>
+                          </td>
+                          <td style={tdStyle}>
+                            <select value={t.status} onClick={(e) => e.stopPropagation()} onChange={(e) => handleStatusChange(t.id, e.target.value)} style={{ background: st.bg, color: st.color, border: 'none', borderRadius: 999, padding: '4px 10px', fontWeight: 700, fontSize: '0.74rem', cursor: 'pointer' }}>
+                              {['ACTIVE', 'GRACE', 'READ_ONLY', 'SUSPENDED'].map((s) => <option key={s} value={s}>{s}</option>)}
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </section>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
