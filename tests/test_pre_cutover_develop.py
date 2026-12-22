@@ -75,7 +75,7 @@ def test_split_health_endpoints_and_request_id_audit_propagation(client, fac):
 
     from database import repo
 
-    rows = repo.select("audit_log", {"action": "STUDENT_SAVED"}, order="timestamp.desc", limit=10)
+    rows = repo.select("audit_log", {"action": "STUDENT_SAVED"}, order=[("timestamp", True)], limit=10)
     assert any((r.get("details") or {}).get("request_id") == rid for r in rows), rows
 
 
@@ -132,7 +132,7 @@ def test_launch_slot_pdf_only_and_allow_file_create_warning(client, fac):
     assert r_pap.status_code == 200, r_pap.text
     r_launch = client.post(f"/api/faculty/slots/{sid}/launch", headers=fac)
     assert r_launch.status_code == 200, r_launch.text
-    warnings = r_launch.json().get("slot", {}).get("warnings") or []
+    warnings = r_launch.json().get("warnings") or (r_launch.json().get("slot") or {}).get("warnings") or []
     assert any("zero editable starter files" in w.lower() for w in warnings), r_launch.json()
 
 

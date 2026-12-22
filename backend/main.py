@@ -5858,8 +5858,11 @@ def update_slot(slot_id: str, req: SlotIn, user=Depends(faculty_editor)):
 def launch_slot(slot_id: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="launch_slot")
-    service.launch_slot(slot_id, user)
-    return _slot_detail(slot_id)
+    launched = service.launch_slot(slot_id, user)
+    out = _slot_detail(slot_id)
+    if isinstance(launched, dict) and launched.get("warnings"):
+        out["warnings"] = launched["warnings"]
+    return out
 
 
 @app.post("/api/faculty/slots/{slot_id}/complete")
