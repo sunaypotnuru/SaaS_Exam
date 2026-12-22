@@ -1976,10 +1976,30 @@ class ExamService:
                 empty = [
                     q["set_code"]
                     for q in sets
-                    if not (q.get("description") or "").strip() and not q.get("files")
+                    if not (q.get("description") or "").strip()
+                    and not q.get("files")
+                    and not (q.get("question_paper_pdf_b64") or "").strip()
                 ]
                 if empty:
                     raise ServiceError(409, f"Question paper missing for: {', '.join(empty)}")
+            launch_warnings: List[str] = []
+            if slot.get("exam_type") != "MCQ" and not slot.get("allow_file_create", True):
+                no_editable = [
+                    q["set_code"]
+                    for q in sets
+                    if not any(
+                        not bool(f.get("read_only")) and not bool(f.get("is_directory"))
+                        for f in (q.get("files") or [])
+                    )
+                ]
+                if no_editable:
+                    msg = (
+                        f"allow_file_create is disabled, and these sets have zero editable starter files: "
+                        f"{', '.join(no_editable)}. Students will not be able to create or edit files."
+                    )
+                    launch_warnings.append(msg)
+                    import logging as _log
+                    _log.getLogger("exam_service").warning("[LAUNCH WARNING] slot=%s %s", slot["id"], msg)
             now = utcnow()
             is_auto = bool(actor and actor.get("_auto_scheduled"))
             upd_fields: Dict[str, Any] = {"status": "LAUNCHED", "launched_at": now, "updated_at": now}
@@ -2013,7 +2033,11 @@ class ExamService:
             status="LAUNCHED",
             auto_launched=is_auto,
         )
-        return self.require_slot(slot["id"])
+        launched_slot = self.require_slot(slot["id"])
+        if launch_warnings:
+            launched_slot = dict(launched_slot)
+            launched_slot["warnings"] = launch_warnings
+        return launched_slot
 
     def process_scheduled_auto_launches(self) -> List[str]:
         """Automatically launch DRAFT slots whose scheduled_start timestamp has arrived."""

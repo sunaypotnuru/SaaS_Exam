@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown, Terminal, Image as ImageIcon } from 'lucide-react';
+import { Save, Plus, Trash2, Lock, FlaskConical, FilePlus, CheckCircle2, XCircle, Upload, FileText, Shuffle, RefreshCw, Layers, Crown, Terminal, Image as ImageIcon, Folder, FolderPlus, FolderOpen, ChevronRight, ChevronDown, Pencil, AlertTriangle } from 'lucide-react';
 import { SetBadge, Field, Empty, FacultyConfirmModal, Modal } from '../../common';
 import { executeWithConfirm } from '../../confirmHelper';
 import { useAsync, useToast } from '../../facultyUtils';
@@ -77,6 +77,28 @@ function PaperPdfFrame({ dataUri, title }) {
   return <CanvasPdfViewer src={blobUrl} title={title} theme="light" minHeight={220} />;
 }
 
+const RESERVED_WIN_NAMES = new Set(['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9']);
+
+function validateStarterPath(rawPath, isDir = false) {
+  const clean = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!clean) return { error: isDir ? 'Enter a folder name.' : 'Enter a file name.' };
+  if (clean.includes('..') || clean.includes('//')) return { error: 'Path cannot contain ".." or empty segments.' };
+  const parts = clean.split('/');
+  for (const seg of parts) {
+    if (!seg || seg === '.' || seg.endsWith('.') || seg.endsWith(' ')) {
+      return { error: `Invalid segment "${seg}" (trailing dots/spaces are not allowed).` };
+    }
+    const base = seg.split('.')[0].toUpperCase();
+    if (RESERVED_WIN_NAMES.has(base)) return { error: `"${seg}" is a reserved Windows device name.` };
+  }
+  if (!isDir) {
+    const fileName = parts[parts.length - 1];
+    if (!fileName.includes('.') || fileName.startsWith('.')) return { error: 'Starter file must include a valid file extension (e.g. main.py, solution.c).' };
+    if (/^Question_Paper_Set_/i.test(fileName)) return { error: 'Starter files cannot use the reserved Question_Paper_Set_* prefix.' };
+  }
+  return { clean };
+}
+
 function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit = true, onSaved, onReload, onDirtyChange }) {
   const toast = useToast();
   const [draft, setDraft] = useState(() => ({
@@ -88,13 +110,18 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
     files: (initialSet?.files || []).map((f) => ({ ...f })),
     test_cases: (initialSet?.test_cases || []).map((t) => ({ ...t })),
   }));
-  const [file, setFile] = useState(() => initialSet?.files?.[0]?.file_path || null);
+  const [file, setFile] = useState(() => initialSet?.files?.find((f) => !f.is_directory)?.file_path || null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dry, setDry] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFileName, setNewFileName] = useState('');
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [collapsedDirs, setCollapsedDirs] = useState(() => new Set());
+  const [uploadPrefix, setUploadPrefix] = useState('');
   const [termOpen, setTermOpen] = useState(false);
   const termRef = useRef(null);
 
@@ -105,38 +132,78 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
   };
   const updFile = (path, patch) => upd({ files: draft.files.map((f) => (f.file_path === path ? { ...f, ...patch } : f)) });
   const updTest = (i, patch) => upd({ test_cases: draft.test_cases.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
-  const addFile = () => {
-    setNewFileName('');
+  const addFile = (dirPrefix = '') => {
+    setNewFileName(dirPrefix ? `${dirPrefix}/` : '');
     setNewFileOpen(true);
   };
+  const addFolder = (dirPrefix = '') => {
+    setNewFolderName(dirPrefix ? `${dirPrefix}/` : '');
+    setNewFolderOpen(true);
+  };
   const confirmAddFile = () => {
-    const clean = (newFileName || '').trim();
-    if (!clean) {
-      toast('Enter a file name', 'warn');
-      return;
-    }
-    if (draft.files.some((f) => f.file_path === clean)) {
-      toast('File exists', 'error');
-      return;
-    }
+    const res = validateStarterPath(newFileName, false);
+    if (res.error) { toast(res.error, 'error'); return; }
+    const clean = res.clean;
+    if (/\.pdf$/i.test(clean)) { toast('Use "Upload Dataset / PDF Document" to add read-only PDF references.', 'warn'); return; }
+    const low = clean.toLowerCase();
+    if (draft.files.some((f) => f.file_path.toLowerCase() === low)) { toast('A file or folder with that path already exists.', 'error'); return; }
+    if (draft.files.some((f) => f.file_path.toLowerCase().startsWith(low + '/'))) { toast('Path collides with an existing folder.', 'error'); return; }
     upd({ files: [...draft.files, { file_path: clean, file_content: '', read_only: false }] });
     setFile(clean);
     setNewFileOpen(false);
   };
-  const removeFile = (p) => {
+  const confirmAddFolder = () => {
+    const res = validateStarterPath(newFolderName, true);
+    if (res.error) { toast(res.error, 'error'); return; }
+    const clean = res.clean;
+    const low = clean.toLowerCase();
+    if (draft.files.some((f) => f.file_path.toLowerCase() === low)) { toast('A file or folder with that path already exists.', 'error'); return; }
+    upd({ files: [...draft.files, { file_path: clean, file_content: '', read_only: false, is_directory: true }] });
+    setNewFolderOpen(false);
+  };
+  const confirmRename = () => {
+    if (!renameTarget) return;
+    const { from, to, isDir } = renameTarget;
+    const res = validateStarterPath(to, isDir);
+    if (res.error) { toast(res.error, 'error'); return; }
+    const clean = res.clean;
+    if (clean === from) { setRenameTarget(null); return; }
+    if (isDir && clean.toLowerCase().startsWith(from.toLowerCase() + '/')) {
+      toast('Cannot move a folder inside itself.', 'error'); return;
+    }
+    const low = clean.toLowerCase();
+    const collision = draft.files.some((f) => {
+      if (f.file_path === from || (isDir && f.file_path.startsWith(from + '/'))) return false;
+      return f.file_path.toLowerCase() === low || f.file_path.toLowerCase().startsWith(low + '/');
+    });
+    if (collision) { toast('Target path collides with an existing file or folder.', 'error'); return; }
+    const nextFiles = draft.files.map((f) => {
+      if (f.file_path === from) return { ...f, file_path: clean };
+      if (isDir && f.file_path.startsWith(from + '/')) return { ...f, file_path: `${clean}/${f.file_path.slice(from.length + 1)}` };
+      return f;
+    });
+    upd({ files: nextFiles });
+    if (file === from) setFile(clean);
+    else if (isDir && file && file.startsWith(from + '/')) setFile(`${clean}/${file.slice(from.length + 1)}`);
+    setRenameTarget(null);
+  };
+  const removeFile = (p, isDir = false) => {
     executeWithConfirm({
-      title: 'Remove Starter File',
-      message: `Are you sure you want to remove starter file "${p}" from this question set?`,
-      confirmText: 'Remove File',
+      title: isDir ? 'Remove Starter Folder' : 'Remove Starter File',
+      message: isDir
+        ? `Remove folder "${p}" and all nested starter files inside it?`
+        : `Are you sure you want to remove starter file "${p}" from this question set?`,
+      confirmText: isDir ? 'Remove Folder' : 'Remove File',
       storageKey: 'uai_skip_delete_paper_file',
       setConfirmModal,
       onConfirm: () => {
-        upd({ files: draft.files.filter((f) => f.file_path !== p) });
-        setFile(null);
+        const nextFiles = draft.files.filter((f) => f.file_path !== p && !(isDir && f.file_path.startsWith(p + '/')));
+        upd({ files: nextFiles });
+        if (file === p || (isDir && file && file.startsWith(p + '/'))) setFile(null);
       },
     });
   };
-  const handleUploadResource = (e) => {
+  const handleUploadResource = (e, dirPrefix = '') => {
     const uploadedFiles = Array.from(e.target.files || []);
     if (!uploadedFiles.length) return;
 
@@ -145,7 +212,14 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
 
     uploadedFiles.forEach((f) => {
       const reader = new FileReader();
-      const name = f.name;
+      const rawName = dirPrefix ? `${dirPrefix}/${f.name}` : f.name;
+      const vRes = validateStarterPath(rawName, false);
+      if (vRes.error) {
+        toast(`Skipped "${f.name}": ${vRes.error}`, 'error');
+        processed++;
+        return;
+      }
+      const name = vRes.clean;
       const ext = name.split('.').pop()?.toLowerCase() || '';
       const isBinary = ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'zip', 'gz', 'tar', 'xlsx', 'xls', 'parquet'].includes(ext);
       const isData = ['csv', 'tsv', 'json', 'txt', 'sql', 'dat', 'parquet', 'pdf', 'doc', 'docx', 'md'].includes(ext);
@@ -342,23 +416,96 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
           <div className="f-card-head">
             <h3>Starter files & Datasets</h3>
             {!frozen && !testsOnly && (
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button className="f-btn sm" onClick={addFile}><FilePlus size={14} /> Add file</button>
-                <label className="f-btn sm" style={{ cursor: 'pointer', margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Upload size={14} /> Upload Dataset / PDF Document
-                  <input type="file" multiple accept=".pdf,.doc,.docx,.csv,.tsv,.json,.txt,.sql,.dat,.png,.jpg,.jpeg,.zip" style={{ display: 'none' }} onChange={handleUploadResource} />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button type="button" className="f-btn sm" onClick={() => addFolder('')}><FolderPlus size={14} /> New folder</button>
+                <button type="button" className="f-btn sm" onClick={() => addFile('')}><FilePlus size={14} /> Add file</button>
+                <label className="f-btn sm" style={{ cursor: 'pointer', margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setUploadPrefix('')}>
+                  <Upload size={14} /> Upload Dataset / PDF
+                  <input type="file" multiple accept=".pdf,.doc,.docx,.csv,.tsv,.json,.txt,.sql,.dat,.png,.jpg,.jpeg,.zip,.py,.c,.cpp,.java,.html,.css,.js,.jsx,.tsx,.xlsx,.xls,.parquet,.gz,.tar,.bin" style={{ display: 'none' }} onChange={(e) => handleUploadResource(e, uploadPrefix)} />
                 </label>
               </div>
             )}
           </div>
-          <div className="f-code-view" style={{ height: 380 }}>
-            <div className="f-code-files">
-              {draft.files.map((f) => (
-                <button key={f.file_path} className={file === f.file_path ? 'on' : ''} onClick={() => setFile(f.file_path)}>
-                  <span className="mono">{f.file_path}</span>
-                  <small>{f.read_only ? 'read-only' : 'editable by student'}</small>
-                </button>
-              ))}
+          {slot.allow_file_create === false && !draft.files.some((f) => !f.read_only && !f.is_directory) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', marginBottom: 10, borderRadius: 6, background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', fontSize: '.82rem', fontWeight: 600 }}>
+              <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+              <span>Warning: File creation is disabled for students (allow_file_create=false), and this set has zero editable starter files. Add at least one editable starter file before launching!</span>
+            </div>
+          )}
+          <div className="f-code-view" style={{ height: 420 }}>
+            <div className="f-code-files" style={{ overflowY: 'auto', minWidth: 230 }}>
+              {(() => {
+                const root = { name: '', path: '', dirs: {}, files: [] };
+                (draft.files || []).forEach((item) => {
+                  const parts = String(item.file_path || '').split('/').filter(Boolean);
+                  if (!parts.length) return;
+                  if (item.is_directory) {
+                    let curNode = root;
+                    let acc = '';
+                    parts.forEach((seg) => {
+                      acc = acc ? `${acc}/${seg}` : seg;
+                      if (!curNode.dirs[seg]) curNode.dirs[seg] = { name: seg, path: acc, dirs: {}, files: [] };
+                      curNode = curNode.dirs[seg];
+                    });
+                  } else {
+                    let curNode = root;
+                    let acc = '';
+                    for (let i = 0; i < parts.length - 1; i += 1) {
+                      const seg = parts[i];
+                      acc = acc ? `${acc}/${seg}` : seg;
+                      if (!curNode.dirs[seg]) curNode.dirs[seg] = { name: seg, path: acc, dirs: {}, files: [] };
+                      curNode = curNode.dirs[seg];
+                    }
+                    curNode.files.push(item);
+                  }
+                });
+                const toggleDir = (dp) => setCollapsedDirs((prev) => {
+                  const n = new Set(prev);
+                  if (n.has(dp)) n.delete(dp); else n.add(dp);
+                  return n;
+                });
+                const renderNode = (node, depth = 0) => (
+                  <React.Fragment key={node.path || 'root'}>
+                    {Object.keys(node.dirs).sort().map((k) => {
+                      const dNode = node.dirs[k];
+                      const closed = collapsedDirs.has(dNode.path);
+                      return (
+                        <div key={`d:${dNode.path}`}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: `4px 6px 4px ${6 + depth * 12}px`, fontSize: '.8rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }} onClick={() => toggleDir(dNode.path)}>
+                            {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                            {closed ? <Folder size={13} color="#3b82f6" /> : <FolderOpen size={13} color="#2563eb" />}
+                            <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dNode.name}</span>
+                            {!frozen && !testsOnly && (
+                              <span style={{ display: 'inline-flex', gap: 2 }} onClick={(e) => e.stopPropagation()}>
+                                <button type="button" className="f-icon-btn" style={{ width: 20, height: 20 }} title="New file in folder" onClick={() => addFile(dNode.path)}><FilePlus size={11} /></button>
+                                <button type="button" className="f-icon-btn" style={{ width: 20, height: 20 }} title="New subfolder" onClick={() => addFolder(dNode.path)}><FolderPlus size={11} /></button>
+                                <button type="button" className="f-icon-btn" style={{ width: 20, height: 20 }} title="Rename folder" onClick={() => setRenameTarget({ from: dNode.path, to: dNode.path, isDir: true })}><Pencil size={11} /></button>
+                                <button type="button" className="f-icon-btn danger" style={{ width: 20, height: 20 }} title="Delete folder" onClick={() => removeFile(dNode.path, true)}><Trash2 size={11} /></button>
+                              </span>
+                            )}
+                          </div>
+                          {!closed && renderNode(dNode, depth + 1)}
+                        </div>
+                      );
+                    })}
+                    {node.files.sort((a, b) => a.file_path.localeCompare(b.file_path)).map((f) => {
+                      const base = f.file_path.split('/').pop();
+                      return (
+                        <div key={`f:${f.file_path}`} style={{ display: 'flex', alignItems: 'center', paddingLeft: `${depth * 12}px` }}>
+                          <button type="button" className={file === f.file_path ? 'on' : ''} style={{ flex: 1, minWidth: 0 }} onClick={() => setFile(f.file_path)}>
+                            <span className="mono" title={f.file_path}>{base}</span>
+                            <small>{f.read_only ? 'read-only' : 'editable by student'}</small>
+                          </button>
+                          {!frozen && !testsOnly && (
+                            <button type="button" className="f-icon-btn" style={{ width: 22, height: 22, marginRight: 2 }} title="Rename file" onClick={() => setRenameTarget({ from: f.file_path, to: f.file_path, isDir: false })}><Pencil size={11} /></button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
+                );
+                return draft.files.length ? renderNode(root, 0) : <div className="f-muted" style={{ padding: 12, fontSize: '.78rem' }}>No starter files yet.</div>;
+              })()}
             </div>
             <div className="f-code-editor">
               {cur ? (
@@ -466,14 +613,69 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
           }
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label style={{ fontSize: '13px', fontWeight: 600 }}>Starter file name</label>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Starter file path (nested folders allowed)</label>
             <input
               type="text"
               autoFocus
               value={newFileName}
               onChange={(e) => setNewFileName(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') confirmAddFile(); }}
-              placeholder="e.g. solution.py, Main.java, queries.sql"
+              placeholder="e.g. src/solution.py, Main.java, q1/index.html"
+              style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
+            />
+          </div>
+        </Modal>
+      )}
+      {newFolderOpen && (
+        <Modal
+          title="New Starter Folder"
+          onClose={() => setNewFolderOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setNewFolderOpen(false)}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={confirmAddFolder} disabled={!newFolderName.trim()}>
+                <FolderPlus size={14} /> Create Folder
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>Folder path</label>
+            <input
+              type="text"
+              autoFocus
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') confirmAddFolder(); }}
+              placeholder="e.g. src, q1/assets"
+              style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
+            />
+          </div>
+        </Modal>
+      )}
+      {renameTarget && (
+        <Modal
+          title={renameTarget.isDir ? 'Rename Starter Folder' : 'Rename Starter File'}
+          onClose={() => setRenameTarget(null)}
+          width={420}
+          footer={
+            <>
+              <button className="f-btn" onClick={() => setRenameTarget(null)}>Cancel</button>
+              <button className="f-btn f-btn-primary" onClick={confirmRename} disabled={!renameTarget.to.trim()}>
+                <Pencil size={14} /> Rename
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600 }}>New path</label>
+            <input
+              type="text"
+              autoFocus
+              value={renameTarget.to}
+              onChange={(e) => setRenameTarget({ ...renameTarget, to: e.target.value })}
+              onKeyDown={(e) => { if (e.key === 'Enter') confirmRename(); }}
               style={{ width: '100%', padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)' }}
             />
           </div>

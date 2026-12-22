@@ -281,6 +281,7 @@ export default function StudentView({
   const suggestAcceptUntilRef = useRef(0);
   const savePromiseRef = useRef(null);
   const saveRetryTimerRef = useRef(null);
+  const rejectedSaveRef = useRef(new Map());
   const workspaceMutationLockRef = useRef(false);
   const saveAllRef = useRef(null);
   const announcedRef = useRef({});
@@ -620,7 +621,12 @@ export default function StudentView({
     const rawPaths = all ? Object.keys(contentsRef.current) : dirtyPaths;
     const isNonEditable = (p) => isVirtualWorkspacePath(p) || customFolders.has(p) || readOnly.includes(p) || isBinary(p);
     const staleVirtual = dirtyPaths.filter(isNonEditable);
-    const paths = rawPaths.filter((p) => !isNonEditable(p));
+    const paths = rawPaths.filter((p) => {
+      if (isNonEditable(p)) return false;
+      const rejSnap = rejectedSaveRef.current.get(p);
+      if (rejSnap !== undefined && rejSnap === (contentsRef.current[p] ?? '')) return false;
+      return true;
+    });
     if (!paths.length && !staleVirtual.length) return true;
 
     const runSave = async () => {
@@ -654,12 +660,19 @@ export default function StudentView({
                     keystrokesRef.current = Math.max(0, keystrokesRef.current - oneKs);
                   }
                   savedMap.set(item.file_path, item.file_content);
+                  rejectedSaveRef.current.delete(item.file_path);
                 } catch (oneErr) {
                   lastPerFileErr = oneErr;
-                  if (oneErr?.status === 401) aborted = true;
+                  if (oneErr?.status === 401) {
+                    aborted = true;
+                  } else if (oneErr?.status === 400 || oneErr?.status === 403) {
+                    // Stop infinite autosave 400 retry storms (37k+ seen in exam logs) for unchanged invalid paths.
+                    rejectedSaveRef.current.set(item.file_path, item.file_content);
+                    staleVirtual.push(item.file_path);
+                  }
                 }
               }
-              if (savedMap.size === 0) throw (lastPerFileErr || batchErr);
+              if (savedMap.size === 0 && staleVirtual.length === 0) throw (lastPerFileErr || batchErr);
             } else {
               throw batchErr;
             }
