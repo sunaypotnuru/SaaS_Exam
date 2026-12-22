@@ -290,10 +290,11 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
     assert res["compensated"] is True
     assert res["affected"] >= 1
 
-    # Audit log row for College A carries College A's real tenant_id
-    audits = repo.select("audit_log", {"action": "SERVER_DOWNTIME_COMPENSATED"}, limit=20)
-    assert any(a.get("tenant_id") == ta["id"] for a in audits), audits
-    assert all(a.get("tenant_id") != tb["id"] for a in audits), audits
+    # Audit log row for College A carries College A's real tenant_id (and suspended College B has none)
+    audits_a = repo.select("audit_log", {"action": "SERVER_DOWNTIME_COMPENSATED", "tenant_id": ta["id"]}, limit=20)
+    audits_b = repo.select("audit_log", {"action": "SERVER_DOWNTIME_COMPENSATED", "tenant_id": tb["id"]}, limit=20)
+    assert audits_a, "Expected SERVER_DOWNTIME_COMPENSATED audit row for active tenant A"
+    assert not audits_b, audits_b
 
     # WS broadcast scoped to College A only
     ev_a = [p for p in published if p[0] == "candidate_changed" and p[1] == slot_a["id"]]
