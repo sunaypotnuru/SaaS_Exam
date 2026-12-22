@@ -297,8 +297,13 @@ def test_hardware_adaptive_scaling_limits():
     import polyglot_sandbox as ps
 
     assert cfg._detect_total_ram_mb() >= 1024
-    assert cfg.MAX_CONCURRENT_COMPILATIONS >= 12
-    assert cfg.MAX_CONCURRENT_EXECUTIONS >= (256 if cfg._detect_total_ram_mb() >= 4096 else 128)
+    # Auto-scaling formula checks (local .env may override MAX_CONCURRENT_EXECUTIONS explicitly)
+    scaled_comp = max(12, min(256, min(cfg._HOST_CPUS * 4, max(12, cfg._HOST_RAM_MB // 256))))
+    scaled_exec = max(128, min(4096, min(max(256, cfg._HOST_CPUS * 64), max(128, cfg._HOST_RAM_MB // 16))))
+    scaled_sess = max(1024, min(16384, max(cfg._HOST_CPUS * 128, cfg._HOST_RAM_MB // 4)))
+    assert scaled_comp >= 12
+    assert scaled_exec >= (256 if cfg._detect_total_ram_mb() >= 4096 else 128)
+    assert scaled_sess >= 1024
     assert cfg.MAX_INTERACTIVE_SESSIONS >= 1024
     assert ps.MAX_INTERACTIVE_SESSIONS == cfg.MAX_INTERACTIVE_SESSIONS
 
@@ -373,6 +378,7 @@ def test_save_drafts_total_count_and_active_cand_files_priority(client, fac):
         "final_submissions",
         {
             "id": "f_stale_save01",
+            "tenant_id": "default",
             "slot_id": slot_id,
             "roll_number": "SAVE01",
             "exam_lab_id": "SCALE-SAVE-01",

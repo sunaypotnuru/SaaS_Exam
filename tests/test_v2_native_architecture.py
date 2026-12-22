@@ -135,7 +135,8 @@ def test_recovery_coordinator_auto_rollback_on_stale_crash(tmp_path, coord_cls, 
 # ---------------------------------------------------------------------------
 # app_main.py URI / Launch Intent Parsing & Ticket Exchange
 # ---------------------------------------------------------------------------
-def test_app_main_parse_examproctor_uri_and_intents(tmp_path):
+def test_app_main_parse_examproctor_uri_and_intents(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXAMPROCTOR_ALLOWED_DOMAINS", "exam.example.edu")
     uri = "examproctor://launch?ticket=tok-123&server=https%3A%2F%2Fexam.example.edu"
     parsed = app_main.parse_examproctor_uri(uri)
     assert parsed.action == "launch"
@@ -170,7 +171,7 @@ def test_app_main_server_url_resolution_and_webengine_qt_paths(tmp_path, monkeyp
     monkeypatch.setattr(app_main, "_default_prefs_path", lambda: tmp_path / "missing_prefs.json")
     monkeypatch.setattr(app_main, "_load_installed_system_server_url", lambda: "")
     assert app_main.load_saved_server_url() == app_main.DEFAULT_SERVER_URL
-    assert app_main.DEFAULT_SERVER_URL == "http://10.0.11.155:8473"
+    assert app_main.DEFAULT_SERVER_URL == os.environ.get("EXAMPROCTOR_DEFAULT_SERVER_URL", "").strip()
 
     # Prefs JSON works without secrets when no system/build URL is installed
     prefs = tmp_path / "prefs.json"
@@ -210,12 +211,12 @@ def test_windows_service_uninstall_restore_cleans_checkpoint(tmp_path, monkeypat
     assert rc == 0
     assert not cp.exists()
 
-    # When NO active exam checkpoint exists, --uninstall-restore must NOT run heavy OS restore_all (prevents Explorer/taskbar freeze)
+    # When no active exam checkpoint exists, --uninstall-restore still performs safe unconditional OS restore
     called_ops = []
     monkeypatch.setattr(windows_service.WindowsRecoveryCoordinator, "_run_op", lambda self, op, payload: called_ops.append(op))
     rc2 = windows_service.main(["--uninstall-restore"])
     assert rc2 == 0
-    assert called_ops == []
+    assert called_ops == ["restore_all"]
 
 
 def test_app_main_exchange_launch_ticket(tmp_path, monkeypatch):
@@ -359,7 +360,8 @@ def test_student_portal_login_exams_and_secret_filtering(client, fac, v2_live_sl
     assert detail_json.get("assigned_set") is None
 
 
-def test_portal_launch_ticket_exchange_and_single_use_bootstrap(client, v2_live_slot):
+def test_portal_launch_ticket_exchange_and_single_use_bootstrap(client, v2_live_slot, monkeypatch):
+    monkeypatch.setenv("EXAMPROCTOR_ALLOWED_DOMAINS", "testserver")
     plogin = client.post(
         "/api/student/portal-login",
         json={"identifier": "UAIV2STU001", "password": "pw-test"},
@@ -509,6 +511,7 @@ def test_windows_pipe_caller_verification_handles_unsigned_program_files(tmp_pat
 
 def test_app_main_uses_predefined_server_url_without_prompting(monkeypatch):
     monkeypatch.setattr(app_main, "load_saved_server_url", lambda *a, **kw: "")
+    monkeypatch.setattr(app_main, "DEFAULT_SERVER_URL", "http://10.0.11.155:8473")
     assert not hasattr(app_main.web_shell, "prompt_server_url_dialog")
     launched = []
     monkeypatch.setattr(
@@ -519,7 +522,7 @@ def test_app_main_uses_predefined_server_url_without_prompting(monkeypatch):
 
     rc = app_main.main([])
     assert rc == 0
-    assert launched == [(f"{app_main.DEFAULT_SERVER_URL}/", False)]
+    assert launched == [("http://10.0.11.155:8473/", False)]
 
 
 def test_student_portal_first_login_recorded_and_single_window_in_app_exam(client, fac, v2_live_slot, monkeypatch):
@@ -880,7 +883,8 @@ def test_ws_origin_allowed_and_viva_pause_cannot_bypass_exit():
     assert "already_fs" in pa_src
 
 
-def test_anomaly_reason_broadcast_and_zero_point_shortcuts(client, v2_live_slot):
+def test_anomaly_reason_broadcast_and_zero_point_shortcuts(client, v2_live_slot, monkeypatch):
+    monkeypatch.setenv("EXAMPROCTOR_ALLOWED_DOMAINS", "testserver")
     import exam_service as exam_svc_mod
 
     # Ensure active student candidate exists cleanly
@@ -1128,7 +1132,8 @@ def test_session_epoch_eviction_macos_pkg_priority_and_student_validation(client
     assert "_close_open_explorer_windows" in pa_src and "LockSetForegroundWindow(1)" in pa_src
 
 
-def test_false_positive_anomaly_safeguards(client, fac):
+def test_false_positive_anomaly_safeguards(client, fac, monkeypatch):
+    monkeypatch.setenv("EXAMPROCTOR_ALLOWED_DOMAINS", "testserver")
     """Verify server cooldowns, cross-source focus/monitor dedup, pause protection, and BYOD agent safeguards."""
     import exam_service as es
     import main as main_mod
@@ -1677,7 +1682,7 @@ def test_watchdog_init_fields_and_loopback_bridge_save_guard(tmp_path, monkeypat
 def test_kiosk_srcdoc_and_html_css_js_combined_workflow(client, fac):
     """Verify web_shell permits about:srcdoc for <iframe srcDoc> and backend supports combined HTML+CSS+JS slots & SVG artifact sync."""
     import web_shell
-    from tests.conftest import auth, student_login
+    from conftest import auth, student_login
 
     # 1. Native desktop shell allows about:srcdoc and about:blank
     assert web_shell.is_url_allowed("about:srcdoc", "http://10.0.11.155:8473") is True

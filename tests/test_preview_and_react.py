@@ -456,11 +456,11 @@ def test_bulk_insert_disabled_and_pdf_viewer_hardening(client, fac):
     # 1. web_shell permits internal Chromium PDFium extension only, not arbitrary extensions
     assert web_shell.is_url_allowed(
         "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
-        "http://10.0.11.154:8473",
+        "http://10.0.11.155:8473",
     ) is True
     assert web_shell.is_url_allowed(
         "chrome-extension://evilotherextensionid/popup.html",
-        "http://10.0.11.154:8473",
+        "http://10.0.11.155:8473",
     ) is False
 
     # 2. Backend BULK_INSERT disabled + case-insensitive / file-vs-folder collision checks
