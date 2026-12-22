@@ -25,6 +25,17 @@ export default function useFacultySocket(enabled) {
     let retry = 0;
     let ping = null;
     let timer = null;
+    let feedFlushTimer = null;
+    let pendingFeed = [];
+    const flushFeed = () => {
+      feedFlushTimer = null;
+      if (!pendingFeed.length) return;
+      const batch = pendingFeed;
+      pendingFeed = [];
+      // Newest first, matching existing feed ordering.
+      batch.reverse();
+      setFeed((f) => [...batch, ...f].slice(0, 800));
+    };
     const connect = () => {
       const sock = new WebSocket(wsUrl('/ws/faculty', { token: tokens.faculty() || '' }));
       ws = sock;
@@ -53,10 +64,15 @@ export default function useFacultySocket(enabled) {
             ? m.telemetry
             : { ...m.telemetry, slot_id: m.slot_id };
           if (t.severity !== 'INFO' || Number(t.points || 0) > 0 || t.is_anomaly) {
-            setFeed((f) => [t, ...f].slice(0, 800));
+            // Coalesce bursty telemetry updates (150ms window) to prevent React render storms at 500-700 students.
+            pendingFeed.push(t);
+            if (!feedFlushTimer) {
+              feedFlushTimer = setTimeout(flushFeed, 150);
+            }
           }
         }
         if (m.event === 'slot_changed' && (m.status === 'DELETED' || m.deleted) && m.slot_id) {
+          pendingFeed = pendingFeed.filter((t) => t.slot_id !== m.slot_id);
           setFeed((f) => f.filter((t) => t.slot_id !== m.slot_id));
         }
         subs.current.forEach((fn) => { try { fn(m); } catch { /* ignore */ } });
@@ -72,7 +88,9 @@ export default function useFacultySocket(enabled) {
         }
         if (stop) return;
         retry += 1;
-        timer = setTimeout(connect, Math.min(10000, 1000 * retry));
+        const baseDelay = Math.min(15000, 1000 * (2 ** Math.min(retry - 1, 4)));
+        const jitter = Math.floor(Math.random() * 500);
+        timer = setTimeout(connect, baseDelay + jitter);
       };
       sock.onerror = () => { try { sock.close(); } catch { /* ignore */ } };
     };
@@ -82,6 +100,8 @@ export default function useFacultySocket(enabled) {
       setConnected(false);
       clearInterval(ping);
       clearTimeout(timer);
+      if (feedFlushTimer) clearTimeout(feedFlushTimer);
+      pendingFeed = [];
       try {
         if (ws) ws.close();
       } catch { /* ignore */ }

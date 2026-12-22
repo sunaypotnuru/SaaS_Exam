@@ -646,33 +646,44 @@ export default function StudentView({
             keystrokesRef.current = Math.max(0, keystrokesRef.current - ks);
             payload.forEach((item) => savedMap.set(item.file_path, item.file_content));
           } catch (batchErr) {
-            // If ONE bad/colliding file rejected the batch (400/403/409/413), isolate and save every valid file individually
-            if (payload.length > 1 && batchErr?.status && [400, 403, 409, 413].includes(batchErr.status)) {
-              let ksSent = false;
-              let aborted = false;
-              for (const item of payload) {
-                if (aborted) break;
-                const oneKs = !ksSent ? ks : 0;
-                try {
-                  await studentApi.save([item], oneKs);
-                  if (!ksSent && oneKs > 0) {
-                    ksSent = true;
-                    keystrokesRef.current = Math.max(0, keystrokesRef.current - oneKs);
-                  }
-                  savedMap.set(item.file_path, item.file_content);
-                  rejectedSaveRef.current.delete(item.file_path);
-                } catch (oneErr) {
-                  lastPerFileErr = oneErr;
-                  if (oneErr?.status === 401) {
-                    aborted = true;
-                  } else if (oneErr?.status === 400 || oneErr?.status === 403) {
-                    // Stop infinite autosave 400 retry storms (37k+ seen in exam logs) for unchanged invalid paths.
-                    rejectedSaveRef.current.set(item.file_path, item.file_content);
-                    staleVirtual.push(item.file_path);
+            // If ONE bad/colliding file rejected a single OR batch save (400/403/409/413), isolate and stop 400 retry storms
+            if (batchErr?.status && [400, 403, 409, 413].includes(batchErr.status)) {
+              if (payload.length === 1) {
+                const only = payload[0];
+                lastPerFileErr = batchErr;
+                if (batchErr.status === 400 || batchErr.status === 403) {
+                  rejectedSaveRef.current.set(only.file_path, only.file_content);
+                  staleVirtual.push(only.file_path);
+                } else {
+                  throw batchErr;
+                }
+              } else {
+                let ksSent = false;
+                let aborted = false;
+                for (const item of payload) {
+                  if (aborted) break;
+                  const oneKs = !ksSent ? ks : 0;
+                  try {
+                    await studentApi.save([item], oneKs);
+                    if (!ksSent && oneKs > 0) {
+                      ksSent = true;
+                      keystrokesRef.current = Math.max(0, keystrokesRef.current - oneKs);
+                    }
+                    savedMap.set(item.file_path, item.file_content);
+                    rejectedSaveRef.current.delete(item.file_path);
+                  } catch (oneErr) {
+                    lastPerFileErr = oneErr;
+                    if (oneErr?.status === 401) {
+                      aborted = true;
+                    } else if (oneErr?.status === 400 || oneErr?.status === 403) {
+                      // Stop infinite autosave 400 retry storms (37k+ seen in exam logs) for unchanged invalid paths.
+                      rejectedSaveRef.current.set(item.file_path, item.file_content);
+                      staleVirtual.push(item.file_path);
+                    }
                   }
                 }
+                if (savedMap.size === 0 && staleVirtual.length === 0) throw (lastPerFileErr || batchErr);
               }
-              if (savedMap.size === 0 && staleVirtual.length === 0) throw (lastPerFileErr || batchErr);
             } else {
               throw batchErr;
             }

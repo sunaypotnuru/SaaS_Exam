@@ -117,6 +117,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   useEffect(() => {
     if (['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status)) return undefined;
     const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setBaseSnapTime(Date.now());
       setSnapTimes({});
       setSnapErrors({});

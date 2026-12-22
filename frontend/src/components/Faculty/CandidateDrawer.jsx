@@ -317,7 +317,10 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
     if (slot.status !== 'LAUNCHED') {
       return () => { active = false; };
     }
-    const t = setInterval(fetchInfo, 5000);
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchInfo();
+    }, 5000);
     return () => {
       active = false;
       clearInterval(t);

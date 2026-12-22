@@ -87,10 +87,18 @@ export function useAsync(fn, deps = [], { interval } = {}) {
     if (!interval) {
       return () => { activeRef.current = false; };
     }
-    const t = setInterval(reload, interval);
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      reload();
+    }, interval);
+    const onVis = () => {
+      if (typeof document !== 'undefined' && !document.hidden) reload();
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
     return () => {
       activeRef.current = false;
       clearInterval(t);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
     };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
 

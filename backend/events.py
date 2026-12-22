@@ -16,10 +16,18 @@ thread-pool (synchronous DB code) or from the event loop itself.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
 import threading
+import uuid
 from typing import Any, Dict, Optional, Set, Tuple
 
 from database import utcnow
+
+logger = logging.getLogger(__name__)
+_REDIS_CHANNEL = os.environ.get("REDIS_EVENT_CHANNEL", "examproctor:events:v1").strip() or "examproctor:events:v1"
+_NODE_ID = uuid.uuid4().hex
 
 
 class _Subscriber:
@@ -38,6 +46,10 @@ class EventHub:
         self._students: Dict[Tuple[str, str], Set[_Subscriber]] = {}
         self._lock = threading.Lock()
         self.dropped_events: int = 0
+        self._redis_url: str = (os.environ.get("REDIS_URL") or "").strip()
+        self._redis_pub: Any = None
+        self._redis_task: Optional[asyncio.Task] = None
+        self._redis_ready: bool = False
 
     @staticmethod
     def _k(slot_id: str, roll: str) -> Tuple[str, str]:
@@ -45,6 +57,80 @@ class EventHub:
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
+        if self._redis_url and self._redis_task is None:
+            try:
+                self._redis_task = loop.create_task(self._redis_listen_loop())
+            except Exception as exc:
+                logger.warning("Redis event listener unavailable, using in-memory hub: %s", exc)
+
+    def _publish_redis(self, target: str, payload: Dict[str, Any]) -> None:
+        if not self._redis_url or not self._redis_ready:
+            return
+        if self._redis_pub is None:
+            try:
+                import redis  # optional dependency
+
+                self._redis_pub = redis.from_url(self._redis_url, decode_responses=True, socket_timeout=2.0)
+            except Exception as exc:
+                logger.debug("Optional redis client unavailable: %s", exc)
+                return
+        envelope = json.dumps({"origin": _NODE_ID, "target": target, "payload": payload})
+        try:
+            self._redis_pub.publish(_REDIS_CHANNEL, envelope)
+        except Exception as exc:
+            logger.debug("Redis publish failed (local dispatch still delivered): %s", exc)
+
+    async def _redis_listen_loop(self) -> None:
+        """Optional multi-worker/multi-node pub/sub fan-out; silently stays local if redis is absent."""
+        try:
+            import redis.asyncio as aioredis  # optional dependency
+        except Exception:
+            logger.info("REDIS_URL set but redis package not installed; using in-memory EventHub.")
+            return
+        while True:
+            pubsub = None
+            client = None
+            try:
+                client = aioredis.from_url(self._redis_url, decode_responses=True)
+                pubsub = client.pubsub()
+                await pubsub.subscribe(_REDIS_CHANNEL)
+                self._redis_ready = True
+                logger.info("EventHub subscribed to Redis channel %s", _REDIS_CHANNEL)
+                async for raw in pubsub.listen():
+                    if not raw or raw.get("type") != "message":
+                        continue
+                    try:
+                        env = json.loads(raw["data"])
+                    except Exception:
+                        continue
+                    if env.get("origin") == _NODE_ID:
+                        continue
+                    target = env.get("target")
+                    p = env.get("payload") or {}
+                    if target == "faculty":
+                        self._do_publish_faculty(p.get("msg") or {})
+                    elif target == "student":
+                        self._do_send_student(p.get("slot_id", ""), p.get("roll", ""), p.get("msg") or {})
+                    elif target == "slot":
+                        self._do_broadcast_slot(p.get("slot_id", ""), p.get("msg") or {})
+            except asyncio.CancelledError:
+                self._redis_ready = False
+                raise
+            except Exception as exc:
+                self._redis_ready = False
+                logger.warning("EventHub Redis loop disconnected (retrying in 5s): %s", exc)
+                await asyncio.sleep(5)
+            finally:
+                try:
+                    if pubsub is not None:
+                        await pubsub.close()
+                except Exception:
+                    pass
+                try:
+                    if client is not None:
+                        await client.aclose()
+                except Exception:
+                    pass
 
     # ---- subscription management (event-loop thread) -------------------------
     def subscribe_faculty(
@@ -165,14 +251,17 @@ class EventHub:
                 pass
         msg = {**data, "event": event, "slot_id": slot_id, "tenant_id": eff_tid, "at": utcnow()}
         self._dispatch(self._do_publish_faculty, msg)
+        self._publish_redis("faculty", {"msg": msg})
 
     def send_student(self, slot_id: str, roll: str, command: str, **data: Any) -> None:
         msg = {**data, "type": command, "at": utcnow()}
         self._dispatch(self._do_send_student, slot_id, roll, msg)
+        self._publish_redis("student", {"slot_id": slot_id, "roll": roll, "msg": msg})
 
     def broadcast_slot(self, slot_id: str, command: str, **data: Any) -> None:
         msg = {**data, "type": command, "at": utcnow()}
         self._dispatch(self._do_broadcast_slot, slot_id, msg)
+        self._publish_redis("slot", {"slot_id": slot_id, "msg": msg})
 
 
 hub = EventHub()

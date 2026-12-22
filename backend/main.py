@@ -3608,6 +3608,19 @@ def _resolve_native_installer(
     clean_os = (os_name or "").strip().lower()
     clean_arch = (arch or "").strip().lower()
     clean_fmt = (format or "").strip().lower().lstrip(".")
+    # Normalize arch-suffixed macOS aliases (e.g. macos-intel, macos-arm64, faculty-macos-intel).
+    if clean_os in ("macos-intel", "mac-intel", "macos-x86_64", "macos-x64"):
+        clean_os = "macos"
+        clean_arch = clean_arch or "x86_64"
+    elif clean_os in ("macos-arm64", "mac-arm64", "macos-apple-silicon"):
+        clean_os = "macos"
+        clean_arch = clean_arch or "arm64"
+    elif clean_os in ("faculty-macos-intel", "faculty-mac-intel", "faculty-macos-x86_64"):
+        clean_os = "faculty-macos"
+        clean_arch = clean_arch or "x86_64"
+    elif clean_os in ("faculty-macos-arm64", "faculty-mac-arm64", "faculty-macos-apple-silicon"):
+        clean_os = "faculty-macos"
+        clean_arch = clean_arch or "arm64"
     is_mac_intel = clean_arch in ("x86_64", "intel", "amd64", "x64")
     is_mac_arm = clean_arch in ("arm64", "aarch64", "apple-silicon", "m1", "m2", "m3", "m4")
 

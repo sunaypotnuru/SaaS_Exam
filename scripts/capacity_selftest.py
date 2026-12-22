@@ -71,10 +71,66 @@ def _run_one(kind: str, workdir: Path, idx: int) -> tuple[str, bool, float, str]
         return kind, False, (time.perf_counter() - t0) * 1000.0, str(exc)[:120]
 
 
+def _run_phase(
+    name: str,
+    avail: list[str],
+    concurrency: int,
+    jobs: int,
+    wdir: Path,
+    offset: int,
+) -> tuple[dict, int]:
+    """Run one burst phase and return (summary_dict, next_offset)."""
+    tasks = [(avail[(offset + i) % len(avail)], offset + i) for i in range(max(1, jobs))]
+    t_start = time.perf_counter()
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        futs = [ex.submit(_run_one, k, wdir, i) for k, i in tasks]
+        for f in concurrent.futures.as_completed(futs):
+            results.append(f.result())
+    elapsed = time.perf_counter() - t_start
+    passed = [r for r in results if r[1]]
+    failed = [r for r in results if not r[1]]
+    lats = sorted(r[2] for r in results)
+    p50 = statistics.median(lats) if lats else 0.0
+    p95 = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else 0.0
+    p99 = lats[min(len(lats) - 1, int(len(lats) * 0.99))] if lats else 0.0
+    mx = max(lats) if lats else 0.0
+    rss_mb = 0.0
+    try:
+        import psutil
+
+        rss_mb = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)
+    except Exception:
+        pass
+    print(f"\n=== PHASE: {name} ===")
+    print(f"JOBS={len(results)} CONCURRENCY={concurrency} PASSED={len(passed)} FAILED={len(failed)} RSS_MB={rss_mb:.1f}")
+    print(f"WALL_TIME_S={elapsed:.2f} THROUGHPUT_RUNS_PER_SEC={len(results)/max(elapsed,0.001):.2f}")
+    print(f"LATENCY_MS p50={p50:.1f} p95={p95:.1f} p99={p99:.1f} max={mx:.1f}")
+    if failed:
+        for k, _, _, err in failed[:10]:
+            print(f"  [FAIL] {k}: {err}")
+    return (
+        {
+            "phase": name,
+            "jobs": len(results),
+            "passed": len(passed),
+            "failed": len(failed),
+            "wall_s": elapsed,
+            "p50": p50,
+            "p95": p95,
+            "p99": p99,
+            "max": mx,
+            "rss_mb": rss_mb,
+        },
+        offset + len(tasks),
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="ExamProctor non-destructive capacity self-test")
-    ap.add_argument("--concurrency", type=int, default=12, help="Parallel worker threads")
-    ap.add_argument("--jobs", type=int, default=24, help="Total simulated student runs")
+    ap.add_argument("--profile", choices=("burst", "ramp"), default="burst", help="Load profile")
+    ap.add_argument("--concurrency", type=int, default=12, help="Parallel worker threads (peak for ramp)")
+    ap.add_argument("--jobs", type=int, default=24, help="Total simulated student runs (per surge for ramp)")
     ap.add_argument("--kinds", default="python,c,cpp,java", help="Comma-separated run kinds")
     args = ap.parse_args()
 
@@ -107,30 +163,26 @@ def main() -> int:
         print("No toolchains available!")
         return 1
 
-    tasks = [(avail[i % len(avail)], i) for i in range(max(1, args.jobs))]
-    t_start = time.perf_counter()
-    results = []
+    total_failed = 0
     with tempfile.TemporaryDirectory(prefix="ep_cap_") as tmp:
         wdir = Path(tmp)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as ex:
-            futs = [ex.submit(_run_one, k, wdir, i) for k, i in tasks]
-            for f in concurrent.futures.as_completed(futs):
-                results.append(f.result())
-    elapsed = time.perf_counter() - t_start
-    passed = [r for r in results if r[1]]
-    failed = [r for r in results if not r[1]]
-    lats = sorted(r[2] for r in results)
-    p50 = statistics.median(lats) if lats else 0.0
-    p95 = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else 0.0
-    mx = max(lats) if lats else 0.0
-    print("\n=== BURST BENCHMARK RESULTS ===")
-    print(f"JOBS={len(results)} CONCURRENCY={args.concurrency} PASSED={len(passed)} FAILED={len(failed)}")
-    print(f"WALL_TIME_S={elapsed:.2f} THROUGHPUT_RUNS_PER_SEC={len(results)/max(elapsed,0.001):.2f}")
-    print(f"LATENCY_MS p50={p50:.1f} p95={p95:.1f} max={mx:.1f}")
-    if failed:
-        for k, _, _, err in failed[:10]:
-            print(f"  [FAIL] {k}: {err}")
-    return 0 if not failed else 1
+        offset = 0
+        if args.profile == "ramp":
+            ramp_c = max(2, args.concurrency // 3)
+            ramp_j = max(4, args.jobs // 3)
+            peak_c = max(4, args.concurrency)
+            peak_j = max(8, args.jobs)
+            for name, c, j in (
+                ("ramp_up", ramp_c, ramp_j),
+                ("peak_surge", peak_c, peak_j),
+                ("ramp_down", ramp_c, ramp_j),
+            ):
+                stats, offset = _run_phase(name, avail, c, j, wdir, offset)
+                total_failed += stats["failed"]
+        else:
+            stats, _ = _run_phase("burst", avail, args.concurrency, args.jobs, wdir, offset)
+            total_failed += stats["failed"]
+    return 0 if total_failed == 0 else 1
 
 
 if __name__ == "__main__":

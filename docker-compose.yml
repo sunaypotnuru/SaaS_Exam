@@ -38,8 +38,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '3.0'
-          memory: 6G
+          cpus: '${EXAM_SERVER_CPUS:-3.0}'
+          memory: ${EXAM_SERVER_MEM_LIMIT:-6G}
           pids: 32768
         reservations:
           cpus: '1.0'

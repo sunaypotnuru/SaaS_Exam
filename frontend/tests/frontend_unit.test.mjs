@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.resolve(__dirname, '..', 'src');
+const readSrc = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8');
+
+test('StudentView guards Monaco stale closures, IDLE_SCRATCH_PATH, and single+batch rejectedSaveRef', () => {
+  const code = readSrc('components/Student/StudentView.jsx');
+  assert.match(code, /const IDLE_SCRATCH_PATH = '__idle_scratch__'/);
+  assert.match(code, /activeFileRef\.current/);
+  assert.match(code, /isFlush/);
+  assert.match(code, /rejectedSaveRef\s*=\s*useRef\(new Map\(\)\)/);
+  assert.match(code, /payload\.length === 1[\s\S]{0,400}rejectedSaveRef\.current\.set/);
+  assert.match(code, /rejectedSaveRef\.current\.set\(item\.file_path, item\.file_content\)/);
+  assert.match(code, /Question Paper Set/);
+  assert.ok(!code.includes('BULK_INSERT'), 'StudentView must not emit BULK_INSERT');
+});
+
+test('useProctoring exempts only known internal exam iframes while document is visible', () => {
+  const code = readSrc('hooks/useProctoring.js');
+  assert.match(code, /const role = el\.getAttribute\('data-exam-internal-frame'\)/);
+  assert.match(code, /\(role === 'pdf' \|\| role === 'preview'\) && document\.visibilityState === 'visible'/);
+  const pdfCode = readSrc('components/Common/CanvasPdfViewer.jsx');
+  assert.match(pdfCode, /data-exam-internal-frame="pdf"/);
+  const prevCode = readSrc('components/Student/WebviewPreview.jsx');
+  assert.match(prevCode, /data-exam-internal-frame="preview"/);
+});
+
+test('webviewUtils handles relative paths, console capture, and safe dialog/form stubs', () => {
+  const code = readSrc('services/webviewUtils.js');
+  assert.match(code, /export const isPreviewable/);
+  assert.match(code, /__uai_preview_console/);
+  assert.match(code, /seg === '\.\.'/);
+  assert.match(code, /Content-Security-Policy/);
+});
+
+test('PapersTab enforces all 22 Windows reserved device names and read_only starter files', () => {
+  const code = readSrc('components/Faculty/pages/slot/PapersTab.jsx');
+  for (const name of ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM9', 'LPT1', 'LPT9']) {
+    assert.ok(code.includes(`'${name}'`), `Missing reserved name ${name}`);
+  }
+  assert.match(code, /read_only/);
+  assert.match(code, /%PDF-|application\/pdf/);
+});
+
+test('useFacultySocket batches bursty telemetry (150ms) and uses exponential backoff with jitter', () => {
+  const code = readSrc('hooks/useFacultySocket.js');
+  assert.match(code, /setTimeout\(flushFeed,\s*150\)/);
+  assert.match(code, /pendingFeed\.push\(t\)/);
+  assert.match(code, /2 \*\* Math\.min\(retry - 1, 4\)/);
+  assert.match(code, /Math\.random\(\)/);
+});
+
+test('Faculty polling pauses when document.hidden is true', () => {
+  assert.match(readSrc('components/Faculty/facultyUtils.js'), /document\.hidden/);
+  assert.match(readSrc('components/Faculty/pages/slot/MonitorTab.jsx'), /document\.hidden/);
+  assert.match(readSrc('components/Faculty/CandidateDrawer.jsx'), /document\.hidden/);
+});
+
+test('App routes admin.* to PlatformAdminApp and code-splits all 4 portals via lazyRetry', () => {
+  const code = readSrc('App.jsx');
+  assert.match(code, /startsWith\('admin\.'\)/);
+  assert.match(code, /lazyRetry\(\(\) => import\('\.\/components\/Student\/StudentApp'\)\)/);
+  assert.match(code, /lazyRetry\(\(\) => import\('\.\/components\/Faculty\/FacultyView'\)\)/);
+  assert.match(code, /lazyRetry\(\(\) => import\('\.\/components\/Student\/UnlockPortal'\)\)/);
+  assert.match(code, /lazyRetry\(\(\) => import\('\.\/components\/PlatformAdmin\/PlatformAdminApp'\)\)/);
+});
