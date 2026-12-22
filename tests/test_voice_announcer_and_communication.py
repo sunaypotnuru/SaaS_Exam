@@ -212,6 +212,11 @@ def test_room_broadcast_announcement(client, fac):
     )
     assert r.status_code == 200, r.text
     slot_id = r.json()["slot"]["id"]
+    assert client.post(
+        f"/api/faculty/slots/{slot_id}/candidates",
+        headers=fac,
+        json={"roll_number": "2026CS-BCAST-01", "full_name": "Broadcast Student", "password": "pw-bcast-1"},
+    ).status_code == 200
     assert client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac).status_code == 200
 
     bcast_msg = (

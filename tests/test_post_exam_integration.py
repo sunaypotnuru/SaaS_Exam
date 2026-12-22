@@ -408,9 +408,8 @@ def test_iframe_blur_guard_and_zero_stale_ip():
     assert 'data-exam-internal-frame="pdf"' in pdf_cv
 
     wv_utils = (ROOT / "frontend" / "src" / "services" / "webviewUtils.js").read_text(encoding="utf-8")
-    assert "window.alert = function" in wv_utils
-    assert "window.confirm = function" in wv_utils
-    assert "window.prompt = function" in wv_utils
+    assert "['alert', 'confirm', 'prompt'].forEach" in wv_utils
+    assert "window[fn] = function" in wv_utils
 
     # Zero stale legacy server IP references anywhere in repo source (pure Python fallback if git absent)
     import shutil
