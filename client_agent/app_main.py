@@ -32,7 +32,7 @@ import ssl
 import subprocess
 import sys
 import time
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 import urllib.request
 
@@ -598,15 +598,19 @@ def download_and_apply_update(
     on_progress: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Download, SHA-256 verify, schedule elevated silent upgrade, and prepare automatic restart."""
+    import re as _re
     import tempfile
 
     clean_srv = _normalize_server_url(server_url)
     role = _resolved_role(app_role)
     dl_rel = str((manifest or {}).get("download_url") or "").strip()
-    filename = Path(str((manifest or {}).get("filename") or "")).name
+    raw_fname = str((manifest or {}).get("filename") or "").strip()
+    filename = Path(raw_fname).name
     expected_sha = str((manifest or {}).get("sha256") or "").strip().lower()
     if not clean_srv or not dl_rel or not filename or len(expected_sha) != 64:
         raise ValueError("Incomplete update manifest from server")
+    if not _re.fullmatch(r"[A-Za-z0-9._-]+\.(?:msi|exe|pkg|dmg)", filename, _re.IGNORECASE):
+        raise ValueError(f"Refusing unsafe installer filename: {filename!r}")
     if not is_trusted_server_url(clean_srv):
         raise ValueError(f"Refusing update from untrusted server URL: {clean_srv}")
     if dl_rel.startswith(("http://", "https://")) and not is_trusted_server_url(dl_rel):
@@ -620,25 +624,42 @@ def download_and_apply_update(
     req = urllib.request.Request(url, method="GET")
     h = hashlib.sha256()
     tmp_dest = update_dir / f".{filename}.part"
-    with urllib.request.urlopen(req, timeout=180, context=_ssl_context()) as resp:
+    max_installer_bytes = 512 * 1024 * 1024
+
+    class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req_obj, fp, code, msg, headers, newurl):
+            if not is_trusted_server_url(newurl):
+                raise ValueError(f"Refusing update redirect to untrusted URL: {newurl}")
+            return super().redirect_request(req_obj, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_ssl_context()),
+        _TrustedRedirectHandler(),
+    )
+    with opener.open(req, timeout=180) as resp:
         total = int(resp.headers.get("Content-Length") or manifest.get("size") or 0)
+        if total > max_installer_bytes:
+            raise ValueError(f"Installer exceeds maximum permitted size ({max_installer_bytes} bytes)")
         read_bytes = 0
         with tmp_dest.open("wb") as fh:
             while True:
                 chunk = resp.read(256 * 1024)
                 if not chunk:
                     break
+                read_bytes += len(chunk)
+                if read_bytes > max_installer_bytes:
+                    raise ValueError("Installer download exceeded maximum permitted size")
                 fh.write(chunk)
                 h.update(chunk)
-                read_bytes += len(chunk)
                 if callable(on_progress):
                     try:
                         pct = int((read_bytes * 100) / total) if total > 0 else 0
                         on_progress(min(99, max(0, pct)), "downloading")
                     except Exception:
                         pass
+    import hmac as _hmac
     actual_sha = h.hexdigest().lower()
-    if actual_sha != expected_sha:
+    if not _hmac.compare_digest(actual_sha, expected_sha):
         try:
             tmp_dest.unlink(missing_ok=True)
         except OSError:
@@ -654,8 +675,6 @@ def download_and_apply_update(
     if os.environ.get("PYTEST_CURRENT_TEST"):
         _write_prefs({"applied_installer_sha256": expected_sha}, app_role=role)
         return {"ok": True, "path": str(dest), "sha256": expected_sha, "simulated": True}
-
-    _write_prefs({"applied_installer_sha256": expected_sha}, app_role=role)
 
     if os.name == "nt":
         target_exe = _windows_find_installed_exe(role)
@@ -677,6 +696,7 @@ def download_and_apply_update(
                     }
                 )
                 if isinstance(svc_resp, dict) and svc_resp.get("ok"):
+                    _write_prefs({"applied_installer_sha256": expected_sha}, app_role=role)
                     relaunch_ps = (
                         f"$m='{str(marker_file).replace(chr(39), chr(39)*2)}'; "
                         f"$e='{str(target_exe).replace(chr(39), chr(39)*2)}'; "
@@ -699,6 +719,10 @@ def download_and_apply_update(
                             close_fds=True,
                         )
                     return {"ok": True, "mode": "service", "relaunching": True}
+                if isinstance(svc_resp, dict) and not svc_resp.get("ok") and "active exam" in str(svc_resp.get("error") or "").lower():
+                    raise RuntimeError(str(svc_resp.get("error") or "Cannot install app update during an active exam"))
+            except RuntimeError:
+                raise
             except Exception as svc_exc:
                 _LOG.info("Service auto-update unavailable (%s); falling back to elevated UAC installer", svc_exc)
 
@@ -766,11 +790,16 @@ Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
                     }
                 )
                 if isinstance(d_resp, dict) and d_resp.get("ok"):
+                    _write_prefs({"applied_installer_sha256": expected_sha}, app_role=role)
                     return {"ok": True, "mode": "daemon", "relaunching": True}
+                if isinstance(d_resp, dict) and not d_resp.get("ok") and "active exam" in str(d_resp.get("error") or "").lower():
+                    raise RuntimeError(str(d_resp.get("error") or "Cannot install app update while an active exam is running"))
+            except RuntimeError:
+                raise
             except Exception as dexc:
                 _LOG.info("macOS daemon update unavailable (%s); falling back to Finder/osascript installer", dexc)
         if dest.suffix.lower() == ".pkg":
-            sh_path = str(dest).replace("'", "'\"'\"'")
+            sh_path = str(dest).replace("\\", "\\\\").replace('"', '\\"').replace("'", "'\"'\"'")
             cmd = (
                 f'do shell script "sleep 1; /usr/sbin/installer -pkg \'{sh_path}\' -target / '
                 f'&& rm -f \'{sh_path}\'" with administrator privileges'

@@ -244,13 +244,18 @@ def test_public_base_url_follows_trusted_proxy_proto():
     req.client = Mock(host="172.18.0.3")
     main.TRUST_PROXY_HEADERS = False
     assert main.public_base_url(req) == "http://10.0.0.5/"
+    orig_trusted = list(main.TRUSTED_PROXY_IPS)
     main.TRUST_PROXY_HEADERS = True
+    main.TRUSTED_PROXY_IPS = ["127.0.0.1", "::1", "172.18.0.3"]
     try:
         assert main.public_base_url(req) == "https://10.0.0.5/"
         req.client = Mock(host="8.8.8.8")
         assert main.public_base_url(req) == "http://10.0.0.5/"
+        req.client = Mock(host="192.168.1.99")
+        assert main.public_base_url(req) == "http://10.0.0.5/"
     finally:
         main.TRUST_PROXY_HEADERS = False
+        main.TRUSTED_PROXY_IPS = orig_trusted
 
 
 def test_agent_exe_endpoint(client, tmp_path, monkeypatch):

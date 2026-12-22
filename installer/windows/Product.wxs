@@ -43,14 +43,9 @@
     <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmpPath)" />
     <UIRef Id="ExamProctorCustomUI" />
 
-    <!-- Ensure any running kiosk shell and WebEngine child processes exit cleanly before uninstall/upgrade -->
+    <!-- Ensure any running kiosk shell exits cleanly (and tears down its own WebEngine children) before uninstall/upgrade -->
     <util:CloseApplication Id="CloseExamProctorApp"
                            Target="ExamProctor.exe"
-                           CloseMessage="yes"
-                           TerminateProcess="1"
-                           RebootPrompt="no" />
-    <util:CloseApplication Id="CloseQtWebEngineProc"
-                           Target="QtWebEngineProcess.exe"
                            CloseMessage="yes"
                            TerminateProcess="1"
                            RebootPrompt="no" />

@@ -625,7 +625,7 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     buyer_billing_address   TEXT NOT NULL DEFAULT '',
     billable_students       INTEGER NOT NULL DEFAULT 0 CHECK (billable_students >= 0),
     unit_price_paise        INTEGER NOT NULL DEFAULT 0 CHECK (unit_price_paise >= 0),
-    gst_rate_bps            INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0),
+    gst_rate_bps            INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
     base_amount_paise       INTEGER NOT NULL DEFAULT 0 CHECK (base_amount_paise >= 0),
     cgst_paise              INTEGER NOT NULL DEFAULT 0 CHECK (cgst_paise >= 0),
     sgst_paise              INTEGER NOT NULL DEFAULT 0 CHECK (sgst_paise >= 0),

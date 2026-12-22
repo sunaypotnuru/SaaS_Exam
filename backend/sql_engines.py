@@ -624,7 +624,7 @@ class SqlEngines:
             try:
                 if not self.status(dialect)[0]:
                     continue
-                self.reset(dialect, slot_id, roll)
+                self.reset(dialect, slot_id, roll, tenant_id=tenant_id)
                 if dialect == "mysql":
                     conn = self._mysql_admin()
                     try:
@@ -658,7 +658,7 @@ class SqlEngines:
 
     # ------------------------------------------------------------------ execution context
     def context(
-        self, dialect: str, slot_id: str, roll: str, wdir: Path
+        self, dialect: str, slot_id: str, roll: str, wdir: Path, tenant_id: str = ""
     ) -> Dict[str, Any]:
         banner = f"[SQL LAB] Engine: {DIALECT_LABELS.get(dialect, dialect)}"
         if dialect == "mysql":
@@ -667,7 +667,7 @@ class SqlEngines:
                 raise RuntimeError(
                     f"MySQL lab server is not reachable ({msg}). Inform the invigilator."
                 )
-            c = self.provision("mysql", slot_id, roll)
+            c = self.provision("mysql", slot_id, roll, tenant_id=tenant_id)
             cmd = [
                 MYSQL_CLI,
                 f"--host={_ip(c['host'])}",
@@ -697,7 +697,7 @@ class SqlEngines:
                 raise RuntimeError(
                     f"PostgreSQL lab server is not reachable ({msg}). Inform the invigilator."
                 )
-            c = self.provision("postgresql", slot_id, roll)
+            c = self.provision("postgresql", slot_id, roll, tenant_id=tenant_id)
             cmd = [
                 PSQL_CLI,
                 "-h",
@@ -743,11 +743,11 @@ class SqlEngines:
             "banner": f"{banner} | Database file: lab_workspace.sqlite",
         }
 
-    def program_env(self, dialect: str, slot_id: str, roll: str) -> Dict[str, str]:
+    def program_env(self, dialect: str, slot_id: str, roll: str, tenant_id: str = "") -> Dict[str, str]:
         """Connection details exposed to student programs (e.g. Python + MySQL labs)."""
         try:
             if dialect in ("mysql", "postgresql") and self.status(dialect)[0]:
-                c = self.provision(dialect, slot_id, roll)
+                c = self.provision(dialect, slot_id, roll, tenant_id=tenant_id)
                 return {
                     "EXAM_DB_ENGINE": dialect,
                     "EXAM_DB_HOST": _ip(str(c["host"])),
@@ -761,7 +761,7 @@ class SqlEngines:
         return {"EXAM_DB_ENGINE": "sqlite", "EXAM_DB_NAME": "lab_workspace.sqlite"}
 
     def credentials_for_display(
-        self, dialect: str, slot_id: str, roll: str
+        self, dialect: str, slot_id: str, roll: str, tenant_id: str = ""
     ) -> Dict[str, Any]:
         if dialect == "sqlite":
             return {
@@ -777,7 +777,7 @@ class SqlEngines:
                 "available": False,
                 "error": msg,
             }
-        c = self.provision(dialect, slot_id, roll)
+        c = self.provision(dialect, slot_id, roll, tenant_id=tenant_id)
         return {
             "engine": dialect,
             "label": DIALECT_LABELS[dialect],

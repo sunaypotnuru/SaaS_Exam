@@ -158,7 +158,7 @@ def test_platform_health_has_no_secrets_and_reports_migration_002(client):
     r = client.get("/api/platform/health", headers=ph)
     assert r.status_code == 200
     data = r.json()
-    assert data["migration_version"] == "002"
+    assert data["migration_version"] == "003"
     assert data["entitlement_modules_count"] == 17
     for k in data:
         assert not any(sec in k.lower() for sec in ("secret", "password", "key", "token"))

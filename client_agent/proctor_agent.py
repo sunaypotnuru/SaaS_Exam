@@ -3988,7 +3988,9 @@ class Watchdog:
             except Exception:
                 pass
             self._focus_exam_window()
-            self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / shell access intercepted ({cls})", throttle_s=4)
+            # Only charge TOUCHPAD_GESTURE_ATTEMPT for actual multitasking/switcher views, not benign OS flyouts/toasts.
+            if cls in ("MultitaskingViewFrame", "TaskSwitcherWnd", "TaskSwitcherOverlayWnd"):
+                self.report("TOUCHPAD_GESTURE_ATTEMPT", f"Touchpad multi-finger gesture / switcher intercepted ({cls})", throttle_s=4)
             return
 
         # 2b. Windows Desktop & Shell background (Progman / WorkerW / Program Manager)
@@ -4777,6 +4779,8 @@ class Watchdog:
         "sihost.exe", "ctfmon.exe", "taskhostw.exe", "runtimebroker.exe", "dwm.exe",
         "lockapp.exe", "logonui.exe", "consent.exe", "smartscreen.exe",
         "credentialuibroker.exe", "securityhealthsystray.exe", "securityhealthhost.exe",
+        "sechealthui.exe", "msmpeng.exe", "nissrv.exe", "tabtip.exe", "osk.exe",
+        "systemsettings.exe", "shellhost.exe", "dllhost.exe",
         "musnotificationux.exe", "musnotification.exe", "pickerhost.exe", "werfault.exe", "audiodg.exe",
         "nvcontainer.exe", "nvdisplay.container.exe",
         "examproctor.exe", "qtwebengineprocess.exe", "examproctorservice.exe",

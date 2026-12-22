@@ -76,7 +76,8 @@ fi
 RESTORED_FROM_SNAPSHOT="$RESTORED_FROM_APP"
 if [ "$RESTORED_FROM_APP" -eq 0 ] && [ -f "$DOCK_JSON" ] && [ -n "$PYTHON3_BIN" ]; then
     echo "[2/6] Applying saved Dock, Trackpad, Mouse, WindowManager & SymbolicHotKeys snapshot..."
-    TMP_RESTORE_PY="$(mktemp /tmp/examproctor_restore_XXXXXX.py 2>/dev/null || echo "/tmp/examproctor_restore_$$.py")"
+    TMP_RESTORE_PY="$(mktemp /tmp/examproctor_restore_XXXXXX.py 2>/dev/null || true)"
+    if [ -n "$TMP_RESTORE_PY" ]; then
     chmod 644 "$TMP_RESTORE_PY" 2>/dev/null || true
     cat >"$TMP_RESTORE_PY" <<'PYEOF'
 import json, os, subprocess, sys, tempfile
@@ -182,6 +183,7 @@ PYEOF
         echo "      Snapshot restore returned non-zero; applying safe macOS defaults fallback."
     fi
     rm -f "$TMP_RESTORE_PY" 2>/dev/null || true
+    fi
 elif [ "$RESTORED_FROM_APP" -eq 0 ]; then
     echo "[2/6] Clearing locked symbolic hotkeys (Cmd+Space / Mission Control)..."
     run_as_user defaults delete com.apple.symbolichotkeys
@@ -320,7 +322,8 @@ if [ -x "$ACT_SETTINGS" ]; then
     run_as_user "$ACT_SETTINGS" -u
 fi
 if [ -n "$PYTHON3_BIN" ]; then
-    TMP_NOTIFY_PY="$(mktemp /tmp/examproctor_notify_XXXXXX.py 2>/dev/null || echo "/tmp/examproctor_notify_$$.py")"
+    TMP_NOTIFY_PY="$(mktemp /tmp/examproctor_notify_XXXXXX.py 2>/dev/null || true)"
+    if [ -n "$TMP_NOTIFY_PY" ]; then
     chmod 644 "$TMP_NOTIFY_PY" 2>/dev/null || true
     cat >"$TMP_NOTIFY_PY" <<'PYEOF'
 import ctypes
@@ -350,6 +353,7 @@ except Exception:
 PYEOF
     run_as_user "$PYTHON3_BIN" "$TMP_NOTIFY_PY" || true
     rm -f "$TMP_NOTIFY_PY" 2>/dev/null || true
+    fi
 fi
 
 echo ""

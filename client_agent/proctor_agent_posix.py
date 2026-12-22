@@ -1514,9 +1514,10 @@ class AudioPosix:
     def get(self) -> Tuple[float, bool]:
         if IS_MAC:
             _rc, out = _run(["osascript", "-e", "set s to get volume settings", "-e", "return (output volume of s as string) & \",\" & (output muted of s as string)"], timeout=8.0, as_user=True)
-            vol, _, muted = out.partition(",")
-            vol_s = vol.strip().lower()
-            lvl = 1.0 if vol_s in ("", "missing value") else max(0.0, min(1.0, float(vol_s) / 100.0))
+            vol, _, muted = out.rpartition(",")
+            m_vol = re.search(r"(\d+(?:[.,]\d+)?)", vol)
+            vol_s = m_vol.group(1).replace(",", ".") if m_vol else ""
+            lvl = 1.0 if not vol_s else max(0.0, min(1.0, float(vol_s) / 100.0))
             return lvl, muted.strip().lower() == "true"
         if _have("wpctl"):
             _rc, out = _run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], as_user=True)
@@ -2733,7 +2734,7 @@ def _mac_audit_bluetooth_and_audio() -> Dict[str, Any]:
             # Do not penalize idle Zoom/Teams/Krisp HAL drivers, Continuity mics, or HDMI/DP/built-in audio
             if any(
                 skip_tok in low_name or skip_tok in transport
-                for skip_tok in ("zoomaudiodevice", "msteamsaudio", "teamsaudio", "krisp", "continuity", "aggregate", "iphone", "ipad")
+                for skip_tok in ("zoomaudiodevice", "msteamsaudio", "teamsaudio", "microsoft teams audio", "display audio", "studio display", "krisp", "continuity", "aggregate", "iphone", "ipad")
             ):
                 continue
             if any(dtok in transport for dtok in ("hdmi", "displayport", "airplay")):

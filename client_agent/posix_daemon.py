@@ -357,7 +357,10 @@ class PosixRecoveryCoordinator:
                 return {"ok": True, "verb": verb, "restored": True}
 
             if verb == "INSTALL_PKG_UPDATE":
-                if self._active_pid and _is_pid_alive(self._active_pid, expected_create_time=self._active_create_time):
+                ckpt_chk = _read_json(self._ckpt_file) or {}
+                if ckpt_chk.get("exam_active") or (
+                    self._active_pid and _is_pid_alive(self._active_pid, expected_create_time=self._active_create_time)
+                ):
                     return {"ok": False, "error": "Cannot install app update while an active exam is running"}
                 pkg_path_raw = str(req.get("pkg_path") or "").strip()
                 expected_sha = str(req.get("sha256") or "").strip().lower()
@@ -368,28 +371,52 @@ class PosixRecoveryCoordinator:
                     return {"ok": False, "error": "Invalid update .pkg path"}
                 import hashlib
                 import hmac as _hmac
+                import secrets as _secrets
+                # Copy into root-owned 0700 dir with O_NOFOLLOW BEFORE hashing to eliminate TOCTOU races.
+                stage_dir = Path("/Library/Application Support/ExamProctor/updates") if IS_MAC else (Path(tempfile.gettempdir()) / "ExamProctorDaemonUpdates")
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.chmod(stage_dir, 0o700)
+                except OSError:
+                    pass
+                staged_pkg = stage_dir / f"staged_{os.getpid()}_{_secrets.token_hex(6)}.pkg"
+                open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 h = hashlib.sha256()
-                with pkg_path.open("rb") as fh:
-                    while True:
-                        chunk = fh.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        h.update(chunk)
+                try:
+                    src_fd = os.open(str(pkg_path), open_flags)
+                    with os.fdopen(src_fd, "rb") as src_fh, staged_pkg.open("wb") as dst_fh:
+                        while True:
+                            chunk = src_fh.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            h.update(chunk)
+                            dst_fh.write(chunk)
+                except OSError:
+                    try:
+                        staged_pkg.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return {"ok": False, "error": "Invalid update .pkg path"}
                 actual_sha = h.hexdigest().lower()
                 if not _hmac.compare_digest(actual_sha, expected_sha):
+                    try:
+                        staged_pkg.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     return {"ok": False, "error": "Update .pkg SHA-256 verification failed"}
                 if not os.environ.get("PYTEST_CURRENT_TEST"):
                     wait_pid = int(caller_pid or 0)
+                    label = f"com.examproctor.updater.{os.getpid()}.{int(time.time())}.{_secrets.token_hex(4)}"
                     cmd_script = (
-                        'pid="$1"; pkg="$2"; '
+                        'pid="$1"; pkg="$2"; lbl="$3"; '
                         'i=0; while [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 0.25; i=$((i+1)); done; '
                         '/usr/sbin/installer -pkg "$pkg" -target / >/Library/Logs/ExamProctor/updater.log 2>&1; '
-                        'rm -f "$pkg" 2>/dev/null || true'
+                        'rm -f "$pkg" 2>/dev/null || true; '
+                        'if [ -n "$lbl" ]; then launchctl remove "$lbl" >/dev/null 2>&1 || true; fi'
                     )
-                    argv = ["/bin/sh", "-c", cmd_script, "examproctor-updater", str(wait_pid), str(pkg_path.resolve())]
+                    argv = ["/bin/sh", "-c", cmd_script, "examproctor-updater", str(wait_pid), str(staged_pkg.resolve()), label]
                     launched = False
                     if IS_MAC:
-                        label = f"com.examproctor.updater.{os.getpid()}.{int(time.time())}"
                         try:
                             # Run outside com.examproctor.daemon's launchd job so postinstall bootout never kills installer mid-upgrade
                             res = subprocess.run(

@@ -31,7 +31,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 try:
@@ -498,8 +498,26 @@ class WindowsRecoveryCoordinator:
                     return {"ok": False, "error": "Invalid .msi update package path"}
                 import hashlib
                 import hmac as _hmac
+                import re as _re
+                import shutil as _shutil
+
+                # Validate caller-supplied done_marker strictly (prevent arbitrary file overwrite as LocalSystem).
+                safe_marker = ""
+                if done_marker:
+                    mrk_path = Path(done_marker)
+                    if (
+                        not mrk_path.is_symlink()
+                        and _re.fullmatch(r"done_\d+_\d+\.txt", mrk_path.name)
+                        and mrk_path.parent.name in ("ExamProctorUpdate", "ExamProctorSvcUpdate")
+                    ):
+                        safe_marker = str(mrk_path.resolve())
+                # Copy installer into service-owned staging dir BEFORE hashing to prevent TOCTOU swaps.
+                stage_dir = Path(tempfile.gettempdir()) / "ExamProctorSvcUpdate"
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                staged_msi = stage_dir / f"staged_{os.getpid()}_{int(time.time())}.msi"
+                _shutil.copy2(inst_path, staged_msi)
                 h = hashlib.sha256()
-                with inst_path.open("rb") as fh:
+                with staged_msi.open("rb") as fh:
                     while True:
                         chunk = fh.read(1024 * 1024)
                         if not chunk:
@@ -507,14 +525,17 @@ class WindowsRecoveryCoordinator:
                         h.update(chunk)
                 actual_sha = h.hexdigest().lower()
                 if not _hmac.compare_digest(actual_sha, expected_sha):
+                    try:
+                        staged_msi.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     return {"ok": False, "error": "Update package SHA-256 verification failed"}
                 if os.name == "nt" and not os.environ.get("PYTEST_CURRENT_TEST"):
                     wait_pid = int(req.get("caller_pid") or caller_pid or 0)
-                    marker_dir = Path(tempfile.gettempdir()) / "ExamProctorSvcUpdate"
-                    marker_dir.mkdir(parents=True, exist_ok=True)
+                    marker_dir = stage_dir
                     ps_runner = marker_dir / f"svc_msi_{os.getpid()}_{int(time.time())}.ps1"
-                    msi_esc = str(inst_path.resolve()).replace("'", "''")
-                    mrk_esc = str(done_marker).replace("'", "''")
+                    msi_esc = str(staged_msi.resolve()).replace("'", "''")
+                    mrk_esc = safe_marker.replace("'", "''")
                     ps_runner.write_text(
                         f"""$ErrorActionPreference = 'SilentlyContinue'
 $cpid = {wait_pid}

@@ -173,7 +173,16 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
     setBusy(true);
     try { const r = await fn(); toast(msg(r), 'success', 6000); setConfirm(null); if (!skipReload) reload(); return r; } catch (e) { toast(e.message, 'error', 7000); return null; } finally { setBusy(false); }
   };
-  const doLaunch = () => act(() => facultyApi.launch(slot.id), () => `${slot.exam_lab_id} is LIVE. Students can log in now.`);
+  const doLaunch = () => act(
+    () => facultyApi.launch(slot.id),
+    (r) => {
+      const base = `${slot.exam_lab_id} is LIVE. Students can log in now.`;
+      if (Array.isArray(r?.warnings) && r.warnings.length) {
+        toast(`Launch warning: ${r.warnings.join(' ')}`, 'warn', 10000);
+      }
+      return base;
+    },
+  );
   const doStopAutoLaunch = () => act(
     () => facultyApi.updateSlot(slot.id, { scheduled_start: null }),
     () => 'Scheduled automatic launch stopped. Slot remains in manual DRAFT mode.',

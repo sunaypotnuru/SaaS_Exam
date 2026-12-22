@@ -283,6 +283,10 @@ export default function useProctoring({ enabled, onFullscreenChange, onServerRes
         if (MAC && (typeof window === 'undefined' || !window.__uaiAgentOnline)) {
           handleMacSwitchEscalation('Exam window blurred on macOS');
         }
+        // When the native macOS agent is online, avoid false WINDOW_BLUR strikes from transient sheets/Spaces transitions.
+        if (MAC && typeof window !== 'undefined' && window.__uaiAgentOnline) {
+          return;
+        }
         if (!blurIncidentReported) {
           blurIncidentReported = true;
           if (report('WINDOW_BLUR', 'Exam window lost focus to another application')) {

@@ -118,9 +118,10 @@ export default function CandidateDrawer(props) {
 }
 
 function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, initialTab }) {
-  const isEditor = editor ?? (user?.role !== 'INVIGILATOR');
   const roleUp = String(user?.role || '').toUpperCase();
-  const canPublishTranscripts = ['ADMIN', 'EXAM_DEPT'].includes(roleUp) || (roleUp === 'FACULTY' && !!user?.can_publish_transcripts);
+  const isSupportView = roleUp === 'SUPER_ADMIN' && !user?.tenant_id;
+  const isEditor = !isSupportView && (editor ?? (user?.role !== 'INVIGILATOR'));
+  const canPublishTranscripts = !isSupportView && (['ADMIN', 'EXAM_DEPT'].includes(roleUp) || (roleUp === 'FACULTY' && !!user?.can_publish_transcripts));
   const createdBy = (slot?.created_by || '').trim().toLowerCase();
   const isOwner = user ? (
     [slot?.created_by, slot?.faculty_email].some(

@@ -145,7 +145,7 @@ def test_app_main_check_and_download_apply_update_sha_verification(tmp_path, mon
         "sha256": "0" * 64,
         "download_url": "/api/kiosk/installer/windows?format=msi",
     }
-    with mock.patch("urllib.request.urlopen", return_value=_FakeResp(good_bytes)):
+    with mock.patch("urllib.request.OpenerDirector.open", return_value=_FakeResp(good_bytes)):
         with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
             app_main.download_and_apply_update("http://127.0.0.1:8473", bad_manifest, app_role="student")
 
@@ -157,7 +157,7 @@ def test_app_main_check_and_download_apply_update_sha_verification(tmp_path, mon
         "sha256": good_sha,
         "download_url": "/api/kiosk/installer/windows?format=msi",
     }
-    with mock.patch("urllib.request.urlopen", return_value=_FakeResp(good_bytes)):
+    with mock.patch("urllib.request.OpenerDirector.open", return_value=_FakeResp(good_bytes)):
         res = app_main.download_and_apply_update(
             "http://127.0.0.1:8473",
             good_manifest,

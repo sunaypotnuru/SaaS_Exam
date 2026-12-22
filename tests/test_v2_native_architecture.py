@@ -1115,7 +1115,7 @@ def test_session_epoch_eviction_macos_pkg_priority_and_student_validation(client
     assert '$Version = "1.0.0"' in bld_ps
     if (ROOT / "installer").is_dir():
         pwxs = (ROOT / "installer" / "windows" / "Product.wxs").read_text(encoding="utf-8")
-        assert "CloseQtWebEngineProc" in pwxs and 'AllowDowngrades="yes"' in pwxs
+        assert "CloseExamProctorApp" in pwxs and "CloseQtWebEngineProc" not in pwxs and 'AllowDowngrades="yes"' in pwxs
     spd = (ROOT / "frontend" / "src" / "components" / "Student" / "StudentPortalDashboard.jsx").read_text(encoding="utf-8")
     assert "Edit Profile Photo / Password" not in spd
     assert "backdropDismissHandlers" in spd

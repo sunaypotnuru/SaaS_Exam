@@ -48,11 +48,6 @@
                            CloseMessage="yes"
                            TerminateProcess="1"
                            RebootPrompt="no" />
-    <util:CloseApplication Id="CloseFacultyQtWebEngineProc"
-                           Target="QtWebEngineProcess.exe"
-                           CloseMessage="yes"
-                           TerminateProcess="1"
-                           RebootPrompt="no" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="ExamProctorFaculty" />

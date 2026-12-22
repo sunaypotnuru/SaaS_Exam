@@ -222,7 +222,9 @@ def _gpu_sem() -> asyncio.Semaphore:
 
 
 _GPU_ML_IMPORT_RE = re.compile(
-    r"(?m)^\s*(?:import|from)\s+(?:torch|torchvision|torchaudio|tensorflow|keras|jax|cupy|pycuda|numba\.cuda|transformers|diffusers|accelerate|ultralytics|onnxruntime|timm|lightning|pytorch_lightning|xgboost|catboost|cv2|sentence_transformers|peft|bitsandbytes)\b"
+    r"(?:^|[;\n])\s*(?:import|from)\s+(?:torch|torchvision|torchaudio|tensorflow|keras|jax|cupy|pycuda|numba\.cuda|transformers|diffusers|accelerate|ultralytics|onnxruntime|timm|lightning|pytorch_lightning|xgboost|catboost|cv2|sentence_transformers|peft|bitsandbytes)\b"
+    r"|\bimport\s+[\w.,\s]*\b(?:torch|tensorflow|keras|jax|cupy|pycuda|transformers|diffusers|onnxruntime|xgboost|catboost|cv2)\b"
+    r"|\b(?:__import__|importlib\.import_module)\s*\(\s*['\"](?:torch|tensorflow|keras|jax|cupy|pycuda|transformers|diffusers|onnxruntime|xgboost|catboost|cv2)\b"
     r"|(?:\btorch\.cuda\b|\btf\.config\.list_physical_devices\b|\bcupy\.cuda\b|\bnumba\.cuda\b|\bpycuda\b)",
 )
 
@@ -236,23 +238,21 @@ def _uses_gpu_ml_frameworks(
     if lang != "python":
         return False
     if files:
-        for item in files[:40]:
+        for item in files:
             try:
                 fp = str(item.get("file_path") or "")
                 if fp.lower().endswith(".py"):
                     content = item.get("file_content")
-                    if isinstance(content, str) and len(content) <= 262144:
+                    if isinstance(content, str) and len(content) <= 1_048_576:
                         if _GPU_ML_IMPORT_RE.search(content):
                             return True
             except Exception:
                 continue
     if wdir is not None and wdir.is_dir():
         try:
-            for idx, py_file in enumerate(wdir.rglob("*.py")):
-                if idx >= 40:
-                    break
+            for py_file in wdir.rglob("*.py"):
                 try:
-                    if py_file.is_symlink() or py_file.stat().st_size > 262144:
+                    if py_file.is_symlink() or py_file.stat().st_size > 1_048_576:
                         continue
                     if _GPU_ML_IMPORT_RE.search(py_file.read_text(encoding="utf-8", errors="ignore")):
                         return True

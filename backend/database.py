@@ -536,26 +536,28 @@ class SupabaseBackend:
         table: str, rec: Dict[str, Any], on_conflict: Optional[str] = None
     ) -> List[str]:
         keys: List[str] = []
+        tid = str(rec.get("tenant_id") or "").strip()
+        tp = f"{tid}:" if (tid and table in TENANT_SCOPED_TABLES) else ""
         slot_id = str(rec.get("slot_id") or "").strip()
         roll_id = str(rec.get("roll_number") or "").strip()
         file_path = str(rec.get("file_path") or "").strip()
         if slot_id and roll_id:
             if file_path and table == "code_drafts":
-                keys.append(f"{slot_id}:{roll_id}:{file_path}")
+                keys.append(f"{tp}{slot_id}:{roll_id}:{file_path}")
             elif table in ("candidates", "final_submissions", "v_candidate_summary"):
-                keys.append(f"{slot_id}:{roll_id}")
+                keys.append(f"{tp}{slot_id}:{roll_id}")
         if rec.get("id"):
-            keys.append(str(rec["id"]))
+            keys.append(f"{tp}{rec['id']}")
         if rec.get("key"):
-            keys.append(str(rec["key"]))
+            keys.append(f"{tp}{rec['key']}")
         if rec.get("email"):
-            keys.append(str(rec["email"]))
+            keys.append(f"{tp}{rec['email']}")
         if on_conflict and "," not in on_conflict:
             cv = rec.get(on_conflict.strip())
             if cv:
-                keys.append(str(cv))
+                keys.append(f"{tp}{cv}")
         if roll_id and (table == "academic_students" or not slot_id):
-            keys.extend([roll_id, roll_id.upper(), roll_id.lower(), f"stu-{roll_id.lower()}"])
+            keys.extend([f"{tp}{roll_id}", f"{tp}{roll_id.upper()}", f"{tp}{roll_id.lower()}", f"{tp}stu-{roll_id.lower()}"])
         # Deduplicate preserving order
         seen: Set[str] = set()
         out: List[str] = []

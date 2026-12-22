@@ -268,10 +268,10 @@ else:
     )
     _cors_pattern = (
         r"^https?://(localhost|127\.0\.0\.1|\[::1\]|testserver|"
-        r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
-        r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
-        r"192\.168\.\d{1,3}\.\d{1,3}|"
-        r"[a-zA-Z0-9-]+\.\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\.sslip\.io"
+        r"10\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|"
+        r"172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|"
+        r"192\.168\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|"
+        r"[a-zA-Z0-9-]+\.(?:10\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.sslip\.io"
         + (f"|{_base_domain_alts}" if _base_domain_alts else "")
         + r")(:\d+)?$"
     )
@@ -668,9 +668,7 @@ def _is_trusted_proxy(host: str) -> bool:
                         return True
                 except ValueError:
                     continue
-        if os.environ.get("TRUSTED_PROXY_IPS"):
-            return False
-        return a.is_loopback or a.is_private
+        return False
     except ValueError:
         return False
 
@@ -2232,9 +2230,10 @@ def student_rename(req: RenameReq, ctx: StudentCtx = Depends(student_auth)):
 
 def _sql_factory(slot, roll):
     dialect = slot.get("sql_dialect", "mysql")
+    tid = slot.get("tenant_id") or ""
 
     def factory(wdir):
-        return sql_engines.context(dialect, slot["id"], roll, wdir)
+        return sql_engines.context(dialect, slot["id"], roll, wdir, tenant_id=tid)
 
     return factory
 
@@ -2242,7 +2241,7 @@ def _sql_factory(slot, roll):
 def _program_env(slot, roll) -> Dict[str, str]:
     if service._sql_enabled(slot):
         return sql_engines.program_env(
-            slot.get("sql_dialect", "mysql"), slot["id"], roll
+            slot.get("sql_dialect", "mysql"), slot["id"], roll, tenant_id=slot.get("tenant_id") or ""
         )
     return {}
 
@@ -2320,6 +2319,7 @@ async def student_tests(req: TestRunReq, request: Request):
             429,
             "Too many test execution requests. Please wait a moment before trying again.",
         )
+    eff_tid_test = ctx.slot.get("tenant_id") or current_tenant_id()
     if req.files:
         await run_in_threadpool(
             service.save_drafts, ctx.slot, ctx.cand, [f.model_dump() for f in req.files]
@@ -2327,10 +2327,19 @@ async def student_tests(req: TestRunReq, request: Request):
     files = await run_in_threadpool(
         service.get_drafts, ctx.slot["id"], ctx.cand["roll_number"]
     )
-    test_cand = dict(ctx.cand, roll_number=f"TEST_{ctx.cand['roll_number']}")
-    return await service.run_tests(
-        ctx.slot, test_cand, files, include_hidden=False, only_id=req.test_id
-    )
+    await run_in_threadpool(_check_exec_entitlements, eff_tid_test, "", files)
+    if not await sandbox.acquire_tenant_run(eff_tid_test):
+        raise HTTPException(
+            429,
+            "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
+        )
+    try:
+        test_cand = dict(ctx.cand, roll_number=f"TEST_{ctx.cand['roll_number']}")
+        return await service.run_tests(
+            ctx.slot, test_cand, files, include_hidden=False, only_id=req.test_id
+        )
+    finally:
+        sandbox.release_tenant_run(eff_tid_test)
 
 
 @app.post("/api/student/telemetry")
@@ -3093,6 +3102,8 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
         raise HTTPException(403, "Access denied.")
     if not target.is_file():
         raise HTTPException(404, "Artifact file not found.")
+    if ext in (".html", ".htm", ".svg"):
+        _require_module(ctx.slot.get("tenant_id") or current_tenant_id(), "web_preview")
     media_type = VISUAL_ARTIFACT_EXTS[ext]
     headers = {
         "Cache-Control": "no-cache",
@@ -4659,11 +4670,10 @@ _WS_BASE_ALTS = "|".join(
 )
 _WS_LAN_ORIGIN_RE = re.compile(
     r"^https?://(localhost|127\.0\.0\.1|\[::1\]|"
-    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
-    r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
-    r"192\.168\.\d{1,3}\.\d{1,3}|"
-    r"[a-zA-Z0-9-]+\.local|"
-    r"[a-zA-Z0-9-]+\.\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\.sslip\.io"
+    r"10\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|"
+    r"172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|"
+    r"192\.168\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|"
+    r"[a-zA-Z0-9-]+\.(?:10\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.sslip\.io"
     + (f"|{_WS_BASE_ALTS}" if _WS_BASE_ALTS else "")
     + r")(?::\d+)?$"
 )
@@ -6722,9 +6732,9 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
-    await run_in_threadpool(_require_module, current_tenant_id(), "coding_lab")
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="run_candidate_code")
+    await run_in_threadpool(_require_module, slot.get("tenant_id") or current_tenant_id(), "coding_lab")
     await run_in_threadpool(
         service.audit,
         user["email"],
@@ -6756,9 +6766,9 @@ async def cand_run_code(slot_id: str, roll: str, req: RunReq, request: Request):
     env = await run_in_threadpool(_program_env, slot, fac_roll)
     try:
         if service._sql_enabled(slot) and str(slot.get("sql_dialect") or "mysql").lower() == "sqlite":
-            cand_sqlite = sandbox.workspace_dir(slot["id"], cand["roll_number"]) / "lab_workspace.sqlite"
-            if cand_sqlite.is_file():
-                fac_dir = sandbox.workspace_dir(slot["id"], fac_roll)
+            cand_sqlite = sandbox.workspace_dir(slot["id"], cand["roll_number"], tenant_id=eff_tid_crun) / "lab_workspace.sqlite"
+            if cand_sqlite.is_file() and not cand_sqlite.is_symlink():
+                fac_dir = sandbox.workspace_dir(slot["id"], fac_roll, tenant_id=eff_tid_crun)
                 fac_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(cand_sqlite, fac_dir / "lab_workspace.sqlite")
         return await sandbox.execute(
@@ -6887,9 +6897,10 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
-    await run_in_threadpool(_require_module, current_tenant_id(), "coding_lab")
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="test_question_paper")
+    eff_tid_pt = slot.get("tenant_id") or current_tenant_id()
+    await run_in_threadpool(_require_module, eff_tid_pt, "coding_lab")
     await run_in_threadpool(
         service.audit,
         user["email"],
@@ -6918,6 +6929,12 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
     if raw_files is not None and not isinstance(raw_files, list):
         raise HTTPException(400, "'files' must be a list.")
     files = raw_files if raw_files else (qs[0].get("files") or [])
+    await run_in_threadpool(_check_exec_entitlements, eff_tid_pt, "", files)
+    if not await sandbox.acquire_tenant_run(eff_tid_pt):
+        raise HTTPException(
+            429,
+            "Your institution has reached its concurrent code-execution limit. Please retry shortly.",
+        )
     fake = {
         "roll_number": f"FACULTY_{set_code.upper()}",
         "assigned_set": set_code.upper(),
@@ -6926,6 +6943,8 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
         return await service.run_tests(slot, fake, files, include_hidden=True)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    finally:
+        sandbox.release_tenant_run(eff_tid_pt)
 
 
 @app.get("/api/faculty/slots/{slot_id}/telemetry")
@@ -7863,9 +7882,9 @@ async def export_zip(slot_id: str, request: Request, background_tasks: Backgroun
     user = await run_in_threadpool(
         faculty_editor, await run_in_threadpool(faculty_auth, request)
     )
-    await run_in_threadpool(_require_module, current_tenant_id(), "exports_advanced")
     slot = await run_in_threadpool(service.require_slot, slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="export_archive_zip")
+    await run_in_threadpool(_require_module, slot.get("tenant_id") or current_tenant_id(), "exports_advanced")
     tmp_path = await run_in_threadpool(_build_export_zip_file, slot["id"])
     await run_in_threadpool(
         service.audit,
@@ -7897,7 +7916,10 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
         ok, meta, count = await run_in_threadpool(verify_and_unpack, raw)
         bundle_tid = str(meta.get("tenant_id") or "").strip()
         is_plat_sa = user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None
-        if not is_plat_sa and bundle_tid and bundle_tid != user.get("tenant_id"):
+        if not is_plat_sa and (
+            (bundle_tid and bundle_tid != user.get("tenant_id"))
+            or (not bundle_tid and MULTI_TENANT_STRICT)
+        ):
             return {"valid": False, "error": "Evidence bundle belongs to a different institution."}
         service.audit(
             user["email"],
@@ -8440,6 +8462,26 @@ async def upload_students(
 
     eff_tid = current_tenant_id()
     rows_ok, errors = await run_in_threadpool(_parse_and_hash)
+    if rows_ok:
+        from tenant_context import check_student_directory_quota
+
+        def _check_upload_quota():
+            rolls = [r["roll_number"] for r in rows_ok if r.get("roll_number")]
+            existing_rolls = set()
+            for i in range(0, len(rolls), 200):
+                chunk = rolls[i : i + 200]
+                for er in repo.select(
+                    "academic_students",
+                    [("tenant_id", "eq", eff_tid), ("roll_number", "in", chunk)],
+                ):
+                    existing_rolls.add(str(er.get("roll_number") or "").upper())
+            new_cnt = sum(1 for rn in rolls if rn.upper() not in existing_rolls)
+            if new_cnt > 0:
+                ok_q, msg_q = check_student_directory_quota(eff_tid, new_cnt)
+                if not ok_q:
+                    raise HTTPException(402, msg_q)
+
+        await run_in_threadpool(_check_upload_quota)
     n, creds = await run_in_threadpool(_upsert_students, rows_ok, eff_tid)
     await run_in_threadpool(
         service.audit,

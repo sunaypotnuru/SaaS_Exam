@@ -256,7 +256,7 @@ def platform_health(user=Depends(_platform_guard)):
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
-        "migration_version": "002",
+        "migration_version": "003",
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,

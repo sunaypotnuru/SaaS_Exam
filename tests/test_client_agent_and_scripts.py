@@ -783,12 +783,17 @@ def test_reactive_touchpad_gesture_behavior(tmp_path):
                                                 # Must refocus exam window
                                                 assert mock_focus.called
 
-                                                # Must record proctoring alert
-                                                assert any(
-                                                    e["event_type"]
-                                                    == "TOUCHPAD_GESTURE_ATTEMPT"
-                                                    for e in agent.events
-                                                )
+                                                # Only switcher/multitasking classes emit TOUCHPAD_GESTURE_ATTEMPT (flyouts dismiss silently)
+                                                if cls_name in ("MultitaskingViewFrame", "TaskSwitcherWnd", "TaskSwitcherOverlayWnd"):
+                                                    assert any(
+                                                        e["event_type"] == "TOUCHPAD_GESTURE_ATTEMPT"
+                                                        for e in agent.events
+                                                    )
+                                                else:
+                                                    assert not any(
+                                                        e["event_type"] == "TOUCHPAD_GESTURE_ATTEMPT"
+                                                        for e in agent.events
+                                                    )
 
 
 def test_file_explorer_and_dialog_trap_behavior(tmp_path):

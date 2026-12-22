@@ -413,7 +413,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "MOUSE_LEFT_WINDOW": ("INFO", 0, "Mouse left exam window"),
     "PAGE_UNLOAD": ("MEDIUM", 1, "Tried to close / reload the exam page"),
     "SUSPICIOUS_TYPING": ("MEDIUM", 1, "Unusual typing pattern"),
-    "TAB_SWITCH_RETURN": ("MEDIUM", 1, "Returned after tab switch"),
+    "TAB_SWITCH_RETURN": ("INFO", 0, "Returned after tab switch"),
     "LOCKDOWN_THRESHOLD_EXCEEDED": (
         "CRITICAL",
         5,
@@ -2395,13 +2395,21 @@ class ExamService:
                 continue
             try:
                 path = safe_rel_path(f.get("file_path", ""))
-            except ValueError:
-                continue
+            except ValueError as exc:
+                raise ServiceError(400, f"Invalid starter file path: {exc}")
+            if path.lower().startswith("question_paper_set_"):
+                raise ServiceError(400, f"Starter file path '{path}' uses a reserved Question_Paper_Set_ prefix.")
+            is_dir_entry = bool(f.get("is_directory", False))
+            raw_content = "" if is_dir_entry else str(f.get("file_content", ""))
+            if not is_dir_entry and path.lower().endswith(".pdf") and raw_content.strip():
+                norm_pdf, _ = _normalize_question_paper_pdf(raw_content)
+                raw_content = norm_pdf
             clean_files.append(
                 {
                     "file_path": path,
-                    "file_content": str(f.get("file_content", "")),
+                    "file_content": raw_content,
                     "read_only": bool(f.get("read_only", False)),
+                    "is_directory": is_dir_entry,
                 }
             )
         mode_clean = str(paper_mode or "").strip().lower() if paper_mode is not None else None
@@ -4986,8 +4994,10 @@ class ExamService:
     ) -> Dict[str, Any]:
         clean_roll = (roll_number or "").strip().upper()
         slot = self.get_slot((slot_id or "").strip())
-        cand = self.get_candidate(slot["id"], clean_roll, fresh=True) if slot else None
-        if not slot or not cand:
+        if not slot or (slot.get("tenant_id") and slot.get("tenant_id") != effective_tenant_id()):
+            raise ServiceError(404, "Examination slot enrollment not found.")
+        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+        if not cand:
             raise ServiceError(404, "Examination slot enrollment not found.")
         subs = repo.select(
             "final_submissions",
@@ -5090,6 +5100,12 @@ class ExamService:
                     403,
                     "Transcript publishing is restricted to Exam Dept, Super Admin, or Admin-authorized faculty. You may publish 'Marks Only'.",
                 )
+            if resolved_mode == "MARKS_AND_TRANSCRIPTS":
+                ok_tr, err_tr = check_entitlement(
+                    slot.get("tenant_id") or effective_tenant_id(), "transcript_publishing"
+                )
+                if not ok_tr:
+                    raise ServiceError(403, (err_tr or {}).get("detail") or "Transcript publishing module is disabled.")
             if resolved_mode in ("NONE", "MARKS_ONLY") and not self.can_user_publish_transcripts(actor):
                 slot_has_tr = bool(slot.get("results_published"))
                 cand_has_tr = False
@@ -5305,8 +5321,10 @@ class ExamService:
     ) -> Dict[str, Any]:
         clean_roll = (roll_number or "").strip().upper()
         slot = self.get_slot((slot_id or "").strip())
-        cand = self.get_candidate(slot["id"], clean_roll, fresh=True) if slot else None
-        if not slot or not cand:
+        if not slot or (slot.get("tenant_id") and slot.get("tenant_id") != effective_tenant_id()):
+            raise ServiceError(404, "Examination slot enrollment not found.")
+        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+        if not cand:
             raise ServiceError(404, "Examination slot enrollment not found.")
         if not (bool(slot.get("results_published", False)) or bool(cand.get("transcript_published", False))):
             if bool(slot.get("marks_published", False)):
@@ -5881,8 +5899,10 @@ th{{background:#f1f5f9;}}
 
         clean_roll = (roll_number or "").strip().upper()
         slot = self.get_slot((slot_id or "").strip())
-        cand = self.get_candidate(slot["id"], clean_roll, fresh=True) if slot else None
-        if not slot or not cand:
+        if not slot or (slot.get("tenant_id") and slot.get("tenant_id") != effective_tenant_id()):
+            raise ServiceError(404, "Candidate is not enrolled in this exam slot.")
+        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+        if not cand:
             raise ServiceError(404, "Candidate is not enrolled in this exam slot.")
         if slot.get("status") != "LAUNCHED":
             raise ServiceError(403, f"'{slot.get('exam_title')}' is not currently live.")
@@ -6522,6 +6542,7 @@ th{{background:#f1f5f9;}}
                 continue
             if cand_active and existing_paths and not f.get("read_only"):
                 continue
+            is_dir_entry = bool(f.get("is_directory", False))
             rows.append(
                 {
                     "id": _id("d"),
@@ -6529,8 +6550,8 @@ th{{background:#f1f5f9;}}
                     "slot_id": slot["id"],
                     "roll_number": cand["roll_number"],
                     "file_path": path,
-                    "file_content": f.get("file_content", ""),
-                    "is_directory": False,
+                    "file_content": "" if is_dir_entry else f.get("file_content", ""),
+                    "is_directory": is_dir_entry,
                     "updated_at": now,
                 }
             )
@@ -6857,10 +6878,11 @@ th{{background:#f1f5f9;}}
             old, new = safe_rel_path(old), safe_rel_path(new)
             if old == new:
                 return
-            if new.startswith(old + "/"):
+            old_low, new_low = old.lower(), new.lower()
+            if new_low.startswith(old_low + "/"):
                 raise ServiceError(400, "Cannot move a directory inside itself.")
             ro_paths = self._read_only_paths(slot, cand)
-            if any(ro == old or ro.startswith(old + "/") for ro in ro_paths):
+            if any(ro.lower() == old_low or ro.lower().startswith(old_low + "/") for ro in ro_paths):
                 raise ServiceError(403, "Question-paper files cannot be renamed.")
             drafts = self.get_drafts(slot["id"], cand["roll_number"])
             old_matches = [
@@ -6877,8 +6899,9 @@ th{{background:#f1f5f9;}}
                 raise ServiceError(
                     403, f"{new}: this language is not permitted in this exam."
                 )
-            paths = {d["file_path"] for d in drafts}
-            if any(p == new or p.startswith(new + "/") for p in paths):
+            old_match_set = {d["file_path"] for d in old_matches}
+            paths_low = {d["file_path"].lower() for d in drafts if d["file_path"] not in old_match_set}
+            if any(p == new_low or p.startswith(new_low + "/") for p in paths_low):
                 raise ServiceError(409, f"{new} already exists.")
             moved = []
             old_paths = []
