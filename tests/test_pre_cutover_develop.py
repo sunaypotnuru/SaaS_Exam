@@ -75,7 +75,7 @@ def test_split_health_endpoints_and_request_id_audit_propagation(client, fac):
 
     from database import repo
 
-    rows = repo.select("audit_log", {"action": "STUDENT_SAVED"}, order=[("timestamp", True)], limit=10)
+    rows = repo.select("audit_log", {"action": "STUDENT_SAVED"}, order=[("created_at", True)], limit=10)
     assert any((r.get("details") or {}).get("request_id") == rid for r in rows), rows
 
 
