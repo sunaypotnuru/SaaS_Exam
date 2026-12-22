@@ -73,10 +73,10 @@ def _setup_two_tenants(client, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_SUBDOMAIN", "admin")
     monkeypatch.setattr(config, "MULTI_TENANT_STRICT", True)
     sup_tok = _login_platform(client)
-    ta = _make_tenant(client, sup_tok, "collegea", "College A", "admin@a.edu", "AdminA@12345")
-    tb = _make_tenant(client, sup_tok, "collegeb", "College B", "admin@b.edu", "AdminB@12345")
-    ta_tok = _login_tenant_user(client, "collegea.10.0.11.155.sslip.io", "admin@a.edu", "AdminA@12345")
-    tb_tok = _login_tenant_user(client, "collegeb.10.0.11.155.sslip.io", "admin@b.edu", "AdminB@12345")
+    ta = _make_tenant(client, sup_tok, "collegea", "College A", "admin@a.edu", "AdminA@9K7x!2")
+    tb = _make_tenant(client, sup_tok, "collegeb", "College B", "admin@b.edu", "AdminB@9K7x!2")
+    ta_tok = _login_tenant_user(client, "collegea.10.0.11.155.sslip.io", "admin@a.edu", "AdminA@9K7x!2")
+    tb_tok = _login_tenant_user(client, "collegeb.10.0.11.155.sslip.io", "admin@b.edu", "AdminB@9K7x!2")
     return sup_tok, ta, tb, ta_tok, tb_tok
 
 
@@ -88,7 +88,7 @@ def test_app_manifest_under_strict_multitenancy_leaks_no_secrets(client, monkeyp
     monkeypatch.setattr(config, "ADMIN_SUBDOMAIN", "admin")
     monkeypatch.setattr(config, "MULTI_TENANT_STRICT", True)
     sup_tok = _login_platform(client)
-    _make_tenant(client, sup_tok, "manifestcol", "Manifest College", "admin@m.edu", "AdminM@12345")
+    _make_tenant(client, sup_tok, "manifestcol", "Manifest College", "admin@m.edu", "AdminM@9K7x!2")
 
     for host in ("admin.10.0.11.155.sslip.io", "manifestcol.10.0.11.155.sslip.io"):
         r = client.get("/api/kiosk/app-manifest", headers={"Host": host})
@@ -349,7 +349,7 @@ def test_backup_mcq_only_tenant_without_fs_dirs(tmp_path, monkeypatch):
         text=True,
     )
     assert r_bk.returncode == 0, f"STDOUT={r_bk.stdout}\nSTDERR={r_bk.stderr}"
-    archives = list(tmp_path.rglob("*.tar.gz")) + list((ROOT / "backups").glob("*mcqcol*.tar.gz"))
+    archives = list(tmp_path.rglob("*.tar.gz")) + list((ROOT / "backups").rglob("*mcqcol*.tar.gz"))
     assert archives, f"No archive created! STDOUT={r_bk.stdout}"
     archive_path = max(archives, key=lambda p: p.stat().st_mtime)
 
@@ -362,8 +362,10 @@ def test_backup_mcq_only_tenant_without_fs_dirs(tmp_path, monkeypatch):
         )
         assert r_ver.returncode == 0, f"STDOUT={r_ver.stdout}\nSTDERR={r_ver.stderr}"
     finally:
-        if str(ROOT / "backups") in str(archive_path) and archive_path.exists():
-            archive_path.unlink()
+        if str(ROOT / "backups") in str(archive_path) and archive_path.parent.exists():
+            import shutil
+
+            shutil.rmtree(archive_path.parent, ignore_errors=True)
 
 
 def test_iframe_blur_guard_and_zero_stale_ip():
@@ -384,6 +386,11 @@ def test_iframe_blur_guard_and_zero_stale_ip():
     assert "window.confirm = function" in wv_utils
     assert "window.prompt = function" in wv_utils
 
-    # Zero stale 10.0.11.154 references anywhere in tracked repo files
-    r_grep = subprocess.run(["git", "grep", "-n", "10\\.0\\.11\\.154"], cwd=ROOT, capture_output=True, text=True)
+    # Zero stale 10.0.11.154 references anywhere in tracked repo files (excluding this test)
+    r_grep = subprocess.run(
+        ["git", "grep", "-n", "10\\.0\\.11\\.154", "--", ".", ":!tests/test_post_exam_integration.py"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
     assert r_grep.returncode == 1 and r_grep.stdout.strip() == "", r_grep.stdout

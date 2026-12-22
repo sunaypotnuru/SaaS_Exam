@@ -714,20 +714,9 @@ CREATE TRIGGER trg_tenant_invoices_protect_issued
 ALTER TABLE public.invoice_sequences       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_invoices         ENABLE ROW LEVEL SECURITY;
 
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-        REVOKE ALL ON ALL TABLES IN SCHEMA public FROM authenticated;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-        GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
-        GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
-    END IF;
-END;
-$$;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
 -- Optional defense-in-depth policy template if ever connecting via a non-BYPASSRLS role:
 -- ALTER TABLE public.exam_slots FORCE ROW LEVEL SECURITY;

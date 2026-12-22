@@ -2060,11 +2060,12 @@ class RunPlan:
 
 
 def _sources(wdir: Path, exts: List[str]) -> List[str]:
+    exts_low = {e.lower() for e in exts}
     out = []
     for root, dirs, files in os.walk(wdir):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for f in files:
-            if os.path.splitext(f)[1] in exts:
+            if os.path.splitext(f)[1].lower() in exts_low:
                 p = Path(root) / f
                 if p.is_symlink() or not _contained(wdir, p):
                     continue
