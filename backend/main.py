@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import csv
 import hashlib
 import hmac
 import io
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
@@ -479,9 +481,9 @@ agent_limiter = RateLimiter(120, 60)
 # Account lockout after repeated failed attempts
 account_lockout = AccountLockout(max_failures=5, lockout_minutes=15)
 # Granular rate limiter on sandbox execution to prevent DoS attacks (LOW-007)
-SANDBOX_RATE_LIMIT = int(os.environ.get("SANDBOX_RATE_LIMIT", "60"))
+SANDBOX_RATE_LIMIT = int(os.environ.get("SANDBOX_RATE_LIMIT", "240"))
 sandbox_limiter = RateLimiter(SANDBOX_RATE_LIMIT, 60)
-STUDENT_API_RATE_LIMIT = int(os.environ.get("STUDENT_API_RATE_LIMIT", "240"))
+STUDENT_API_RATE_LIMIT = int(os.environ.get("STUDENT_API_RATE_LIMIT", "600"))
 student_api_limiter = RateLimiter(STUDENT_API_RATE_LIMIT, 10)
 _override_lockout = AccountLockout(max_failures=6, lockout_minutes=5)
 _unlock_verify_lockout = AccountLockout(max_failures=6, lockout_minutes=15)
@@ -558,10 +560,10 @@ async def security_headers(request: Request, call_next):
     host = request.headers.get("host", "").strip()
     if re.match(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$", host):
         connect_endpoints = (
-            f"'self' http://{host} ws://{host} https://{host} wss://{host}"
+            f"'self' blob: http://{host} ws://{host} https://{host} wss://{host}"
         )
     else:
-        connect_endpoints = "'self'"
+        connect_endpoints = "'self' blob:"
     # Preserve specific sandbox CSP (e.g. from artifact download endpoints)
     if "Content-Security-Policy" not in response.headers:
         response.headers["Content-Security-Policy"] = (
@@ -577,7 +579,10 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = (
         "SAMEORIGIN"
-        if request.url.path.startswith("/api/student/artifacts/")
+        if (
+            request.url.path.startswith("/api/student/artifacts/")
+            or request.url.path == "/api/student/paper/pdf"
+        )
         else "DENY"
     )
     response.headers["X-XSS-Protection"] = "1; mode=block"
@@ -1994,8 +1999,13 @@ def student_paper_pdf(ctx: StudentCtx = Depends(student_auth)):
         headers={
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
             "Content-Disposition": f'inline; filename="{pdf_name}"',
-            "Content-Security-Policy": "default-src 'self' data: blob: 'unsafe-inline'; object-src 'self'; frame-ancestors 'self';",
+            "Content-Security-Policy": (
+                "default-src 'self' data: blob: 'unsafe-inline'; "
+                "worker-src 'self' blob:; connect-src 'self' blob:; "
+                "object-src 'self'; frame-ancestors 'self';"
+            ),
         },
     )
 
@@ -2059,7 +2069,13 @@ def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
     service.assert_can_work(ctx.slot, ctx.cand, "save files")
     from security import validate_upload_file
 
-    for f in req.files:
+    clean_files = [
+        f
+        for f in (req.files or ())
+        if str(getattr(f, "file_path", "") or "").strip().lstrip("/")
+        not in ("__preview__", "__idle_scratch__")
+    ]
+    for f in clean_files:
         if not f.is_directory:
             # HIGH-001: Validate file upload for security (use configured MAX_FILE_SIZE_KB)
             try:
@@ -2081,7 +2097,7 @@ def student_save(req: SaveFiles, ctx: StudentCtx = Depends(student_auth)):
                 )
 
     return service.save_drafts(
-        ctx.slot, ctx.cand, [f.model_dump() for f in req.files], req.keystrokes
+        ctx.slot, ctx.cand, [f.model_dump() for f in clean_files], req.keystrokes
     )
 
 
@@ -3487,10 +3503,38 @@ def _agent_ctx(slot_id: str, roll: str, key: str, fresh: bool = False):
     return slot, cand
 
 
-@app.head("/api/kiosk/installer/{os_name}")
-@app.get("/api/kiosk/installer/{os_name}")
-def download_native_installer(os_name: str, arch: str = "", format: str = ""):
-    """Serve native v2 desktop installers (.exe/.msi/.dmg/.pkg/.deb/.rpm/.AppImage) from release-assets or build out."""
+_AGENT_HASH_FILES = (
+    "app_main.py",
+    "logging_setup.py",
+    "posix_daemon.py",
+    "proctor_agent.py",
+    "proctor_agent_posix.py",
+    "web_shell.py",
+    "windows_service.py",
+)
+_INSTALLER_SHA_CACHE: Dict[str, Tuple[int, int, str]] = {}
+_INSTALLER_SHA_LOCK = threading.Lock()
+
+
+def compute_agent_bundle_hash() -> str:
+    """Compute a deterministic SHA-256 fingerprint across client desktop/agent runtime sources."""
+    h = hashlib.sha256()
+    h.update(APP_VERSION.encode("utf-8"))
+    for fname in _AGENT_HASH_FILES:
+        p = CLIENT_AGENT_DIR / fname
+        h.update(f"\n--{fname}--\n".encode("utf-8"))
+        if p.is_file():
+            try:
+                h.update(p.read_bytes().replace(b"\r\n", b"\n"))
+            except OSError:
+                pass
+    return h.hexdigest()[:24]
+
+
+def _resolve_native_installer(
+    os_name: str, arch: str = "", format: str = ""
+) -> Tuple[str, str, Optional[Path]]:
+    """Locate the matching native installer file in release-assets or local build output."""
     clean_os = (os_name or "").strip().lower()
     clean_arch = (arch or "").strip().lower()
     clean_fmt = (format or "").strip().lower().lstrip(".")
@@ -3566,8 +3610,101 @@ def download_native_installer(os_name: str, arch: str = "", format: str = ""):
         for pat in patterns:
             matches = sorted(sdir.glob(pat))
             if matches and matches[0].is_file():
-                fp = matches[0]
-                return FileResponse(str(fp), media_type="application/octet-stream", filename=fp.name)
+                return clean_os, clean_fmt, matches[0]
+    return clean_os, clean_fmt, None
+
+
+def _installer_sha256(fp: Path) -> Tuple[int, str]:
+    st = fp.stat()
+    key = str(fp.resolve())
+    with _INSTALLER_SHA_LOCK:
+        cached = _INSTALLER_SHA_CACHE.get(key)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return st.st_size, cached[2]
+    h = hashlib.sha256()
+    with fp.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    digest = h.hexdigest().lower()
+    with _INSTALLER_SHA_LOCK:
+        _INSTALLER_SHA_CACHE[key] = (st.st_mtime_ns, st.st_size, digest)
+    return st.st_size, digest
+
+
+@app.get("/api/kiosk/app-manifest")
+def kiosk_app_manifest(
+    os_name: str = "windows",
+    arch: str = "",
+    format: str = "",
+    role: str = "student",
+    current_version: str = "",
+    current_bundle_hash: str = "",
+    current_installer_sha256: str = "",
+):
+    """Return latest native desktop bundle fingerprint, installer checksum, and update status (zero tenant data/secrets)."""
+    clean_role = "faculty" if (role or "").strip().lower() == "faculty" else "student"
+    req_os = (os_name or "windows").strip().lower()
+    if clean_role == "faculty" and not req_os.startswith("faculty-"):
+        if req_os in ("macos", "mac", "darwin"):
+            req_os = "faculty-macos"
+        elif req_os in ("windows", "win"):
+            req_os = "faculty-windows"
+    pref_fmt = (format or "").strip().lower().lstrip(".")
+    if not pref_fmt:
+        pref_fmt = "pkg" if ("mac" in req_os or "darwin" in req_os) else "msi"
+    clean_os, clean_fmt, fp = _resolve_native_installer(req_os, arch=arch, format=pref_fmt)
+    bundle_hash = compute_agent_bundle_hash()
+    cur_ver = (current_version or "").strip()
+    cur_bhash = (current_bundle_hash or "").strip().lower()
+    cur_isha = (current_installer_sha256 or "").strip().lower()
+
+    payload: Dict[str, Any] = {
+        "version": APP_VERSION,
+        "bundle_hash": bundle_hash,
+        "role": clean_role,
+        "os": clean_os,
+        "arch": (arch or "").strip().lower(),
+        "format": clean_fmt,
+        "available": False,
+        "filename": "",
+        "size": 0,
+        "sha256": "",
+        "download_url": "",
+        "update_available": False,
+    }
+    if fp and fp.is_file():
+        sz, sha = _installer_sha256(fp)
+        dl_q = urllib.parse.urlencode(
+            {k: v for k, v in (("arch", arch), ("format", fp.suffix.lstrip(".") or clean_fmt)) if v}
+        )
+        dl_url = f"/api/kiosk/installer/{clean_os}" + (f"?{dl_q}" if dl_q else "")
+        already_applied = bool(cur_isha and cur_isha == sha)
+        ver_differs = bool(cur_ver and cur_ver != APP_VERSION)
+        hash_differs = bool(cur_bhash and cur_bhash != bundle_hash)
+        payload.update(
+            {
+                "available": True,
+                "filename": fp.name,
+                "format": fp.suffix.lstrip(".").lower() or clean_fmt,
+                "size": sz,
+                "sha256": sha,
+                "download_url": dl_url,
+                "update_available": bool((ver_differs or hash_differs) and not already_applied),
+            }
+        )
+    return payload
+
+
+@app.head("/api/kiosk/installer/{os_name}")
+@app.get("/api/kiosk/installer/{os_name}")
+def download_native_installer(os_name: str, arch: str = "", format: str = ""):
+    """Serve native v2 desktop installers (.exe/.msi/.dmg/.pkg/.deb/.rpm/.AppImage) from release-assets or build out."""
+    clean_os, _clean_fmt, fp = _resolve_native_installer(os_name, arch=arch, format=format)
+    if fp and fp.is_file():
+        return FileResponse(str(fp), media_type="application/octet-stream", filename=fp.name)
     raise HTTPException(
         404,
         f"Native installer for '{clean_os}' has not been packaged on this server yet.",
@@ -7192,6 +7329,11 @@ def _build_export_zip_file(slot_id: str) -> str:
                 zf.writestr(
                     f"{base}/QUESTION.txt", f"{q['title']}\n\n{q['description']}\n"
                 )
+                if q.get("question_paper_pdf_b64"):
+                    zf.writestr(
+                        f"{base}/QUESTION_PAPER.pdf",
+                        _decode_draft_content(q["question_paper_pdf_b64"]),
+                    )
                 if q.get("questions"):
                     zf.writestr(
                         f"{base}/mcq_questions.json",
@@ -7789,6 +7931,25 @@ def _public_student(s):
     }
 
 
+def _csv_formula_safe(val: Any) -> str:
+    s = "" if val is None else str(val)
+    return ("'" + s) if (s and s[0] in ("=", "+", "-", "@", "\t", "\r")) else s
+
+
+def _faculty_directory_student(s: Dict[str, Any]) -> Dict[str, Any]:
+    """Read-only minimal directory projection for FACULTY/EXAM_DEPT (zero passwords or login metadata)."""
+    div = s.get("division") or s.get("section") or ""
+    return {
+        "id": s.get("id") or "",
+        "roll_number": s.get("roll_number") or "",
+        "full_name": s.get("full_name") or "",
+        "email": s.get("email") or "",
+        "division": div,
+        "section": div,
+        "year": s.get("year") or "",
+    }
+
+
 @app.get("/api/faculty/students")
 def students(
     year: Optional[str] = None,
@@ -7808,7 +7969,45 @@ def students(
     )
     if not include_archived:
         rows = [s for s in rows if s.get("is_active") is not False]
-    return {"students": [_public_student(s) for s in rows]}
+    role_up = str(user.get("role") or "").upper()
+    if role_up in ("ADMIN", "SUPER_ADMIN"):
+        return {"students": [_public_student(s) for s in rows]}
+    return {"students": [_faculty_directory_student(s) for s in rows]}
+
+
+@app.get("/api/faculty/students/export.csv")
+def export_students_csv(year: Optional[str] = None, user=Depends(faculty_auth)):
+    """Faculty-safe CSV export containing ONLY ID, Roll Number, Name, Email ID, Division."""
+    if user.get("role") == "INVIGILATOR":
+        raise HTTPException(403, "Invigilators do not have access to the global student directory.")
+    eff_tid = effective_tenant_id()
+    where: Dict[str, Any] = {"tenant_id": eff_tid}
+    if year and year != "ALL":
+        where["year"] = year
+    rows = [
+        s for s in repo.select("academic_students", where, order=[("roll_number", False)], limit=10000)
+        if s.get("is_active") is not False
+    ]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["ID", "Roll Number", "Name", "Email ID", "Division"])
+    for s in rows:
+        div = s.get("division") or s.get("section") or ""
+        w.writerow([
+            _csv_formula_safe(s.get("id") or ""),
+            _csv_formula_safe(s.get("roll_number") or ""),
+            _csv_formula_safe(s.get("full_name") or ""),
+            _csv_formula_safe(s.get("email") or ""),
+            _csv_formula_safe(div),
+        ])
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="student_directory.csv"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[str, Any]:
@@ -7972,7 +8171,7 @@ def _upsert_students(rows: List[Dict[str, Any]], tenant_id: str = "") -> Tuple[i
 
 
 @app.post("/api/faculty/students")
-def add_student(req: StudentIn, user=Depends(faculty_editor)):
+def add_student(req: StudentIn, user=Depends(college_admin)):
     if not (req.full_name or "").strip():
         raise HTTPException(400, "Full name is required.")
     eff_tid = current_tenant_id()
@@ -7996,7 +8195,7 @@ def add_student(req: StudentIn, user=Depends(faculty_editor)):
 
 
 @app.post("/api/faculty/students/bulk")
-def bulk_students(req: BulkStudents, user=Depends(faculty_editor)):
+def bulk_students(req: BulkStudents, user=Depends(college_admin)):
     eff_tid = current_tenant_id()
     _require_module(eff_tid, "bulk_student_import")
     rows, errors, seen = [], [], set()
@@ -8033,7 +8232,7 @@ async def upload_students(
     override_year: str = Form("false"),
 ):
     user = await run_in_threadpool(
-        faculty_editor, await run_in_threadpool(faculty_auth, request)
+        college_admin, await run_in_threadpool(faculty_auth, request)
     )
     await run_in_threadpool(_require_module, current_tenant_id(), "bulk_student_import")
     is_override = str(override_year).strip().lower() in ("true", "1", "yes")
@@ -8167,7 +8366,7 @@ async def upload_students(
 
 
 @app.get("/api/faculty/students/template")
-def students_template(user=Depends(faculty_auth)):
+def students_template(user=Depends(college_admin)):
     import openpyxl
     from openpyxl.styles import Font, PatternFill
 
@@ -8267,7 +8466,7 @@ def delete_student(roll: str, user=Depends(college_admin)):
 
 
 @app.post("/api/faculty/students/{roll}/password")
-def student_password(roll: str, req: ResetPw, user=Depends(faculty_editor)):
+def student_password(roll: str, req: ResetPw, user=Depends(college_admin)):
     """
     Reset student password (never persists password_plain; returns password once).
     """
@@ -8542,8 +8741,9 @@ def delete_faculty_user(email: str, user=Depends(college_admin)):
     if email == user["email"]:
         raise HTTPException(400, "You cannot delete your own account.")
     rows = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
-    if rows:
-        repo.delete("faculty_users", {"id": rows[0]["id"]})
+    if not rows:
+        raise HTTPException(404, "User not found.")
+    repo.delete("faculty_users", {"id": rows[0]["id"]})
     repo.delete("tenant_settings", {"tenant_id": eff_tid, "key": _faculty_avatar_key(email)})
     _invalidate_faculty_cache(email, tenant_id=eff_tid)
     service.audit(user["email"], user["role"], "FACULTY_USER_DELETED", target=email)
@@ -8845,6 +9045,10 @@ def _monitor_tick(scan_deadlines: bool) -> None:
             service.process_scheduled_auto_launches()
         except Exception as exc:
             logger.warning(f"Auto-launch scheduler warning: {_sanitize_log_message(exc)}")
+        try:
+            service.record_server_alive()
+        except Exception as exc:
+            logger.warning(f"Server liveness heartbeat warning: {_sanitize_log_message(exc)}")
     boot_grace = (
         time.time() - BOOT_TIME
         < max(HEARTBEAT_TIMEOUT_SECONDS, AGENT_TIMEOUT_SECONDS) + 10
@@ -9144,7 +9348,13 @@ async def _startup():
 
     thread_pool_size = max(64, int(os.environ.get("ANYIO_THREAD_POOL_SIZE", "512")))
     anyio.to_thread.current_default_thread_limiter().total_tokens = thread_pool_size
-    hub.bind_loop(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(
+        concurrent.futures.ThreadPoolExecutor(
+            max_workers=thread_pool_size, thread_name_prefix="exam_io"
+        )
+    )
+    hub.bind_loop(loop)
     # Sweep orphaned temp export archives left behind by prior restarts
     exports_tmp_dir = DATA_DIR / "exports_tmp"
     if exports_tmp_dir.is_dir():
@@ -9155,6 +9365,15 @@ async def _startup():
                 pass
     await run_in_threadpool(repo.ping)
     await run_in_threadpool(service.seed)
+    try:
+        dt_res = await run_in_threadpool(service.compensate_server_downtime)
+        if dt_res.get("compensated"):
+            logger.warning(
+                f"Auto-compensated server downtime of {dt_res.get('downtime_secs')}s "
+                f"across {dt_res.get('affected')} active candidate(s) in {dt_res.get('slots_affected')} slot(s)."
+            )
+    except Exception as exc:
+        logger.warning(f"Server downtime compensation warning: {_sanitize_log_message(exc)}")
     # Warn loudly on weak/unset secrets in strict multi-tenant mode (never log secret values!)
     try:
         from config import APP_SECRET_KEY as _ASK, HMAC_SECRET_KEY as _HSK, MULTI_TENANT_STRICT as _MTS
@@ -9191,6 +9410,7 @@ async def _startup():
 # React SPA
 # =============================================================================
 if (REACT_DIST_DIR / "assets").exists():
+    mimetypes.add_type("application/javascript", ".mjs")
     app.mount(
         "/assets", StaticFiles(directory=str(REACT_DIST_DIR / "assets")), name="assets"
     )

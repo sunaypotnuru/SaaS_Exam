@@ -56,6 +56,7 @@ from config import (
     MAX_CONCURRENT_EXECUTIONS,
     MAX_CONCURRENT_RUNS_PER_TENANT,
     MAX_INTERACTIVE_PER_TENANT,
+    MAX_INTERACTIVE_SESSIONS,
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT_MB,
     PROJECT_ROOT,
@@ -90,8 +91,6 @@ _interactive_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
 _gpu_semaphore: Optional[asyncio.Semaphore] = None
 _gpu_sem_loop: Optional[asyncio.AbstractEventLoop] = None
-
-MAX_INTERACTIVE_SESSIONS = int(os.environ.get("MAX_INTERACTIVE_SESSIONS", "320"))
 
 
 class TenantConcurrencyLimitError(RuntimeError):
@@ -385,6 +384,9 @@ def safe_rel_path(path: str) -> str:
 
     if any(_WIN_RESERVED.match(part) for part in parts):
         raise ValueError("Reserved device names are not allowed")
+
+    if any(part.endswith(".") or part.endswith(" ") for part in parts):
+        raise ValueError("File/folder names cannot end with a dot or space")
 
     # CRITICAL-004 FIX: Enhanced character validation including null bytes
     if _BAD_CHARS.search(norm) or len(norm) > 200 or len(parts) > 6:

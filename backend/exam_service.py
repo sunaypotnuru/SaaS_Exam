@@ -402,7 +402,7 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "COPY_BLOCKED": ("INFO", 0, "Copy attempt blocked"),
     "DROP_BLOCKED": ("LOW", 0, "Drag-and-drop of external content blocked"),
     "COPY_ATTEMPT": ("LOW", 0, "Copied text from editor"),
-    "BULK_INSERT": ("HIGH", 3, "Large block of code inserted at once"),
+    "BULK_INSERT": ("INFO", 0, "Large block of code inserted at once (disabled)"),
     "CLIPBOARD_BURST": ("HIGH", 3, "Large external text burst pasted"),
     "MULTIPLE_MONITORS": ("CRITICAL", 4, "Multiple displays detected (browser)"),
     "MULTI_MONITOR": ("CRITICAL", 4, "Multiple displays detected"),
@@ -1744,6 +1744,7 @@ class ExamService:
                 qs["files"],
                 qs["test_cases"],
                 qs.get("questions"),
+                existing_files=qs.get("files") or [],
             )
         with self._cache_lock:
             self._slots_overview_cache = None
@@ -3434,6 +3435,11 @@ class ExamService:
             }
             saved = repo.upsert("final_submissions", row, "slot_id,roll_number")[0]
 
+            paused_total = int(cand.get("paused_total_secs") or 0)
+            if cand.get("is_paused") and cand.get("pause_started_at"):
+                ps = parse_ts(cand.get("pause_started_at"))
+                if ps is not None:
+                    paused_total += max(0, int((_now() - ps).total_seconds()))
             cand = self._update_candidate(
                 slot["id"],
                 cand["roll_number"],
@@ -3442,6 +3448,7 @@ class ExamService:
                     "end_time": now,
                     "is_paused": False,
                     "pause_started_at": None,
+                    "paused_total_secs": paused_total,
                     "active_session_id": "",
                 },
             )
@@ -3610,6 +3617,8 @@ class ExamService:
         recent_severe_count = 0
 
         for t in telemetry:
+            if str(t.get("event_type") or "").upper() == "BULK_INSERT":
+                continue
             sev = (t.get("severity") or "").upper()
             if sev == "INFO":
                 continue
@@ -4210,6 +4219,100 @@ class ExamService:
             return False
         deadline = parse_ts(t["deadline"])
         return deadline is not None and (_now() - deadline).total_seconds() > grace
+
+    def record_server_alive(self) -> None:
+        """Persist a platform-global server liveness timestamp so restart downtime can be detected."""
+        repo.upsert(
+            "system_settings",
+            {"key": "server_last_alive_at", "value": utcnow(), "updated_at": utcnow()},
+            "key",
+        )
+
+    def compensate_server_downtime(
+        self, min_gap_secs: int = 30, max_gap_secs: int = 7200
+    ) -> Dict[str, Any]:
+        """Credit server-side outage duration to ACTIVE non-paused candidates across LAUNCHED slots."""
+        enabled = str(os.environ.get("AUTO_PAUSE_SERVER_DOWNTIME", "true")).strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        now_dt = _now()
+        if not enabled:
+            self.record_server_alive()
+            return {"compensated": False, "reason": "disabled", "downtime_secs": 0, "affected": 0}
+        try:
+            rows = repo.select("system_settings", {"key": "server_last_alive_at"}, limit=1)
+        except Exception:
+            rows = []
+        if not rows or not rows[0].get("value"):
+            self.record_server_alive()
+            return {"compensated": False, "reason": "initial_boot", "downtime_secs": 0, "affected": 0}
+        prev_dt = parse_ts(str(rows[0]["value"]))
+        if not prev_dt:
+            self.record_server_alive()
+            return {"compensated": False, "reason": "invalid_timestamp", "downtime_secs": 0, "affected": 0}
+        gap_secs = int((now_dt - prev_dt).total_seconds())
+        if gap_secs < min_gap_secs or gap_secs > max_gap_secs:
+            self.record_server_alive()
+            return {
+                "compensated": False,
+                "reason": "out_of_bounds",
+                "downtime_secs": gap_secs,
+                "affected": 0,
+            }
+        total_affected = 0
+        slots_affected = 0
+        for slot in repo.select("exam_slots", {"status": "LAUNCHED"}):
+            sid = slot["id"]
+            slot_tid = str(slot.get("tenant_id") or "").strip()
+            if slot_tid:
+                t_row = get_tenant_by_id(slot_tid)
+                if t_row and str(t_row.get("status") or "ACTIVE").upper() == "SUSPENDED":
+                    continue
+            active_cands = repo.select(
+                "candidates",
+                {"slot_id": sid, "status": "ACTIVE", **({"tenant_id": slot_tid} if slot_tid else {})},
+                limit=5000,
+            )
+            slot_count = 0
+            for c in active_cands:
+                if c.get("is_paused"):
+                    continue
+                st_dt = parse_ts(c.get("start_time"))
+                if not st_dt or st_dt > prev_dt:
+                    continue
+                new_paused = int(c.get("paused_total_secs") or 0) + gap_secs
+                self._update_candidate(sid, c["roll_number"], {"paused_total_secs": new_paused})
+                slot_count += 1
+                total_affected += 1
+            if slot_count:
+                slots_affected += 1
+                self.audit(
+                    "system-recovery",
+                    "SERVER",
+                    "SERVER_DOWNTIME_COMPENSATED",
+                    sid,
+                    slot.get("exam_lab_id", ""),
+                    details={
+                        "downtime_secs": gap_secs,
+                        "last_alive_at": prev_dt.isoformat(),
+                        "restored_at": now_dt.isoformat(),
+                        "affected_candidates": slot_count,
+                    },
+                    tenant_id=slot_tid,
+                )
+                with self._cache_lock:
+                    self._summary_cache.pop(str(sid).strip(), None)
+                hub.publish_faculty("candidate_changed", sid, tenant_id=slot_tid or None)
+        self.record_server_alive()
+        return {
+            "compensated": total_affected > 0,
+            "downtime_secs": gap_secs,
+            "slots_affected": slots_affected,
+            "affected": total_affected,
+        }
 
     # ------------------------------------------------------------------ student auth
     def student_login(
@@ -5080,6 +5183,11 @@ class ExamService:
                 "Only Exam Dept, Super Admin, or Admin-authorized faculty can publish individual student transcripts.",
             )
         slot = self.require_slot(slot_id)
+        if str((actor or {}).get("role") or "").upper() == "FACULTY" and not self.is_slot_owner(slot, actor):
+            raise ServiceError(
+                403,
+                "Only the owning faculty or Exam Dept / Admin can publish individual student transcripts.",
+            )
         clean_roll = (roll or "").strip().upper()
         with self.slot_lock_for(slot["id"]):
             slot = self.require_slot(slot["id"])
@@ -6355,20 +6463,19 @@ th{{background:#f1f5f9;}}
 
     # ------------------------------------------------------------------ drafts
     def ensure_starter_files(self, slot, cand) -> None:
-        if (
-            repo.count(
-                "code_drafts",
-                {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
-            )
-            > 0
-        ):
-            return
+        existing_rows = repo.select(
+            "code_drafts",
+            {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
+            columns="file_path",
+        )
+        existing_paths = {d["file_path"] for d in existing_rows if d.get("file_path")}
         qs = repo.select(
             "question_sets", {"id": f"{slot['id']}:{cand['assigned_set']}"}, limit=1
         )
         files = (qs[0].get("files") if qs else None) or []
         now = utcnow()
         rows = []
+        cand_active = str(cand.get("status") or "").upper() == "ACTIVE"
         for f in files:
             if not isinstance(f, dict):
                 continue
@@ -6377,6 +6484,12 @@ th{{background:#f1f5f9;}}
             try:
                 path = safe_rel_path(f["file_path"])
             except (ValueError, KeyError):
+                continue
+            # Never resurrect editable files deleted by an already-active student,
+            # but always ensure missing read-only datasets or pre-start starter files exist.
+            if path in existing_paths:
+                continue
+            if cand_active and existing_paths and not f.get("read_only"):
                 continue
             rows.append(
                 {
@@ -6449,6 +6562,11 @@ th{{background:#f1f5f9;}}
             read_only = self._read_only_paths(slot, cand)
             rows, now = [], utcnow()
             for f in files:
+                raw_fp = str(f.get("file_path") or "").strip().lstrip("/")
+                if raw_fp in ("__preview__", "__idle_scratch__"):
+                    continue
+                if re.match(r"^question_paper_set_[a-z0-9]+\.(txt|pdf)$", raw_fp, re.I):
+                    raise ServiceError(403, "Question paper files are read-only and cannot be overwritten.")
                 try:
                     path = safe_rel_path(f.get("file_path", ""))
                 except ValueError as exc:
@@ -6495,15 +6613,72 @@ th{{background:#f1f5f9;}}
             for r in rows:
                 deduped[r["file_path"]] = r
             rows = list(deduped.values())
-            # keep stable ids for existing rows
-            existing = {
-                d["file_path"]: d["id"]
-                for d in repo.select(
-                    "code_drafts",
-                    {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
-                    columns="id,file_path",
-                )
+            if not rows:
+                return {"saved": 0}
+            # keep stable ids and enforce case-insensitive / path-segment-boundary file-vs-folder collisions
+            existing_rows = repo.select(
+                "code_drafts",
+                {"slot_id": slot["id"], "roll_number": cand["roll_number"]},
+                columns="id,file_path,is_directory",
+            )
+            existing = {d["file_path"]: d["id"] for d in existing_rows}
+            existing_is_dir = {d["file_path"]: bool(d.get("is_directory")) for d in existing_rows}
+            lower_to_path = {d["file_path"].lower(): d["file_path"] for d in existing_rows}
+            existing_files_low = {
+                d["file_path"].lower()
+                for d in existing_rows
+                if not bool(d.get("is_directory"))
             }
+            existing_dirs_low = {
+                d["file_path"].lower()
+                for d in existing_rows
+                if bool(d.get("is_directory"))
+            }
+            for r in rows:
+                p_cur = r["file_path"]
+                p_low = p_cur.lower()
+                if not bool(r["is_directory"]):
+                    existing_files_low.add(p_low)
+                else:
+                    existing_dirs_low.add(p_low)
+                if "/" in p_cur:
+                    anc = ""
+                    for seg in p_cur.split("/")[:-1]:
+                        anc = f"{anc}/{seg}" if anc else seg
+                        existing_dirs_low.add(anc.lower())
+            for r in rows:
+                p_cur = r["file_path"]
+                p_low = p_cur.lower()
+                if p_low in lower_to_path and lower_to_path[p_low] != p_cur:
+                    raise ServiceError(
+                        409,
+                        f"{p_cur}: conflicts with existing path '{lower_to_path[p_low]}' (case-insensitive collision).",
+                    )
+                if p_cur in existing_is_dir and existing_is_dir[p_cur] != bool(r["is_directory"]):
+                    raise ServiceError(
+                        409,
+                        f"{p_cur}: cannot create a {'folder' if r['is_directory'] else 'file'} with the same path as an existing {'file' if not r['is_directory'] else 'folder'}.",
+                    )
+                if "/" in p_low:
+                    anc_low = ""
+                    for seg_low in p_low.split("/")[:-1]:
+                        anc_low = f"{anc_low}/{seg_low}" if anc_low else seg_low
+                        if anc_low in existing_files_low:
+                            raise ServiceError(
+                                409,
+                                f"{p_cur}: parent path '{anc_low}' collides with an existing file.",
+                            )
+                if not bool(r["is_directory"]):
+                    child_prefix = f"{p_low}/"
+                    if any(
+                        dp == p_low or dp.startswith(child_prefix)
+                        for dp in existing_dirs_low
+                    ) or any(fp.startswith(child_prefix) for fp in existing_files_low):
+                        raise ServiceError(
+                            409,
+                            f"{p_cur}: file path collides with an existing directory or nested path.",
+                        )
+                lower_to_path[p_low] = p_cur
             if (
                 len(set(existing) | {r["file_path"] for r in rows})
                 > MAX_FILES_PER_WORKSPACE
@@ -6831,6 +7006,15 @@ th{{background:#f1f5f9;}}
         event_type = (event_type or "").strip().upper()
         if not _EVENT_NAME.match(event_type):
             event_type = "UNKNOWN_EVENT"
+        if event_type == "BULK_INSERT":
+            # Permanently disabled: zero points, zero strikes, zero cooldown, zero lock.
+            return {
+                "throttled": True,
+                "suppressed": True,
+                "reason": "bulk_insert_disabled",
+                "is_locked": bool(cand.get("is_locked")) if isinstance(cand, dict) else False,
+                "violation_points": cand.get("violation_points", 0) if isinstance(cand, dict) else 0,
+            }
         if source not in ("SERVER", "FACULTY", "INVIGILATOR") and event_type in _SERVER_ONLY_EVENTS:
             if not isinstance(details, dict):
                 details = {"raw": str(details)[:200] if details is not None else ""}
@@ -6892,7 +7076,6 @@ th{{background:#f1f5f9;}}
             "VIRTUAL_DISPLAY_DETECTED": 120.0,
             "REMOTE_SESSION_DETECTED": 120.0,
             "LOCKDOWN_THRESHOLD_EXCEEDED": 60.0,
-            "BULK_INSERT": 15.0,
             "CLIPBOARD_BURST": 15.0,
             "VIRTUAL_DESKTOP_SWITCH_DETECTED": 10.0,
             "USB_STORAGE_CONNECTED": 30.0,
@@ -7909,6 +8092,11 @@ th{{background:#f1f5f9;}}
             agent_info["session_epoch"] = int(agent_info.get("session_epoch") or 0) + 1
             agent_info.pop("pinned_ip", None)
             agent_info.pop("vm", None)
+            paused_total = int(cand.get("paused_total_secs") or 0)
+            if cand.get("is_paused") and cand.get("pause_started_at"):
+                ps = parse_ts(cand.get("pause_started_at"))
+                if ps is not None:
+                    paused_total += max(0, int((_now() - ps).total_seconds()))
             cand = self._update_candidate(
                 slot["id"],
                 clean_roll,
@@ -7918,6 +8106,7 @@ th{{background:#f1f5f9;}}
                     "last_ip": "",
                     "is_paused": False,
                     "pause_started_at": None,
+                    "paused_total_secs": paused_total,
                     "is_locked": False,
                     "lock_reason": "",
                     "agent_info": agent_info,
@@ -7994,6 +8183,11 @@ th{{background:#f1f5f9;}}
             agent_info.pop("pinned_ip", None)
             agent_info.pop("vm", None)
 
+            paused_total = int(cand.get("paused_total_secs") or 0)
+            if cand.get("is_paused") and cand.get("pause_started_at"):
+                ps = parse_ts(cand.get("pause_started_at"))
+                if ps is not None:
+                    paused_total += max(0, int((_now() - ps).total_seconds()))
             old = cand.get("active_session_id")
             cand = self._update_candidate(
                 slot["id"],
@@ -8004,6 +8198,7 @@ th{{background:#f1f5f9;}}
                     "last_ip": "",
                     "is_paused": False,
                     "pause_started_at": None,
+                    "paused_total_secs": paused_total,
                     "is_locked": False,
                     "lock_reason": "",
                     "agent_info": agent_info,
