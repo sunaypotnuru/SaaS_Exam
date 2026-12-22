@@ -31,7 +31,7 @@ def _run_one(kind: str, workdir: Path, idx: int) -> tuple[str, bool, float, str]
         if kind == "python":
             src = d / "p.py"
             src.write_text("print(sum(i*i for i in range(5000)))\n", encoding="utf-8")
-            py_bin = shutil.which("python3") or sys.executable
+            py_bin = sys.executable if os.name == "nt" else (shutil.which("python3") or sys.executable)
             r = subprocess.run([py_bin, str(src)], capture_output=True, text=True, timeout=30)
             ok = r.returncode == 0 and "41654167500" in r.stdout
             err = r.stderr[:120]

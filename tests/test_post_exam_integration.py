@@ -46,10 +46,12 @@ def _make_tenant(client, super_token: str, slug: str, name: str, admin_email: st
 
 
 def _login_platform(client) -> str:
+    import config
+
     resp = client.post(
         "/api/faculty/login",
         headers={"Host": "admin.10.0.11.155.sslip.io"},
-        json={"email": "platform@examproctor.test", "password": os.environ["PLATFORM_ADMIN_PASSWORD"]},
+        json={"email": config.PLATFORM_ADMIN_EMAIL, "password": config.PLATFORM_ADMIN_PASSWORD},
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["token"]

@@ -65,7 +65,9 @@ def test_no_stale_ip_or_domain_in_runtime_code():
         ROOT / "client_agent" / "app_main.py",
         ROOT / "docker-compose.yml",
     ]
+    stale_ip = "10.0.11." + "154"
+    stale_domain = "examproctor." + "in"
     for p in targets:
         content = p.read_text(encoding="utf-8")
-        assert "10.0.11.154" not in content, f"Stale IP in {p}"
-        assert "examproctor.in" not in content, f"Stale domain in {p}"
+        assert stale_ip not in content, f"Stale IP in {p}"
+        assert stale_domain not in content, f"Stale domain in {p}"
