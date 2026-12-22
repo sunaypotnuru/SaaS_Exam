@@ -862,6 +862,7 @@ class ExamService:
         details: Optional[Dict] = None,
         ip: str = "",
         mac_address: str = "",
+        tenant_id: str = "",
     ) -> None:
         import logging
 
@@ -891,7 +892,8 @@ class ExamService:
                     pass
 
             support_tid = current_support_tenant_id() or None
-            eff_tid = None if (is_platform_context() or str(role or "").upper() == "SUPER_ADMIN") else effective_tenant_id()
+            explicit_tid = str(tenant_id or "").strip()
+            eff_tid = explicit_tid if explicit_tid else (None if (is_platform_context() or str(role or "").upper() == "SUPER_ADMIN") else effective_tenant_id())
             audit_entry = {
                 "id": _id("a"),
                 "tenant_id": eff_tid,
@@ -6785,6 +6787,8 @@ th{{background:#f1f5f9;}}
                 self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
             )
             self.assert_can_work(slot, fresh_cand, "delete a file")
+            if not slot.get("allow_file_create", True):
+                raise ServiceError(403, "Deleting workspace files is disabled by exam policy.")
             cand = fresh_cand
             path = safe_rel_path(path)
             ro_paths = self._read_only_paths(slot, cand)
@@ -6818,6 +6822,8 @@ th{{background:#f1f5f9;}}
                 self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
             )
             self.assert_can_work(slot, fresh_cand, "rename a file")
+            if not slot.get("allow_file_create", True):
+                raise ServiceError(403, "Renaming workspace files is disabled by exam policy.")
             cand = fresh_cand
             old, new = safe_rel_path(old), safe_rel_path(new)
             if old == new:

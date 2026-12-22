@@ -2428,7 +2428,7 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
         if not fresh_slot.get("allow_viva_pause", True):
             raise HTTPException(400, "Viva voce pause is disabled for this examination.")
     pw = req.password.strip()
-    ov_key = f"ov|{fresh_slot['id']}|{fresh_cand['roll_number']}"
+    ov_key = f"viva|{fresh_slot['id']}|{fresh_cand['roll_number']}"
     if _override_lockout.is_locked(ov_key):
         raise HTTPException(
             429,
@@ -2546,7 +2546,13 @@ def student_submit(
         if req.files and can_save_submission_files:
             from security import validate_upload_file
 
-            for f in req.files:
+            clean_submit_files = [
+                f
+                for f in req.files
+                if str(getattr(f, "file_path", "") or "").strip().lstrip("/")
+                not in ("__preview__", "__idle_scratch__")
+            ]
+            for f in clean_submit_files:
                 if not f.is_directory:
                     try:
                         validate_upload_file(
@@ -2571,7 +2577,7 @@ def student_submit(
                 service.save_drafts(
                     ctx.slot,
                     ctx.cand,
-                    [f.model_dump() for f in req.files],
+                    [f.model_dump() for f in clean_submit_files],
                     bypass_lock=bool(ctx.cand.get("is_locked") and password_verified),
                 )
             except ServiceError as exc:
@@ -6343,6 +6349,8 @@ def cand_incident_note(
 def slot_lock_all(slot_id: str, req: ReasonReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    if slot.get("status") != "LAUNCHED":
+        raise HTTPException(400, "Workstations can only be locked while the exam slot is live.")
     reason = (req.reason or "Locked by invigilator (All workstations)").strip()
     cands = repo.select("candidates", {"slot_id": slot["id"]})
     locked = 0
@@ -6723,6 +6731,8 @@ def slot_extend(slot_id: str, req: MinutesReq, user=Depends(faculty_auth)):
 def slot_message(slot_id: str, req: MessageReq, user=Depends(faculty_auth)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    if slot.get("status") != "LAUNCHED":
+        raise HTTPException(400, "Broadcast messages can only be sent while the exam slot is live.")
     return {
         "message": service.send_message(
             slot_id, req.message, user, announce_audio=bool(req.announce_audio)

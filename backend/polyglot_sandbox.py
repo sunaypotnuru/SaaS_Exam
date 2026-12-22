@@ -1871,7 +1871,7 @@ _JAVA_PUBLIC_CLASS = re.compile(
 )
 _JAVA_MAIN_METHOD = re.compile(
     r"\b(?:(?:public|protected|private|static|final|synchronized|strictfp)\s+)*void\s+main\s*\(\s*"
-    r"(?:String(?:\s*\[\s*\]\s+[A-Za-z_]\w*|\s*\.\.\.\s+[A-Za-z_]\w*|\s+[A-Za-z_]\w*\s*\[\s*\]))?\s*\)"
+    r"(?:String(?:\s*\[\s*\]\s*[A-Za-z_]\w*|\s*\.\.\.\s*[A-Za-z_]\w*|\s+[A-Za-z_]\w*\s*\[\s*\]))?\s*\)"
 )
 _C_LIKE_COMMENT_OR_STR = re.compile(
     r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/)'
