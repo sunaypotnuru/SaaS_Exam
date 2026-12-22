@@ -66,6 +66,7 @@ ALLOWED_VERBS = frozenset({
     "HEARTBEAT_PING",
     "RESTORE_ALL",
     "KILL_PROHIBITED_PIDS",
+    "INSTALL_APP_UPDATE",
 })
 
 _PROTECTED_SYSTEM_EXES = frozenset({
@@ -480,6 +481,94 @@ class WindowsRecoveryCoordinator:
                 killed, failed = self._kill_prohibited_pids(raw_pids, caller_pid=caller_pid)
                 return {"ok": True, "verb": verb, "killed": killed, "failed": failed}
 
+            if verb == "INSTALL_APP_UPDATE":
+                if self._active_pid and _is_process_alive(self._active_pid, self._active_create_time):
+                    return {"ok": False, "error": "Cannot install app update during an active exam"}
+                inst_raw = str(req.get("installer_path") or "").strip()
+                expected_sha = str(req.get("sha256") or "").strip().lower()
+                done_marker = str(req.get("done_marker") or "").strip()
+                if not inst_raw or not expected_sha or len(expected_sha) != 64:
+                    return {"ok": False, "error": "Missing installer_path or valid sha256"}
+                inst_path = Path(inst_raw)
+                if (
+                    not inst_path.is_file()
+                    or inst_path.is_symlink()
+                    or inst_path.suffix.lower() != ".msi"
+                ):
+                    return {"ok": False, "error": "Invalid .msi update package path"}
+                import hashlib
+                import hmac as _hmac
+                h = hashlib.sha256()
+                with inst_path.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+                actual_sha = h.hexdigest().lower()
+                if not _hmac.compare_digest(actual_sha, expected_sha):
+                    return {"ok": False, "error": "Update package SHA-256 verification failed"}
+                if os.name == "nt" and not os.environ.get("PYTEST_CURRENT_TEST"):
+                    wait_pid = int(req.get("caller_pid") or caller_pid or 0)
+                    marker_dir = Path(tempfile.gettempdir()) / "ExamProctorSvcUpdate"
+                    marker_dir.mkdir(parents=True, exist_ok=True)
+                    ps_runner = marker_dir / f"svc_msi_{os.getpid()}_{int(time.time())}.ps1"
+                    msi_esc = str(inst_path.resolve()).replace("'", "''")
+                    mrk_esc = str(done_marker).replace("'", "''")
+                    ps_runner.write_text(
+                        f"""$ErrorActionPreference = 'SilentlyContinue'
+$cpid = {wait_pid}
+$dl = (Get-Date).AddSeconds(15)
+while ($cpid -gt 4 -and (Get-Date) -lt $dl -and (Get-Process -Id $cpid -ErrorAction SilentlyContinue)) {{ Start-Sleep -Milliseconds 250 }}
+$msi = '{msi_esc}'
+$mrk = '{mrk_esc}'
+$p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$msi`"", '/qn', 'MSIRESTARTMANAGERCONTROL=DisableShutdown', 'REBOOT=ReallySuppress') -Wait -PassThru
+if ($p.ExitCode -eq 1638) {{
+  $roots = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')
+  foreach ($item in Get-ItemProperty $roots) {{
+    if ($item.DisplayName -eq 'ExamProctor') {{
+      $pc = $item.PSChildName
+      if ($pc -match '^\\{{[0-9A-Fa-f-]+\\}}$') {{
+        Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $pc, '/qn', 'REBOOT=ReallySuppress') -Wait | Out-Null
+      }}
+    }}
+  }}
+  $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$msi`"", '/qn', 'MSIRESTARTMANAGERCONTROL=DisableShutdown', 'REBOOT=ReallySuppress') -Wait -PassThru
+}}
+if ($mrk) {{ Set-Content -LiteralPath $mrk -Value ("rc=" + $p.ExitCode) -Encoding ASCII }}
+Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+""",
+                        encoding="utf-8",
+                    )
+                    # Run outside the service Job Object / process tree so MSI stopping ExamProctorService never kills msiexec mid-upgrade
+                    ps_argv = [
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                        str(ps_runner),
+                    ]
+                    try:
+                        subprocess.Popen(
+                            ps_argv,
+                            cwd=str(marker_dir),
+                            creationflags=0x01000000 | 0x00000200 | 0x00000008,
+                            close_fds=True,
+                        )
+                    except OSError:
+                        # Fallback if the hosting Job Object forbids CREATE_BREAKAWAY_FROM_JOB
+                        subprocess.Popen(
+                            ps_argv,
+                            cwd=str(marker_dir),
+                            creationflags=0x00000200 | 0x00000008,
+                            close_fds=True,
+                        )
+                return {"ok": True, "verb": verb, "scheduled": True}
+
         return {"ok": False, "error": "Unhandled state"}
 
     @staticmethod
@@ -865,9 +954,36 @@ class WindowsRecoveryCoordinator:
                 "rustdesk",
             )
             svcs = tuple(s for s in raw_svcs if s not in _oem_non_remote)
+            svc_backup_file = self.state_dir / "services_backup.json"
+            svc_backup = _read_json(svc_backup_file) or {}
+            if not isinstance(svc_backup, dict):
+                svc_backup = {}
             for svc in svcs:
+                if svc not in svc_backup:
+                    try:
+                        q_res = subprocess.run(
+                            ["sc", "qc", svc],
+                            capture_output=True,
+                            text=True,
+                            timeout=3.0,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                        if q_res.returncode == 0 and q_res.stdout:
+                            out_up = q_res.stdout.upper()
+                            if "DISABLED" in out_up:
+                                svc_backup[svc] = "disabled"
+                            elif "DELAYED-AUTO" in out_up or "DELAYED" in out_up:
+                                svc_backup[svc] = "delayed-auto"
+                            elif "AUTO_START" in out_up:
+                                svc_backup[svc] = "auto"
+                            elif "DEMAND_START" in out_up:
+                                svc_backup[svc] = "demand"
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass
                 self._safe_run(["sc", "stop", svc], timeout=3.0)
                 self._safe_run(["sc", "config", svc, "start=", "disabled"], timeout=3.0)
+            if svc_backup:
+                _atomic_write_json(svc_backup_file, svc_backup)
         elif op_name == "enter_exam_lock":
             server_url = str(payload.get("server_url") or "")
             parsed = urlparse(server_url)
@@ -1108,11 +1224,11 @@ class WindowsRecoveryCoordinator:
                                     except FileNotFoundError:
                                         pass
                                 else:
-                                    try:
-                                        _, vtype = winreg.QueryValueEx(pk, kname)
-                                        winreg.SetValueEx(pk, kname, 0, vtype, 1)
-                                    except FileNotFoundError:
-                                        if kname.endswith("Enabled") or kname in ("EnableEdgy", "AllowEdgeSwipe", "ThreeFingerTapAction", "FourFingerTapAction"):
+                                    if kname.endswith("Enabled") or kname in ("EnableEdgy", "AllowEdgeSwipe"):
+                                        try:
+                                            _, vtype = winreg.QueryValueEx(pk, kname)
+                                            winreg.SetValueEx(pk, kname, 0, vtype, 1)
+                                        except FileNotFoundError:
                                             winreg.SetValueEx(pk, kname, 0, winreg.REG_DWORD, 1)
                     except OSError:
                         pass
@@ -1128,7 +1244,7 @@ class WindowsRecoveryCoordinator:
                                             winreg.DeleteValue(vk, kname)
                                         except FileNotFoundError:
                                             pass
-                                    else:
+                                    elif not kname.endswith("Action"):
                                         try:
                                             _, vtype = winreg.QueryValueEx(vk, kname)
                                             winreg.SetValueEx(vk, kname, 0, vtype, 1)
@@ -1137,7 +1253,7 @@ class WindowsRecoveryCoordinator:
                         except OSError:
                             pass
                     try:
-                        with winreg.OpenKey(r_hive, f"{pfx}SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as euk:
+                        with winreg.CreateKeyEx(r_hive, f"{pfx}SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as euk:
                             for kname in _EDGEUI_POLICY_KEYS:
                                 ent = tp_snap.get(f"{tag}|EDGEUI|{kname}")
                                 if isinstance(ent, dict) and "v" in ent:
@@ -1233,7 +1349,8 @@ class WindowsRecoveryCoordinator:
                                     winreg.SetValueEx(nk, n_val_name, 0, winreg.REG_DWORD, 0)
                         except OSError:
                             pass
-                for pol_root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                pol_roots = (winreg.HKEY_LOCAL_MACHINE,) if loaded_sids else (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER)
+                for pol_root in pol_roots:
                     try:
                         with winreg.OpenKey(pol_root, r"SOFTWARE\Policies\Microsoft\Windows\Explorer", 0, winreg.KEY_SET_VALUE) as pk:
                             winreg.DeleteValue(pk, "DisableNotificationCenter")
@@ -1262,6 +1379,16 @@ class WindowsRecoveryCoordinator:
                 self._safe_run(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule}"], timeout=5.0)
             self._safe_run(["sc", "config", "bthserv", "start=", "auto"], timeout=4.0)
             self._safe_run(["net", "start", "bthserv"], timeout=8.0)
+            svc_backup_file = self.state_dir / "services_backup.json"
+            svc_backup = _read_json(svc_backup_file) or {}
+            if isinstance(svc_backup, dict):
+                for svc_name, orig_start in svc_backup.items():
+                    if orig_start in ("auto", "demand", "disabled", "delayed-auto"):
+                        self._safe_run(["sc", "config", svc_name, "start=", orig_start], timeout=3.0)
+            try:
+                svc_backup_file.unlink(missing_ok=True)
+            except OSError:
+                pass
             self._safe_run(
                 [
                     "powershell",
@@ -1542,8 +1669,7 @@ def main(argv: Optional[list] = None) -> int:
     coord = WindowsRecoveryCoordinator()
     if "--uninstall-restore" in args:
         ckpt = _read_json(coord._ckpt_file) or {}
-        if ckpt.get("exam_active"):
-            coord._run_op("restore_all", ckpt)
+        coord._run_op("restore_all", ckpt)
         try:
             coord._ckpt_file.unlink(missing_ok=True)
         except OSError:

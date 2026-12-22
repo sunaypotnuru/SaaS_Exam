@@ -78,6 +78,36 @@ jobs:
         run: |
           cd backend
           pip-audit -r requirements.txt -f json -o safety-report.json || true
+          python - <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          report_path = Path("safety-report.json")
+          if not report_path.is_file():
+              print("Missing pip-audit safety-report.json", file=sys.stderr)
+              sys.exit(1)
+          data = json.loads(report_path.read_text(encoding="utf-8"))
+          ALLOWLIST_UNFIXED = {("pillow", "13.0.0", "CVE-2026-137940")}
+          failures = []
+          warned = []
+          for dep in data.get("dependencies", []):
+              for v in dep.get("vulns") or []:
+                  name = str(dep.get("name") or "").lower()
+                  ver = str(dep.get("version") or "")
+                  vid = str(v.get("id") or "")
+                  fixes = v.get("fix_versions") or []
+                  if not fixes and (name, ver, vid) in ALLOWLIST_UNFIXED:
+                      warned.append((name, ver, vid))
+                  else:
+                      failures.append((name, ver, vid, fixes))
+          for name, ver, vid in warned:
+              print(f"::warning::Allowlisted unfixed upstream advisory (no PyPI patch yet): {name}=={ver} ({vid})")
+          if failures:
+              for name, ver, vid, fixes in failures:
+                  print(f"::error::Vulnerability: {name}=={ver} ({vid}) -> fix in {fixes or 'UNFIXED/UNALLOWLISTED'}")
+              sys.exit(1)
+          print(f"pip-audit passed ({len(warned)} allowlisted unfixed advisory warned).")
+          PY -f json -o safety-report.json || true
           pip-audit -r requirements.txt
 
       - name: Upload Security reports

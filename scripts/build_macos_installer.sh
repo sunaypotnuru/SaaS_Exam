@@ -21,7 +21,7 @@ cd "$REPO_ROOT"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VERSION="${VERSION:-1.0.0}"
 BUILD_TARGET="${BUILD_TARGET:-all}"
-DEFAULT_SERVER_URL="${DEFAULT_SERVER_URL:-http://10.0.11.155:8473}"
+DEFAULT_SERVER_URL="${DEFAULT_SERVER_URL:-}"
 ARCH="${MACOS_ARCH:-$(uname -m)}"
 HOST_ARCH="$(uname -m)"
 PY_ARCH="$("$PYTHON_BIN" -c 'import platform; print(platform.machine())')"
@@ -61,10 +61,24 @@ write_build_config() {
   local role="$1"
   local edition="$2"
   "$PYTHON_BIN" - <<PY
+import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
+ca_dir = Path("$REPO_ROOT") / "client_agent"
+h = hashlib.sha256()
+h.update("$VERSION".encode("utf-8"))
+for fn in ("app_main.py","logging_setup.py","posix_daemon.py","proctor_agent.py","proctor_agent_posix.py","web_shell.py","windows_service.py"):
+    p = ca_dir / fn
+    h.update(f"\n--{fn}--\n".encode("utf-8"))
+    if p.is_file():
+        h.update(p.read_bytes().replace(b"\r\n", b"\n"))
+bundle_hash = h.hexdigest()[:24]
+build_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
 Path("$BUILD_CONFIG").write_text(
     f'DEFAULT_SERVER_URL = {repr("$DEFAULT_SERVER_URL")}\n'
     f'BUILD_VERSION = {repr("$VERSION")}\n'
+    f'BUILD_ID = {repr(build_id)}\n'
+    f'AGENT_BUNDLE_HASH = {repr(bundle_hash)}\n'
     f'APP_ROLE = {repr("$role")}\n'
     f'BUILD_EDITION = {repr("$edition")}\n',
     encoding="utf-8",
@@ -351,12 +365,22 @@ if [ "$BUILD_TARGET" = "all" ] || [ "$BUILD_TARGET" = "student" ]; then
   }
   # Copy Qt permissions plugin (libqdarwinpermissionplugin.dylib) if present in PySide6 wheel,
   # because Nuitka's --include-qt-plugins does not whitelist the 'permissions' family yet.
-  QT_MULTIMEDIA_DIR="$(find "$APP_STAGE" -type d -name "multimedia" | head -n1 || true)"
   QT_PERM_SRC="$("$PYTHON_BIN" -c "import pathlib, PySide6; p = pathlib.Path(PySide6.__file__).resolve().parent / 'Qt' / 'plugins' / 'permissions'; print(p if p.is_dir() else '')" 2>/dev/null || true)"
-  if [ -n "$QT_MULTIMEDIA_DIR" ] && [ -n "$QT_PERM_SRC" ] && [ -d "$QT_PERM_SRC" ]; then
-    QT_PLUGINS_DST="$(dirname "$QT_MULTIMEDIA_DIR")/permissions"
+  QT_PLUGINS_PARENT="$(find "$APP_STAGE" -type d \( -name "multimedia" -o -name "platforms" \) -print -quit | xargs -I{} dirname "{}" 2>/dev/null || true)"
+  if [ -z "$QT_PLUGINS_PARENT" ] && [ -d "$APP_STAGE/Contents/PlugIns" ]; then
+    QT_PLUGINS_PARENT="$APP_STAGE/Contents/PlugIns"
+  fi
+  if [ -n "$QT_PLUGINS_PARENT" ] && [ -n "$QT_PERM_SRC" ] && [ -d "$QT_PERM_SRC" ]; then
+    QT_PLUGINS_DST="$QT_PLUGINS_PARENT/permissions"
     mkdir -p "$QT_PLUGINS_DST"
     cp -Rf "$QT_PERM_SRC/"* "$QT_PLUGINS_DST/" || true
+    for dylib_f in "$QT_PLUGINS_DST"/*.dylib; do
+      if [ -f "$dylib_f" ]; then
+        for rp in "@executable_path" "@executable_path/PySide6/Qt/lib" "@executable_path/../Frameworks"; do
+          install_name_tool -add_rpath "$rp" "$dylib_f" 2>/dev/null || true
+        done
+      fi
+    done
     echo "Bundled Qt permissions plugins into $QT_PLUGINS_DST"
   elif [ -z "$(find "$APP_STAGE" -name "*permission*" -print -quit)" ]; then
     echo "Notice: PySide6 Qt/plugins/permissions not bundled; using native AVFoundation TCC fallback."
