@@ -140,13 +140,23 @@ def test_external_browsers_blocked_from_exam_entry_but_allowed_for_download_gate
     )
 
     # Inside ExamProctor/2.0 native runtime, launch-exam + bootstrap + login succeed
-    l_ok = client.post(
-        "/api/student/portal/launch-exam",
-        headers={"Authorization": f"Bearer {ptok}", "User-Agent": EXAMPROCTOR_UA},
-        json={"slot_id": slot_id, "entry_password": "enter-gate"},
-    )
-    assert l_ok.status_code == 200, l_ok.text
-    parsed = app_main.parse_examproctor_uri(l_ok.json()["launch_uri"])
+    import os
+
+    prev_allow = os.environ.get("EXAMPROCTOR_ALLOWED_DOMAINS")
+    os.environ["EXAMPROCTOR_ALLOWED_DOMAINS"] = "testserver"
+    try:
+        l_ok = client.post(
+            "/api/student/portal/launch-exam",
+            headers={"Authorization": f"Bearer {ptok}", "User-Agent": EXAMPROCTOR_UA},
+            json={"slot_id": slot_id, "entry_password": "enter-gate"},
+        )
+        assert l_ok.status_code == 200, l_ok.text
+        parsed = app_main.parse_examproctor_uri(l_ok.json()["launch_uri"])
+    finally:
+        if prev_allow is None:
+            os.environ.pop("EXAMPROCTOR_ALLOWED_DOMAINS", None)
+        else:
+            os.environ["EXAMPROCTOR_ALLOWED_DOMAINS"] = prev_allow
     ex = client.post("/api/agent/exchange-ticket", json={"ticket": parsed.ticket, "vm_hint": ""})
     assert ex.status_code == 200
     boot_tok = ex.json()["kiosk_bootstrap_token"]

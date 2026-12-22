@@ -229,9 +229,13 @@ try { Object.keys(window).forEach(function(k) { __uaiPreKeys[k] = 1; }); } catch
   window.addEventListener('dragover', function(e) { e.preventDefault(); }, true);
   window.addEventListener('drop', function(e) { e.preventDefault(); e.stopPropagation(); }, true);
   try {
-    window.alert = function(msg) { console.log('[alert]', msg === undefined ? '' : String(msg)); };
-    window.confirm = function(msg) { console.log('[confirm suppressed]', msg === undefined ? '' : String(msg)); return false; };
-    window.prompt = function(msg, def) { console.log('[prompt suppressed]', msg === undefined ? '' : String(msg)); return def !== undefined ? String(def) : null; };
+    ['alert', 'confirm', 'prompt'].forEach(function(fn) {
+      window[fn] = function(msg, def) {
+        console.log('[' + fn + ' suppressed]', msg === undefined ? '' : String(msg));
+        if (fn === 'confirm') return false;
+        if (fn === 'prompt') return def !== undefined ? String(def) : null;
+      };
+    });
   } catch (e) {}
   const attachSubmitGuard = function() {
     window.addEventListener('submit', function(e) {

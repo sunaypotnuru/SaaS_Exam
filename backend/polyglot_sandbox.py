@@ -2090,7 +2090,7 @@ def build_plan(
         raise RuntimeError(f"Language '{lang}' is not installed on this exam server.")
     if spec.get("mode") == "preview":
         raise RuntimeError(
-            f"{spec['label']} is rendered in the IDE Live Preview pane rather than executed via CLI."
+            f"{spec['label']} is preview-only — rendered in the IDE Live Preview pane rather than executed via CLI."
         )
 
     node_heap_mb = min(192, max(64, MEMORY_LIMIT_MB // 3))

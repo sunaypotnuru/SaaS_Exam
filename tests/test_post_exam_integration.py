@@ -206,19 +206,32 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
             headers={**_auth(tok), "Host": host},
             json={"roll_number": roll, "full_name": roll, "year": "FY", "password": "StuPassword@1"},
         )
+        r_sub = client.post(
+            "/api/faculty/subjects",
+            headers={**_auth(tok), "Host": host},
+            json={"subject_code": f"CS-{lab_id}", "subject_name": "Computer Science"},
+        )
+        assert r_sub.status_code in (200, 201), r_sub.text
+        subs = client.get("/api/faculty/subjects", headers={**_auth(tok), "Host": host}).json().get("subjects", [])
+        sub_id = next(s["id"] for s in subs if s["subject_code"] == f"CS-{lab_id}")
         rs = client.post(
             "/api/faculty/slots",
             headers={**_auth(tok), "Host": host},
             json={
                 "exam_lab_id": lab_id,
                 "exam_title": lab_id,
-                "subject_name": "CS",
+                "subject_id": sub_id,
+                "faculty_in_charge": "Dr. Test",
                 "target_year": "FY",
                 "duration_mins": 60,
                 "exam_type": "LAB",
                 "allowed_languages": ["python"],
                 "num_sets": 1,
-                "password": "SlotPassword@1",
+                "auto_generate": False,
+                "entry_password": "entry-pw",
+                "viva_password": "viva-pw",
+                "viva_end_password": "viva-end-pw",
+                "finish_password": "finish-pw",
             },
         )
         assert rs.status_code in (200, 201), rs.text
@@ -228,8 +241,15 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
         assert rl.status_code == 200, rl.text
         rsl = client.post(
             "/api/student/login",
-            headers={"Host": host},
-            json={"roll_number": roll, "password": "StuPassword@1", "exam_lab_id": lab_id, "exam_password": "SlotPassword@1"},
+            headers={
+                "Host": host,
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/126.0.0.0 Safari/537.36 ExamProctor/2.0"
+                ),
+            },
+            json={"roll_number": roll, "password": "StuPassword@1", "exam_lab_id": lab_id, "entry_password": "entry-pw"},
         )
         assert rsl.status_code == 200, rsl.text
         st_tok = rsl.json()["token"]
@@ -241,8 +261,8 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
     slot_b = _create_launch_start(host_b, tb_tok, "DTB-1", "DTB01")
 
     # Suspend tenant B — it should be skipped by downtime compensation
-    r_susp = client.post(
-        f"/api/platform/tenants/{tb['id']}/status",
+    r_susp = client.patch(
+        f"/api/platform/tenants/{tb['id']}",
         headers={**_auth(sup_tok), "Host": "admin.10.0.11.155.sslip.io"},
         json={"status": "SUSPENDED"},
     )
@@ -257,9 +277,12 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
 
     monkeypatch.setattr(hub, "publish_faculty", _spy)
 
-    # Simulate a 120-second server downtime gap in global system_settings
+    # Backdate start_time to 10 min ago and simulate a 120-second server downtime gap in global system_settings
+    ten_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    repo.update("candidates", {"start_time": ten_min_ago, "paused_total_secs": 0, "is_paused": False}, {"slot_id": slot_a["id"], "roll_number": "DTA01"})
+    repo.update("candidates", {"start_time": ten_min_ago, "paused_total_secs": 0, "is_paused": False}, {"slot_id": slot_b["id"], "roll_number": "DTB01"})
     past = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
-    repo.upsert("system_settings", {"key": "server_last_alive_at", "value": past}, on_conflict="key")
+    repo.upsert("system_settings", {"key": "server_last_alive_at", "value": past, "updated_at": past}, on_conflict="key")
 
     from main import service
 
@@ -389,7 +412,7 @@ def test_iframe_blur_guard_and_zero_stale_ip():
     assert "window.confirm = function" in wv_utils
     assert "window.prompt = function" in wv_utils
 
-    # Zero stale 10.0.11.154 references anywhere in repo source (pure Python fallback if git absent)
+    # Zero stale legacy server IP references anywhere in repo source (pure Python fallback if git absent)
     import shutil
 
     stale_ip = "10.0.11." + "154"

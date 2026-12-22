@@ -6406,7 +6406,7 @@ def cand_files(slot_id: str, roll: str, user=Depends(faculty_auth)):
         limit=1,
     )
     files = []
-    if sub and sub[0].get("layer2_zip_b64"):
+    if cand.get("status") != "ACTIVE" and sub and sub[0].get("layer2_zip_b64"):
         try:
             import zipfile
             import io

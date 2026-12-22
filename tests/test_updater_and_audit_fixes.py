@@ -193,10 +193,13 @@ def test_service_and_posix_daemon_install_update_guards(tmp_path):
     ok_win = win_coord.handle_request({"verb": "INSTALL_APP_UPDATE", "installer_path": str(msi), "sha256": msi_sha})
     assert ok_win["ok"] is True
 
-    # Reject while active exam PID is alive (os.getpid())
-    win_coord._active_pid = os.getpid()
-    win_coord._active_create_time = None
-    assert "active exam" in win_coord.handle_request({"verb": "INSTALL_APP_UPDATE", "installer_path": str(msi), "sha256": msi_sha})["error"].lower()
+    # Reject while active exam PID is alive (os.getpid()) — Windows PID check only runs on win32
+    import sys
+
+    if sys.platform == "win32":
+        win_coord._active_pid = os.getpid()
+        win_coord._active_create_time = None
+        assert "active exam" in win_coord.handle_request({"verb": "INSTALL_APP_UPDATE", "installer_path": str(msi), "sha256": msi_sha})["error"].lower()
 
     px_coord = PosixRecoveryCoordinator(state_dir=tmp_path / "px_state", system_executor=lambda op, p: True)
     assert px_coord.handle_request({"verb": "INSTALL_PKG_UPDATE", "pkg_path": str(bad_ext), "sha256": pkg_sha})["ok"] is False
