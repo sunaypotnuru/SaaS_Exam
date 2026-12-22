@@ -267,12 +267,19 @@ class TestDockerHealth:
         assert r.status_code in (200, 400), f"Unexpected SQL reset response: {r.status_code} {r.text}"
 
     def test_postgres_available(self):
-        """Health endpoint should verify active backend database and supported languages"""
+        """Public /api/health stays minimal; /api/health/ready verifies DB, disk & compilers."""
         response = requests.get(f"{BASE_URL}/api/health", timeout=5)
         assert response.status_code == 200
         data = response.json()
         assert data.get("status") in ("ok", "healthy", "degraded")
-        assert data.get("database")
+        assert "database" not in data, "Public /api/health must not leak internal DB engine metadata"
+        ready = requests.get(f"{BASE_URL}/api/health/ready", timeout=5)
+        assert ready.status_code == 200, ready.text
+        rdata = ready.json()
+        assert rdata.get("status") == "ready"
+        assert rdata.get("db_ok") is True
+        assert rdata.get("disk_ok") is True
+        assert all(rdata.get("compilers", {}).get(c) for c in ("gcc", "g++", "python3", "javac"))
         langs = requests.get(f"{BASE_URL}/api/public/languages", timeout=5)
         assert langs.status_code == 200
         lang_ids = {l.get("id") for l in langs.json().get("languages", [])}
