@@ -66,17 +66,20 @@ def _login_tenant_user(client, host: str, email: str, password: str) -> str:
 
 
 def _setup_two_tenants(client, monkeypatch):
+    import uuid
     import config
 
+    tag = uuid.uuid4().hex[:6]
+    slug_a, slug_b = f"pi-{tag}-a", f"pi-{tag}-b"
     monkeypatch.setattr(config, "BASE_DOMAIN", "10.0.11.155.sslip.io")
     monkeypatch.setattr(config, "ALLOWED_BASE_DOMAINS", ["10.0.11.155.sslip.io"])
     monkeypatch.setattr(config, "ADMIN_SUBDOMAIN", "admin")
     monkeypatch.setattr(config, "MULTI_TENANT_STRICT", True)
     sup_tok = _login_platform(client)
-    ta = _make_tenant(client, sup_tok, "collegea", "College A", "admin@a.edu", "AdminA@9K7x!2")
-    tb = _make_tenant(client, sup_tok, "collegeb", "College B", "admin@b.edu", "AdminB@9K7x!2")
-    ta_tok = _login_tenant_user(client, "collegea.10.0.11.155.sslip.io", "admin@a.edu", "AdminA@9K7x!2")
-    tb_tok = _login_tenant_user(client, "collegeb.10.0.11.155.sslip.io", "admin@b.edu", "AdminB@9K7x!2")
+    ta = _make_tenant(client, sup_tok, slug_a, f"College A {tag}", f"admin@{slug_a}.edu", "AdminA@9K7x!2")
+    tb = _make_tenant(client, sup_tok, slug_b, f"College B {tag}", f"admin@{slug_b}.edu", "AdminB@9K7x!2")
+    ta_tok = _login_tenant_user(client, f"{slug_a}.10.0.11.155.sslip.io", f"admin@{slug_a}.edu", "AdminA@9K7x!2")
+    tb_tok = _login_tenant_user(client, f"{slug_b}.10.0.11.155.sslip.io", f"admin@{slug_b}.edu", "AdminB@9K7x!2")
     return sup_tok, ta, tb, ta_tok, tb_tok
 
 
@@ -101,8 +104,8 @@ def test_app_manifest_under_strict_multitenancy_leaks_no_secrets(client, monkeyp
 
 
 def test_student_directory_rbac_and_5col_csv(client, monkeypatch):
-    _sup_tok, _ta, _tb, ta_tok, _tb_tok = _setup_two_tenants(client, monkeypatch)
-    host_a = "collegea.10.0.11.155.sslip.io"
+    _sup_tok, ta, _tb, ta_tok, _tb_tok = _setup_two_tenants(client, monkeypatch)
+    host_a = f"{ta['slug']}.10.0.11.155.sslip.io"
 
     # Admin creates a FACULTY user and a student with formula-like name
     r_fac = client.post(
@@ -194,8 +197,8 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
     from events import hub
 
     sup_tok, ta, tb, ta_tok, tb_tok = _setup_two_tenants(client, monkeypatch)
-    host_a = "collegea.10.0.11.155.sslip.io"
-    host_b = "collegeb.10.0.11.155.sslip.io"
+    host_a = f"{ta['slug']}.10.0.11.155.sslip.io"
+    host_b = f"{tb['slug']}.10.0.11.155.sslip.io"
 
     def _create_launch_start(host, tok, lab_id, roll):
         client.post(
@@ -284,7 +287,7 @@ def test_desktop_host_rewrite_and_trusted_domain_allowlist(monkeypatch):
     assert app_main.is_trusted_server_url("http://10.0.11.155:8473") is True
     assert app_main.is_trusted_server_url("http://collegea.10.0.11.155.sslip.io") is True
     assert app_main.is_trusted_server_url("https://collegeb.examproctor.in") is True
-    assert app_main.is_trusted_server_url("http://10.0.11.154:8473") is False
+    assert app_main.is_trusted_server_url("http://10.0.11." + "154:8473") is False
     assert app_main.is_trusted_server_url("https://evil.example.com") is False
 
     bridge = web_shell._LocalhostTcpBridge.__new__(web_shell._LocalhostTcpBridge)
@@ -386,11 +389,26 @@ def test_iframe_blur_guard_and_zero_stale_ip():
     assert "window.confirm = function" in wv_utils
     assert "window.prompt = function" in wv_utils
 
-    # Zero stale 10.0.11.154 references anywhere in tracked repo files (excluding this test)
-    r_grep = subprocess.run(
-        ["git", "grep", "-n", "10\\.0\\.11\\.154", "--", ".", ":!tests/test_post_exam_integration.py"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert r_grep.returncode == 1 and r_grep.stdout.strip() == "", r_grep.stdout
+    # Zero stale 10.0.11.154 references anywhere in repo source (pure Python fallback if git absent)
+    import shutil
+
+    stale_ip = "10.0.11." + "154"
+    if shutil.which("git") and (ROOT / ".git").exists():
+        r_grep = subprocess.run(
+            ["git", "grep", "-n", stale_ip.replace(".", "\\.")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        assert r_grep.returncode == 1 and r_grep.stdout.strip() == "", r_grep.stdout
+    else:
+        hits = []
+        for sub in ("backend", "frontend/src", "client_agent", "scripts"):
+            d = ROOT / sub
+            if not d.exists():
+                continue
+            for p in d.rglob("*"):
+                if p.is_file() and p.suffix.lower() in {".py", ".js", ".jsx", ".sh", ".ps1", ".bat", ".wxs", ".yml"}:
+                    if stale_ip in p.read_text(encoding="utf-8", errors="ignore"):
+                        hits.append(str(p))
+        assert not hits, hits
