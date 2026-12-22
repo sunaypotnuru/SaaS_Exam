@@ -153,13 +153,20 @@ from gpu_config import (
     MAX_CONCURRENT_GPU_JOBS,
 )
 
-# Configure comprehensive logging for diagnostic purposes
+# Configure comprehensive logging with rotation (prevents multi-hundred-MB unrotated log growth)
+from logging.handlers import RotatingFileHandler as _RotatingFileHandler
+
 logging.basicConfig(
     level=logging.DEBUG if os.environ.get("DEBUG") else logging.INFO,
     format="%(asctime)s [%(levelname)8s] %(name)s:%(lineno)d - %(message)s",
     handlers=[
         logging.StreamHandler(),
-        logging.FileHandler(DATA_DIR / "exam_server.log", mode="a"),
+        _RotatingFileHandler(
+            DATA_DIR / "exam_server.log",
+            maxBytes=20 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        ),
     ],
 )
 try:
@@ -195,6 +202,15 @@ async def lifespan(_app):
     try:
         yield
     finally:
+        logger.info("ExamProctor graceful shutdown drain starting...")
+        try:
+            service.record_server_alive()
+        except Exception:
+            pass
+        try:
+            await hub.broadcast_all("server_restarting", message="Server is restarting for maintenance; your work is saved.")
+        except Exception:
+            pass
         for t in list(_background_tasks):
             if not t.done():
                 t.cancel()
@@ -207,6 +223,7 @@ async def lifespan(_app):
                     _export_executor.shutdown(wait=False, cancel_futures=True)
                 except Exception:
                     pass
+        logger.info("ExamProctor graceful shutdown drain complete.")
 
 
 app = FastAPI(
@@ -323,7 +340,11 @@ async def enforce_https(request: Request, call_next):
 async def request_timing_middleware(request: Request, call_next):
     """Log API request/response timing for debugging test failures."""
     start_time = time.monotonic()
-    request_id = secrets.token_hex(4)
+    _inc_rid = (request.headers.get("X-Request-ID") or "").strip()
+    if _inc_rid and len(_inc_rid) <= 64 and re.fullmatch(r"[A-Za-z0-9._-]+", _inc_rid):
+        request_id = _inc_rid
+    else:
+        request_id = secrets.token_hex(8)
 
     # Extract key request info
     req_ip = client_ip(request)
@@ -333,12 +354,13 @@ async def request_timing_middleware(request: Request, call_next):
 
     logger.debug(f"[REQ {request_id}] {method} {path} from {req_ip}")
 
-    from exam_service import _REQ_IP_CTX, _REQ_MAC_CTX
+    from exam_service import _REQ_ID_CTX, _REQ_IP_CTX, _REQ_MAC_CTX
     _ip_tok = _REQ_IP_CTX.set(req_ip or "")
     _mac_tok = _REQ_MAC_CTX.set(req_mac or "")
+    _rid_tok = _REQ_ID_CTX.set(request_id)
 
     # Resolve Host -> platform plane (`admin.<base>`) or tenant (`<slug>.<base>`)
-    is_health_path = path == "/api/health"
+    is_health_path = path in ("/api/health", "/api/health/live", "/api/health/ready")
     is_static_path = (
         not path.startswith("/api/")
         and not path.startswith("/ws/")
@@ -348,6 +370,7 @@ async def request_timing_middleware(request: Request, call_next):
     if mode == "not_found" and not is_health_path:
         _REQ_IP_CTX.reset(_ip_tok)
         _REQ_MAC_CTX.reset(_mac_tok)
+        _REQ_ID_CTX.reset(_rid_tok)
         return JSONResponse(
             {"detail": host_err or "Unknown tenant host."},
             status_code=404 if MULTI_TENANT_STRICT else 400,
@@ -368,6 +391,7 @@ async def request_timing_middleware(request: Request, call_next):
             if not target_t:
                 _REQ_IP_CTX.reset(_ip_tok)
                 _REQ_MAC_CTX.reset(_mac_tok)
+                _REQ_ID_CTX.reset(_rid_tok)
                 return JSONResponse({"detail": "Support View target tenant not found."}, status_code=404)
             active_support_tid = hdr_support_tid
 
@@ -381,6 +405,7 @@ async def request_timing_middleware(request: Request, call_next):
     ):
         _REQ_IP_CTX.reset(_ip_tok)
         _REQ_MAC_CTX.reset(_mac_tok)
+        _REQ_ID_CTX.reset(_rid_tok)
         return JSONResponse(
             {"detail": "This institution's ExamProctor portal is currently suspended. Contact the platform administrator."},
             status_code=403,
@@ -462,6 +487,7 @@ async def request_timing_middleware(request: Request, call_next):
         reset_request_context(_t_tokens)
         _REQ_IP_CTX.reset(_ip_tok)
         _REQ_MAC_CTX.reset(_mac_tok)
+        _REQ_ID_CTX.reset(_rid_tok)
 
 
 # Multi-level rate limiting to prevent brute-force attacks (HIGH-002 fix)
@@ -1580,6 +1606,44 @@ def health(response: Response):
         response.status_code = 503
         return {"status": "unhealthy", "time": utcnow()}
     return {"status": "ok", "time": utcnow()}
+
+
+@app.get("/api/health/live")
+def health_live():
+    return {"status": "alive", "time": utcnow()}
+
+
+@app.get("/api/health/ready")
+def health_ready(response: Response):
+    import shutil as _shutil
+
+    db_ok = True
+    try:
+        repo.ping()
+    except Exception:
+        db_ok = False
+    disk_free_mb = 0
+    try:
+        usage = _shutil.disk_usage(str(DATA_DIR))
+        disk_free_mb = int(usage.free // (1024 * 1024))
+    except OSError:
+        disk_free_mb = 0
+    compilers = {
+        name: bool(_shutil.which(name))
+        for name in ("gcc", "g++", "python3", "javac")
+    }
+    disk_ok = disk_free_mb >= 256
+    ready = db_ok and disk_ok
+    if not ready:
+        response.status_code = 503
+    return {
+        "status": "ready" if ready else "not_ready",
+        "db_ok": db_ok,
+        "disk_ok": disk_ok,
+        "disk_free_mb": disk_free_mb,
+        "compilers": compilers,
+        "time": utcnow(),
+    }
 
 
 @app.get("/api/public/languages")

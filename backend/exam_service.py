@@ -621,6 +621,7 @@ def validate_roll(raw: Any) -> str:
 # =============================================================================
 _REQ_IP_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("_req_ip_ctx", default="")
 _REQ_MAC_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("_req_mac_ctx", default="")
+_REQ_ID_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("_req_id_ctx", default="")
 _MAC_HEX_RE = re.compile(r"^[0-9a-fA-F]{12}$")
 
 
@@ -894,6 +895,10 @@ class ExamService:
             support_tid = current_support_tenant_id() or None
             explicit_tid = str(tenant_id or "").strip()
             eff_tid = explicit_tid if explicit_tid else (None if (is_platform_context() or str(role or "").upper() == "SUPER_ADMIN") else effective_tenant_id())
+            _details = dict(details) if isinstance(details, dict) else {}
+            _rid = _REQ_ID_CTX.get("")
+            if _rid and "request_id" not in _details:
+                _details["request_id"] = _rid
             audit_entry = {
                 "id": _id("a"),
                 "tenant_id": eff_tid,
@@ -903,7 +908,7 @@ class ExamService:
                 "action": action,
                 "slot_id": slot_id or "",
                 "target": target or "",
-                "details": details or {},
+                "details": _details,
                 "ip": ip or "",
                 "mac_address": clean_mac or "",
                 "created_at": utcnow(),

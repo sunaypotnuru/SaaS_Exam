@@ -41,6 +41,7 @@ scripts/*
 !scripts/build_macos_installer.sh
 !scripts/ExamProctor_Restore_Windows.bat
 !scripts/ExamProctor_Restore_macOS.sh
+!scripts/capacity_selftest.py
 release-assets/
 screenshots/
 markdown_files/

@@ -375,20 +375,22 @@ def _detect_total_cpus() -> int:
 
 _HOST_CPUS = _detect_total_cpus()
 _HOST_RAM_MB = _detect_total_ram_mb()
+# Reserve ~1.5 GB headroom for OS, uvicorn, DB pools & spikes (e.g. ~9.49 GB -> ~8.0 GB execution budget).
+_USABLE_RAM_MB = max(512, _HOST_RAM_MB - 1536)
 
 # Auto-scale compiler, execution, and terminal concurrency to hardware (CPU + RAM)
 # so 100s-1000s of concurrent Run clicks queue smoothly and utilize allocated cores without OOM.
 MAX_CONCURRENT_COMPILATIONS = env_int(
     "MAX_CONCURRENT_COMPILATIONS",
-    max(12, min(256, min(_HOST_CPUS * 4, max(12, _HOST_RAM_MB // 256)))),
+    max(12, min(256, min(_HOST_CPUS * 4, max(12, _USABLE_RAM_MB // 256)))),
 )
 MAX_CONCURRENT_EXECUTIONS = env_int(
     "MAX_CONCURRENT_EXECUTIONS",
-    max(128, min(4096, min(max(256, _HOST_CPUS * 64), max(128, _HOST_RAM_MB // 16)))),
+    max(128, min(4096, min(max(256, _HOST_CPUS * 64), max(128, _USABLE_RAM_MB // 16)))),
 )
 MAX_INTERACTIVE_SESSIONS = env_int(
     "MAX_INTERACTIVE_SESSIONS",
-    max(1024, min(16384, max(_HOST_CPUS * 128, _HOST_RAM_MB // 4))),
+    max(1024, min(16384, max(_HOST_CPUS * 128, _USABLE_RAM_MB // 4))),
 )
 # Per-tenant noisy-neighbor caps (clamped <= scaled host ceilings)
 MAX_CONCURRENT_RUNS_PER_TENANT = min(
