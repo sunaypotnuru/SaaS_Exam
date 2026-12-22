@@ -11,6 +11,7 @@ import { compressImageToDataUrl } from '../../../utils/imageUpload';
 export default function StudentsPage({ user }) {
   const { branding } = useBranding() || {};
   const bulkImportEnabled = branding?.features?.bulk_student_import !== false;
+  const isAdminDir = user?.role === 'ADMIN';
   const toast = useToast();
   const [academicYears, setAcademicYears] = useState(getStoredAcademicYears);
   const [departmentsList, setDepartmentsList] = useState(getStoredDepartments);
@@ -292,14 +293,19 @@ export default function StudentsPage({ user }) {
   return (
     <div className="f-page">
       <div className="f-page-head">
-        <div><h1>Student Directory</h1><p>Master list of students by academic year. Slots auto-enroll students of their target year.</p></div>
-        {editor && <div className="f-btn-row">
-          <button className="f-btn" onClick={() => facultyApi.downloadFile('/faculty/students/template', 'Student_Directory_Template.xlsx').catch((e) => toast(e.message, 'error'))}><Download size={15} /> Excel template</button>
-          <button className="f-btn" onClick={exportDirectoryCsv} title="Export current student list as CSV"><FileSpreadsheet size={15} /> Export CSV</button>
-          <button className="f-btn" disabled={!bulkImportEnabled} title={!bulkImportEnabled ? 'Locked — Bulk Student Import module is not licensed for this institution' : ''} onClick={openUploadModal}><Upload size={15} /> Import Excel / CSV{!bulkImportEnabled ? ' (Locked)' : ''}</button>
-          <button className="f-btn" disabled={!bulkImportEnabled} title={!bulkImportEnabled ? 'Locked — Bulk Student Import module is not licensed for this institution' : ''} onClick={openBulkModal}><ClipboardList size={15} /> Paste list{!bulkImportEnabled ? ' (Locked)' : ''}</button>
-          <button className="f-btn f-btn-primary" onClick={openAddModal}><UserPlus size={15} /> Add student</button>
-        </div>}
+        <div><h1>Student Directory</h1><p>{isAdminDir ? 'Master list of students by academic year. Slots auto-enroll students of their target year.' : 'Read-only student roster (ID, Roll Number, Name, Email ID, Division).'}</p></div>
+        <div className="f-btn-row">
+          {!isAdminDir && (
+            <button className="f-btn" onClick={() => facultyApi.downloadFile(`/faculty/students/export.csv${year && year !== 'ALL' ? `?year=${encodeURIComponent(year)}` : ''}`, 'student_directory.csv').catch((e) => toast(e.message, 'error'))}><FileSpreadsheet size={15} /> Export CSV</button>
+          )}
+          {editor && isAdminDir && <>
+            <button className="f-btn" onClick={() => facultyApi.downloadFile('/faculty/students/template', 'Student_Directory_Template.xlsx').catch((e) => toast(e.message, 'error'))}><Download size={15} /> Excel template</button>
+            <button className="f-btn" onClick={exportDirectoryCsv} title="Export current student list as CSV"><FileSpreadsheet size={15} /> Export CSV</button>
+            <button className="f-btn" disabled={!bulkImportEnabled} title={!bulkImportEnabled ? 'Locked — Bulk Student Import module is not licensed for this institution' : ''} onClick={openUploadModal}><Upload size={15} /> Import Excel / CSV{!bulkImportEnabled ? ' (Locked)' : ''}</button>
+            <button className="f-btn" disabled={!bulkImportEnabled} title={!bulkImportEnabled ? 'Locked — Bulk Student Import module is not licensed for this institution' : ''} onClick={openBulkModal}><ClipboardList size={15} /> Paste list{!bulkImportEnabled ? ' (Locked)' : ''}</button>
+            <button className="f-btn f-btn-primary" onClick={openAddModal}><UserPlus size={15} /> Add student</button>
+          </>}
+        </div>
       </div>
       <div className="f-toolbar">
         <div className="f-segment">{[...academicYears, 'ALL'].map((y) => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y === 'ALL' ? 'All years' : y}</button>)}</div>
@@ -310,31 +316,52 @@ export default function StudentsPage({ user }) {
           <div className="f-table-wrap">
             <table className="f-table">
               <thead>
-                <tr>
-                  <th>Roll number</th>
-                  <th>Name</th>
-                  <th>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <span>Password</span>
-                      <button
-                        type="button"
-                        className="f-icon-btn"
-                        style={{ padding: 2, height: 20, width: 20, background: showAllPasswords ? 'rgba(3,105,161,0.1)' : 'transparent' }}
-                        title={showAllPasswords ? 'Hide all passwords' : 'Show all passwords'}
-                        onClick={() => setShowAllPasswords((v) => !v)}
-                      >
-                        {showAllPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
-                      </button>
-                    </div>
-                  </th>
-                  <th>Year</th>
-                  <th>Section</th>
-                  <th>Department</th>
-                  <th>Email</th>
-                  <th />
-                </tr>
+                {isAdminDir ? (
+                  <tr>
+                    <th>Roll number</th>
+                    <th>Name</th>
+                    <th>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span>Password</span>
+                        <button
+                          type="button"
+                          className="f-icon-btn"
+                          style={{ padding: 2, height: 20, width: 20, background: showAllPasswords ? 'rgba(3,105,161,0.1)' : 'transparent' }}
+                          title={showAllPasswords ? 'Hide all passwords' : 'Show all passwords'}
+                          onClick={() => setShowAllPasswords((v) => !v)}
+                        >
+                          {showAllPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
+                        </button>
+                      </div>
+                    </th>
+                    <th>Year</th>
+                    <th>Section</th>
+                    <th>Department</th>
+                    <th>Email</th>
+                    <th />
+                  </tr>
+                ) : (
+                  <tr>
+                    <th>ID</th>
+                    <th>Roll Number</th>
+                    <th>Name</th>
+                    <th>Email ID</th>
+                    <th>Division</th>
+                  </tr>
+                )}
               </thead>
               <tbody>{rows.map((s) => {
+                if (!isAdminDir) {
+                  return (
+                    <tr key={s.roll_number}>
+                      <td className="mono">{s.id || '—'}</td>
+                      <td className="mono"><b>{s.roll_number}</b></td>
+                      <td>{s.full_name}</td>
+                      <td>{s.email || '—'}</td>
+                      <td>{s.division || s.section || '—'}</td>
+                    </tr>
+                  );
+                }
                 const isRevealed = showAllPasswords || revealedPasswords[s.roll_number];
                 const pw = s.password_plain || '';
                 return (

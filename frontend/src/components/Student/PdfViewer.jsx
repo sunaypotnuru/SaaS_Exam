@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileText, Download, Maximize2, Minimize2, RefreshCw, Shield } from 'lucide-react';
 import { studentApi } from '../../services/api';
+import CanvasPdfViewer from '../Common/CanvasPdfViewer';
 
 export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -8,10 +9,10 @@ export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
   const [blobUrl, setBlobUrl] = useState('');
   const [error, setError] = useState('');
   const containerRef = useRef(null);
+  const prevUrlRef = useRef('');
 
   useEffect(() => {
     let revoked = false;
-    let currentUrl = '';
     const ac = new AbortController();
     studentApi.fetchArtifactBlobUrl(filePath, `${fileInfo?.updated_at || ''}-${reloadKey}`, ac.signal)
       .then((url) => {
@@ -19,7 +20,10 @@ export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
           window.URL.revokeObjectURL(url);
           return;
         }
-        currentUrl = url;
+        if (prevUrlRef.current && prevUrlRef.current !== url) {
+          window.URL.revokeObjectURL(prevUrlRef.current);
+        }
+        prevUrlRef.current = url;
         setError('');
         setBlobUrl(url);
       })
@@ -31,9 +35,15 @@ export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
     return () => {
       revoked = true;
       ac.abort();
-      if (currentUrl) window.URL.revokeObjectURL(currentUrl);
     };
   }, [filePath, fileInfo?.updated_at, reloadKey]);
+
+  useEffect(() => () => {
+    if (prevUrlRef.current) {
+      window.URL.revokeObjectURL(prevUrlRef.current);
+      prevUrlRef.current = '';
+    }
+  }, []);
 
   useEffect(() => {
     const closeFs = () => setIsFullscreen(false);
@@ -156,27 +166,29 @@ export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
             <span>Reload</span>
           </button>
 
-          <button
-            onClick={handleDownload}
-            title="Download PDF"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              padding: '5px 9px',
-              fontSize: '11px',
-              fontWeight: 500,
-              backgroundColor: isDark ? '#232541' : '#f1f5f9',
-              color: isDark ? '#e2e8f0' : '#475569',
-              border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
-              borderRadius: '5px',
-              cursor: 'pointer',
-              transition: 'background 0.15s ease',
-            }}
-          >
-            <Download size={12} />
-            <span>Download</span>
-          </button>
+          {!window?.ExamProctorShell?.isKioskLocked && (
+            <button
+              onClick={handleDownload}
+              title="Download PDF"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '5px 9px',
+                fontSize: '11px',
+                fontWeight: 500,
+                backgroundColor: isDark ? '#232541' : '#f1f5f9',
+                color: isDark ? '#e2e8f0' : '#475569',
+                border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+                borderRadius: '5px',
+                cursor: 'pointer',
+                transition: 'background 0.15s ease',
+              }}
+            >
+              <Download size={12} />
+              <span>Download</span>
+            </button>
+          )}
 
           <button
             onClick={toggleFullscreen}
@@ -213,18 +225,9 @@ export default function PdfViewer({ filePath, fileInfo, theme = 'light' }) {
         {error ? (
           <div style={{ padding: 24, color: '#fca5a5', textAlign: 'center' }}>{error}</div>
         ) : blobUrl ? (
-          <iframe
-            key={`${filePath}-${reloadKey}`}
-            src={`${blobUrl}#toolbar=0&navpanes=0&scrollbar=1`}
-            title={`PDF Preview: ${fileName}`}
-            style={{
-              width: '100%',
-              height: '100%',
-              border: 'none',
-              display: 'block',
-              backgroundColor: '#ffffff',
-            }}
-          />
+          <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+            <CanvasPdfViewer key={`${filePath}-${reloadKey}`} src={blobUrl} title={`PDF Preview: ${fileName}`} theme={theme} />
+          </div>
         ) : (
           <div style={{ padding: 24, color: '#cbd5e1', textAlign: 'center' }}>Loading PDF…</div>
         )}
