@@ -1096,18 +1096,24 @@ def test_supabase_schema_idempotent_column_migrations_before_views():
 
     schema = (Path(__file__).resolve().parents[1] / "supabase_schema.sql").read_text(encoding="utf-8")
     view_pos = schema.index("CREATE OR REPLACE VIEW public.v_candidate_summary")
-    required_alters = (
-        "ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock",
-        "ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations",
-        "ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring",
-        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64",
-        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64",
-        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at",
-        "ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at",
+    required_cols = (
+        ("exam_slots", "auto_lock"),
+        ("exam_slots", "max_violations"),
+        ("exam_slots", "audio_proctoring"),
+        ("candidates", "first_snapshot_b64"),
+        ("candidates", "latest_snapshot_b64"),
+        ("candidates", "first_snapshot_at"),
+        ("candidates", "latest_snapshot_at"),
     )
-    for stmt in required_alters:
-        pos = schema.find(stmt)
-        assert pos != -1, f"Missing idempotent migration in supabase_schema.sql: {stmt}"
-        assert pos < view_pos, f"Migration must run before v_candidate_summary: {stmt}"
+    for table, col in required_cols:
+        alter_stmt = f"ALTER TABLE public.{table} ADD COLUMN IF NOT EXISTS {col}"
+        pos = schema.find(alter_stmt)
+        if pos == -1:
+            # Consolidated fresh schema defines columns directly in CREATE TABLE before views.
+            tbl_start = schema.index(f"CREATE TABLE IF NOT EXISTS public.{table}")
+            tbl_end = schema.index(");", tbl_start)
+            pos = schema.find(f" {col} ", tbl_start, tbl_end)
+            assert pos != -1, f"Missing column {table}.{col} in supabase_schema.sql"
+        assert pos < view_pos, f"{table}.{col} must be defined before v_candidate_summary"
 
 

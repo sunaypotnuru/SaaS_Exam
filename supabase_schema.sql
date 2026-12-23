@@ -1,24 +1,20 @@
 -- =============================================================================
--- EXAMPROCTOR — SUPABASE / POSTGRESQL UNIFIED MULTI-TENANT SCHEMA (OPTION B)
+-- EXAMPROCTOR — CONSOLIDATED SUPABASE / POSTGRESQL 17 MULTI-TENANT SCHEMA
 -- =============================================================================
--- Apply once on a fresh Supabase/PostgreSQL project.
--- For existing single-tenant databases, run `migrations/001_multitenant_option_b.sql`.
+-- Single authoritative schema for fresh installations (0 separate migrations
+-- needed, 0 seed rows, non-destructive — no DROP wipe statements).
+-- For upgrading older existing databases, see `migrations/001`–`005`.
 --
--- IMPORTANT SECURITY NOTE ON RLS:
---   The FastAPI backend connects ONLY with the `service_role` key, which BYPASSES
---   PostgreSQL Row Level Security (RLS). Every table has RLS enabled with NO
---   public/anon policies to block direct client access, AND the backend MUST
---   enforce `tenant_id` filtering on every repository query (enforced in code).
---
--- Key design rules (Option B):
---   * Platform plane (`admin.<base_domain>`): `SUPER_ADMIN` with `tenant_id IS NULL`.
---   * Tenant plane (`<slug>.<base_domain>`): `ADMIN`, `EXAM_DEPT`, `FACULTY`,
---     `INVIGILATOR` with non-null `tenant_id`.
---   * Per-college branding (incl. login background image/color) lives exclusively
---     on `tenants` and is writable ONLY by platform `SUPER_ADMIN`.
---   * Immutable billing ledger (`semester_billing_ledger`) records each student's
---     first active exam per `(tenant_id, semester_code, student_id)` with NO
---     cascade deletes and triggers blocking UPDATE/DELETE.
+-- IMPORTANT SECURITY NOTE ON RLS & `supabase_admin`:
+--   The FastAPI backend connects ONLY with the `service_role` key, which
+--   BYPASSES PostgreSQL Row Level Security (RLS). Every table has RLS enabled
+--   with NO public/anon policies to block direct client access, AND the
+--   backend enforces `tenant_id` filtering on every repository query.
+--   `ALTER DEFAULT PRIVILEGES FOR ROLE postgres ...` below covers objects
+--   created by role `postgres` only — objects created by `supabase_admin`
+--   (e.g., Supabase Dashboard) still require explicit `ENABLE ROW LEVEL
+--   SECURITY` and `REVOKE ... FROM PUBLIC, anon, authenticated` in every
+--   future migration.
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -482,7 +478,8 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 -- Immutability triggers on semester_billing_ledger (PostgreSQL)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.prevent_billing_ledger_mutation()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
 BEGIN
     RAISE EXCEPTION 'semester_billing_ledger is append-only; % is prohibited', TG_OP;
 END;
@@ -497,17 +494,6 @@ DROP TRIGGER IF EXISTS trg_billing_ledger_no_delete ON public.semester_billing_l
 CREATE TRIGGER trg_billing_ledger_no_delete
     BEFORE DELETE ON public.semester_billing_ledger
     FOR EACH ROW EXECUTE FUNCTION public.prevent_billing_ledger_mutation();
-
--- -----------------------------------------------------------------------------
--- Idempotent legacy column migrations (must run before aggregation views)
--- -----------------------------------------------------------------------------
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS auto_lock BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS max_violations INTEGER NOT NULL DEFAULT 5;
-ALTER TABLE public.exam_slots ADD COLUMN IF NOT EXISTS audio_proctoring BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_b64 TEXT;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_b64 TEXT;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS first_snapshot_at TIMESTAMPTZ;
-ALTER TABLE public.candidates ADD COLUMN IF NOT EXISTS latest_snapshot_at TIMESTAMPTZ;
 
 -- -----------------------------------------------------------------------------
 -- Aggregation views (security_invoker so caller RLS applies if non-service role)
@@ -625,7 +611,9 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     buyer_billing_address   TEXT NOT NULL DEFAULT '',
     billable_students       INTEGER NOT NULL DEFAULT 0 CHECK (billable_students >= 0),
     unit_price_paise        INTEGER NOT NULL DEFAULT 0 CHECK (unit_price_paise >= 0),
-    gst_rate_bps            INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
+    gst_rate_bps            INTEGER NOT NULL DEFAULT 1800
+                            CONSTRAINT tenant_invoices_gst_rate_bps_check
+                            CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
     base_amount_paise       INTEGER NOT NULL DEFAULT 0 CHECK (base_amount_paise >= 0),
     cgst_paise              INTEGER NOT NULL DEFAULT 0 CHECK (cgst_paise >= 0),
     sgst_paise              INTEGER NOT NULL DEFAULT 0 CHECK (sgst_paise >= 0),
@@ -642,8 +630,10 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     created_by              TEXT NOT NULL DEFAULT '',
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CHECK (base_amount_paise + gst_amount_paise = total_amount_paise),
-    CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise)
+    CONSTRAINT tenant_invoices_total_math_check
+        CHECK (base_amount_paise + gst_amount_paise = total_amount_paise),
+    CONSTRAINT tenant_invoices_gst_split_check
+        CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created
@@ -652,9 +642,13 @@ CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_sem
     ON public.tenant_invoices (tenant_id, semester_code);
 CREATE INDEX IF NOT EXISTS idx_tenant_invoices_status
     ON public.tenant_invoices (status, financial_year);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_invoices_active_semester
+    ON public.tenant_invoices (tenant_id, semester_code)
+    WHERE status IN ('DRAFT', 'ISSUED', 'PAID');
 
 CREATE OR REPLACE FUNCTION public.trg_fn_tenant_invoices_no_delete()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
 BEGIN
     RAISE EXCEPTION 'tenant_invoices rows cannot be deleted; void the invoice instead.';
 END;
@@ -666,7 +660,8 @@ CREATE TRIGGER trg_tenant_invoices_no_delete
     FOR EACH ROW EXECUTE FUNCTION public.trg_fn_tenant_invoices_no_delete();
 
 CREATE OR REPLACE FUNCTION public.trg_fn_tenant_invoices_protect_issued()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
 BEGIN
     IF OLD.status = 'VOID' THEN
         RAISE EXCEPTION 'VOID invoices are permanently immutable.';
@@ -732,23 +727,6 @@ CREATE TRIGGER trg_audit_log_append_only
     BEFORE UPDATE OR DELETE ON public.audit_log
     FOR EACH ROW EXECUTE FUNCTION public.trg_fn_audit_log_append_only();
 
--- Invoice arithmetic integrity constraints (NOT VALID for legacy compatibility)
-ALTER TABLE public.tenant_invoices
-    DROP CONSTRAINT IF EXISTS tenant_invoices_total_math_check;
-ALTER TABLE public.tenant_invoices
-    ADD CONSTRAINT tenant_invoices_total_math_check
-    CHECK (base_amount_paise + gst_amount_paise = total_amount_paise) NOT VALID;
-
-ALTER TABLE public.tenant_invoices
-    DROP CONSTRAINT IF EXISTS tenant_invoices_gst_split_check;
-ALTER TABLE public.tenant_invoices
-    ADD CONSTRAINT tenant_invoices_gst_split_check
-    CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise) NOT VALID;
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_invoices_active_semester
-    ON public.tenant_invoices (tenant_id, semester_code)
-    WHERE status IN ('DRAFT', 'ISSUED', 'PAID');
-
 ALTER TABLE public.invoice_sequences       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_invoices         ENABLE ROW LEVEL SECURITY;
 
@@ -765,6 +743,9 @@ ALTER FUNCTION public.trg_fn_tenant_invoices_no_delete() SET search_path = publi
 
 REVOKE EXECUTE ON FUNCTION public.trg_fn_tenant_invoices_protect_issued() FROM PUBLIC, anon, authenticated;
 ALTER FUNCTION public.trg_fn_tenant_invoices_protect_issued() SET search_path = public, pg_temp;
+
+REVOKE EXECUTE ON FUNCTION public.trg_fn_audit_log_append_only() FROM PUBLIC, anon, authenticated;
+ALTER FUNCTION public.trg_fn_audit_log_append_only() SET search_path = public, pg_temp;
 
 -- Default privileges for role `postgres` in `public` (objects created by `supabase_admin`
 -- still require explicit ENABLE ROW LEVEL SECURITY & REVOKE in every future migration).

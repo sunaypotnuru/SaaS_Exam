@@ -25,6 +25,8 @@ export default function StudentsPage({ user }) {
     if (m.event === 'directory_changed') refresh();
   }, [refresh]);
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState({ roll_number: '', full_name: '', section: '', email: '', password: '', department: '', year: '' });
   const [editingStudent, setEditingStudent] = useState(null);
@@ -45,6 +47,10 @@ export default function StudentsPage({ user }) {
   const [oneTimeCreds, setOneTimeCreds] = useState(null);
   const editor = user?.role !== 'INVIGILATOR';
   const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedRows = rows.slice(pageStart, pageStart + pageSize);
 
   useEffect(() => {
     facultyApi.academicYears().then((r) => {
@@ -308,8 +314,8 @@ export default function StudentsPage({ user }) {
         </div>
       </div>
       <div className="f-toolbar">
-        <div className="f-segment">{[...academicYears, 'ALL'].map((y) => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y === 'ALL' ? 'All years' : y}</button>)}</div>
-        <div className="f-toolbar-right"><span className="f-muted">{rows.length} student(s)</span><div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
+        <div className="f-segment">{[...academicYears, 'ALL'].map((y) => <button key={y} className={year === y ? 'on' : ''} onClick={() => { setYear(y); setPage(1); }}>{y === 'ALL' ? 'All years' : y}</button>)}</div>
+        <div className="f-toolbar-right"><span className="f-muted">{rows.length} student(s)</span><div className="f-search"><Search size={15} /><input placeholder="Search…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div></div>
       </div>
       <section className="f-card">
         {loading && !data ? <div className="f-center-pad"><div className="spinner" /></div> : rows.length === 0 ? <Empty text={(data?.students || []).length > 0 ? `No students match "${q.trim()}".` : year === 'ALL' ? 'No students in directory yet.' : `No students in ${year} yet.`} /> : (
@@ -350,7 +356,7 @@ export default function StudentsPage({ user }) {
                   </tr>
                 )}
               </thead>
-              <tbody>{rows.map((s) => {
+              <tbody>{pagedRows.map((s) => {
                 if (!isAdminDir) {
                   return (
                     <tr key={s.roll_number}>
@@ -441,6 +447,30 @@ export default function StudentsPage({ user }) {
                 );
               })}</tbody>
             </table>
+          </div>
+        )}
+        {rows.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '10px 14px', borderTop: '1px solid var(--ep-border, #e2e8f0)', fontSize: '.85rem' }}>
+            <span className="f-muted">
+              Showing {pageStart + 1}–{Math.min(pageStart + pageSize, rows.length)} of {rows.length}
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#64748b' }}>
+                Per page
+                <select
+                  aria-label="Rows per page"
+                  value={pageSize}
+                  onChange={(e) => { setPageSize(Number(e.target.value) || 50); setPage(1); }}
+                  style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                >
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+              </label>
+              <button type="button" className="f-btn sm" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</button>
+              <span className="f-muted" style={{ minWidth: 72, textAlign: 'center' }}>Page {safePage} / {totalPages}</span>
+              <button type="button" className="f-btn sm" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+            </div>
           </div>
         )}
       </section>

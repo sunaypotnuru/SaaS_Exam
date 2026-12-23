@@ -3745,6 +3745,111 @@ def _installer_sha256(fp: Path) -> Tuple[int, str]:
     return st.st_size, digest
 
 
+def _parse_semver_tuple(v: str) -> Optional[Tuple[int, ...]]:
+    m = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?", str(v or ""))
+    if not m:
+        return None
+    parts = [int(g) for g in m.groups() if g is not None]
+    return tuple(parts[:3])
+
+
+def _read_release_meta_version(fp: Optional[Path]) -> str:
+    """Read version from release-meta.json alongside the resolved installer."""
+    if fp is not None:
+        candidates: List[Path] = [fp.parent / "release-meta.json"]
+    else:
+        candidates = [
+            PROJECT_ROOT.parent / "release-assets" / "release-meta.json",
+            PROJECT_ROOT / "release-assets" / "release-meta.json",
+        ]
+    seen: set = set()
+    for meta_path in candidates:
+        try:
+            key = str(meta_path.resolve())
+        except OSError:
+            continue
+        if key in seen or not meta_path.is_file():
+            continue
+        seen.add(key)
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(meta, dict):
+            continue
+        if fp is not None:
+            files_map = meta.get("files")
+            if isinstance(files_map, dict):
+                entry = files_map.get(fp.name)
+                if isinstance(entry, dict) and str(entry.get("version") or "").strip():
+                    return str(entry["version"]).strip()
+        top_ver = str(meta.get("version") or "").strip()
+        if top_ver:
+            return top_ver
+    return ""
+
+
+def _read_windows_msi_version(fp: Path) -> str:
+    """Best-effort lightweight MSI ProductVersion extraction without external tools."""
+    if fp.suffix.lower() != ".msi":
+        return ""
+    try:
+        # Check cached Windows Installer property table via msilib if present (Python <= 3.12 on Windows)
+        if os.name == "nt":
+            try:
+                import msilib  # type: ignore
+
+                db = msilib.OpenDatabase(str(fp), msilib.MSIDBOPEN_READONLY)
+                view = db.OpenView("SELECT `Value` FROM `Property` WHERE `Property`='ProductVersion'")
+                view.Execute(None)
+                rec = view.Fetch()
+                val = str(rec.GetString(1) or "").strip() if rec else ""
+                view.Close()
+                if val:
+                    return val
+            except Exception:
+                pass
+        # Cross-platform binary fallback: scan first/last 512 KB for UTF-16LE/ASCII ProductVersion marker
+        sz = fp.stat().st_size
+        with fp.open("rb") as fh:
+            head = fh.read(min(sz, 512 * 1024))
+            tail = b""
+            if sz > 512 * 1024:
+                fh.seek(max(0, sz - 512 * 1024))
+                tail = fh.read(512 * 1024)
+        blob = head + b"\x00" + tail
+        for pat in (
+            rb"ProductVersion(\d+\.\d+\.\d+(?:\.\d+)?)",
+            rb"ProductVersion\x00+(\d+\.\d+\.\d+(?:\.\d+)?)",
+        ):
+            m = re.search(pat, blob)
+            if m:
+                return m.group(1).decode("ascii", errors="ignore").strip()
+    except Exception:
+        return ""
+    return ""
+
+
+def _resolve_installer_version(fp: Optional[Path]) -> str:
+    """Priority: release-meta.json -> macOS filename semver -> Windows MSI metadata -> APP_VERSION env -> '1.0.0'."""
+    meta_ver = _read_release_meta_version(fp)
+    if meta_ver:
+        return meta_ver
+    if fp and fp.is_file():
+        m_ver = re.search(r"-(\d+\.\d+\.\d+)(?=-|\.)", fp.name)
+        if m_ver:
+            return m_ver.group(1)
+        msi_ver = _read_windows_msi_version(fp)
+        if msi_ver:
+            return msi_ver
+    env_ver = (os.environ.get("APP_VERSION") or "").strip()
+    if env_ver:
+        return env_ver
+    if APP_VERSION:
+        return APP_VERSION
+    return "1.0.0"
+
+
 @app.get("/api/kiosk/app-manifest")
 def kiosk_app_manifest(
     os_name: str = "windows",
@@ -3772,11 +3877,7 @@ def kiosk_app_manifest(
     cur_bhash = (current_bundle_hash or "").strip().lower()
     cur_isha = (current_installer_sha256 or "").strip().lower()
 
-    resolved_version = APP_VERSION
-    if fp and fp.is_file():
-        m_ver = re.search(r"-(\d+\.\d+\.\d+)(?=-|\.)", fp.name)
-        if m_ver and (not APP_VERSION or APP_VERSION == "1.0.0"):
-            resolved_version = m_ver.group(1)
+    resolved_version = _resolve_installer_version(fp)
     payload: Dict[str, Any] = {
         "version": resolved_version,
         "bundle_hash": bundle_hash,
@@ -3798,8 +3899,15 @@ def kiosk_app_manifest(
         )
         dl_url = f"/api/kiosk/installer/{clean_os}" + (f"?{dl_q}" if dl_q else "")
         already_applied = bool(cur_isha and cur_isha == sha)
-        ver_differs = bool(cur_ver and cur_ver != resolved_version)
-        hash_differs = bool(cur_bhash and cur_bhash != bundle_hash)
+        srv_vt = _parse_semver_tuple(resolved_version)
+        cur_vt = _parse_semver_tuple(cur_ver)
+        if srv_vt and cur_vt:
+            ver_newer = srv_vt > cur_vt
+            ver_older = srv_vt < cur_vt
+        else:
+            ver_newer = bool(cur_ver and cur_ver != resolved_version)
+            ver_older = False
+        hash_differs = bool(cur_bhash and cur_bhash != bundle_hash and not ver_older)
         payload.update(
             {
                 "available": True,
@@ -3808,7 +3916,7 @@ def kiosk_app_manifest(
                 "size": sz,
                 "sha256": sha,
                 "download_url": dl_url,
-                "update_available": bool((ver_differs or hash_differs) and not already_applied),
+                "update_available": bool((ver_newer or hash_differs) and not already_applied),
             }
         )
     return payload

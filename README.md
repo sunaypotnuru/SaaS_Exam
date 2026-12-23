@@ -21,11 +21,15 @@ Standard external browsers (Chrome, Edge, Firefox, Safari) are restricted solely
 * **16-Language Polyglot & Web Preview Targets + Live SQL Engines:**
   * Isolated Linux execution per candidate UID (`200000+`) with `iptables` kernel egress filtering (`CAP_NET_ADMIN`) restricting outbound traffic strictly to internal MariaDB/MySQL and PostgreSQL containers.
   * Supports **Python 3** (NumPy, Pandas, SciPy, SymPy, Statsmodels, Scikit-learn, Matplotlib, Seaborn, PyTorch, TensorFlow, OpenCV, NetworkX, Flask), **C (GCC)**, **C++ (G++ w/ PCH)**, **Java 17**, **JavaScript (Node.js)**, **TypeScript**, **Go**, **Rust**, **PHP**, **Ruby**, **R**, **Bash**, **SQL** (MariaDB/MySQL, PostgreSQL 16, SQLite), plus sandboxed live preview targets for **HTML5**, **CSS3**, and **React (JSX/TSX)**—with optional NVIDIA CUDA/GPU container acceleration.
-* **Hybrid Database Engine:**
-  * Single repository abstraction supporting **Supabase (PostgREST + PostgreSQL)** and local **SQLite**, initialized from a unified [supabase_schema.sql](supabase_schema.sql) schema (including native `mac_address`, `marks_published`, `transcript_published`, and `can_publish_transcripts` columns with graceful `PGRST204` compatibility) without split-brain mid-session fallbacks.
-* **Proctoring, Integrity & Accessibility Compliance:**
-  * Server-authoritative countdown timers with Pause-for-Viva, late-entry windows (30-minute default on new slots), per-candidate extensions, auto-lock rules (disabled automatically when a candidate is not actively in an exam or the slot has concluded), slot-level camera/audio/completion/VM toggles, webcam absence exemption (`CAMERA_HARDWARE_ABSENT`, 0 anomaly points), Bluetooth audio/permission lockdown & restoration, foreground app window logging, hardware MAC address capture & mid-exam `DEVICE_MAC_CHANGED` detection, and multi-finger trackpad gesture suppression.
-  * HMAC-SHA256 evidence sealing, AST/token similarity comparison, offline Monaco IntelliSense across 13 languages, and 5-tier role separation (`SUPER_ADMIN`, `DEAN`, `EXAM_DEPT`, `FACULTY`, `INVIGILATOR`, plus `STUDENT`).
+* **Hybrid Multi-Tenant SaaS Database Engine:**
+  * Single repository abstraction supporting **Supabase (PostgREST + PostgreSQL 17)** and local **SQLite**, initialized from one consolidated, non-destructive, seed-free [supabase_schema.sql](supabase_schema.sql) (18 RLS-locked tables, 2 `security_invoker=true` views, 4 locked trigger functions with `SET search_path = public, pg_temp`, zero extra migrations on fresh installs; `migrations/001`–`005` kept for upgrading older databases) without split-brain mid-session fallbacks.
+* **Proctoring, Integrity, Auto-Update & Accessibility Compliance:**
+  * Server-authoritative countdown timers with Pause-for-Viva, late-entry windows (30-minute default on new slots), per-candidate extensions, tiered anomaly & episode-aware dedup policy (kiosk-blocked switch/gesture attempts & silent OS/AV helpers = `0 pts INFO`; unknown visible foreground popups = `1 pt WARN`; high-risk prohibited apps = `2 pts HIGH` with slow-kill + helper dedup; deliberate relaunch scores anew; `BULK_INSERT` removed), `auto_lock` toggle, webcam absence exemption (`CAMERA_HARDWARE_ABSENT`, 0 pts), Bluetooth lockdown & restoration, hardware MAC capture & mid-exam `DEVICE_MAC_CHANGED` detection, and multi-finger trackpad gesture suppression.
+  * CI-stamped auto-versioned native installers (`1.0.<run_number>`) with `release-meta.json` manifest discovery (`GET /api/kiosk/app-manifest?os_name=windows|macos`) and SHA-256 verified **"Restart to Update"** (Windows `ExamProctorService` / Burn `UpgradeCode` upgrade; macOS `LaunchDaemon` `.pkg` upgrade preserving `in.universalai` bundle ID and TCC grants).
+  * HMAC-SHA256 evidence sealing, AST/token similarity comparison, offline Monaco IntelliSense across 13 languages, `StudentsPage` pagination (`50` / `100` per page) with strict 5-column read-only roster (`ID, Roll Number, Name, Email ID, Division`) for `FACULTY`/`EXAM_DEPT`, and multi-tenant role separation (`SUPER_ADMIN` platform scope, plus tenant-scoped `ADMIN`, `EXAM_DEPT`, `FACULTY`, `INVIGILATOR`, and `STUDENT`).
+* **Platform Support Matrix (Linux Scope):**
+  * **Linux Server / Docker:** Fully supported (`exam-server` + `exam-mysql` + `exam-postgres` with per-UID `iptables` isolation).
+  * **Linux Desktop Client:** Not supported as a native kiosk app (Windows x64 and macOS `arm64`/`x86_64` only).
 
 ---
 
@@ -35,8 +39,32 @@ Standard external browsers (Chrome, Edge, Firefox, Safari) are restricted solely
 |---|---|
 | **Backend API & Sandbox** | Python 3.12, FastAPI, Uvicorn, Pydantic v2, httpx, Cryptography, PyCryptodome, PyMySQL, psycopg2-binary, OpenPyXL, psutil |
 | **Frontend SPA** | React 19, Vite 8, Monaco Editor, xterm.js, Babel Standalone, Lucide Icons |
-| **Desktop Shells & Daemons** | PySide6 (`QtWebEngineWidgets` / `QtWebChannel`), Nuitka, PyObjC/AppKit/CoreGraphics (macOS), Win32 `ctypes`/WMI/COM (Windows), WiX v5 (`.msi`/`.exe`), macOS `pkgbuild`/`productbuild` (`.pkg`/`.dmg`) |
-| **Databases & Runtime** | Supabase (PostgREST/PostgreSQL), SQLite, MariaDB 11.4 LTS (`exam-mysql`), PostgreSQL 16 (`exam-postgres`), Docker & Compose |
+| **Desktop Shells & Daemons** | PySide6 (`QtWebEngineWidgets` / `QtWebChannel`), Nuitka, PyObjC/AppKit/CoreGraphics (macOS), Win32 `ctypes`/WMI/COM (Windows), WiX v5.0.2 (`.msi`/`.exe`), macOS `pkgbuild`/`productbuild` (`.pkg`/`.dmg`) |
+| **Databases & Runtime** | Supabase (PostgreSQL 17 + PostgREST), SQLite, MariaDB 11.4 LTS (`exam-mysql`), PostgreSQL 16/17 (`exam-postgres`), Docker & Compose |
+
+---
+
+## Campus Lab DNS Quick Check (`*.sslip.io` / Custom Domain)
+
+From any student/faculty laptop on campus Wi-Fi, verify wildcard subdomain resolution before the exam:
+
+```powershell
+# Windows (Command Prompt / PowerShell)
+nslookup admin.<BASE_DOMAIN>
+nslookup <college-slug>.<BASE_DOMAIN>
+```
+
+```bash
+# macOS
+nslookup admin.<BASE_DOMAIN>
+nslookup <college-slug>.<BASE_DOMAIN>
+```
+
+Both must resolve to the exam server LAN/public IP (no router DNS-rebinding block).
+
+## External Production Launch Gates (Post-LAN)
+
+Before public internet rollout beyond campus LAN testing, complete: custom domain + wildcard TLS (`FORCE_HTTPS=true`, Caddy/Cloudflare), Ed25519 manifest signing, Authenticode & Apple Developer ID code-signing certificates, Supabase Pro PITR backups, S3/R2 offload for inline base64 media/ZIPs, off-host automated backup node, CA review of GST/SAC (`998314`) invoices, DPDP Act 2023 privacy/retention legal sign-off, `pillow>=13.1.x` upgrade watch, and physical Windows/macOS lab hardware kiosk checks.
 
 ---
 

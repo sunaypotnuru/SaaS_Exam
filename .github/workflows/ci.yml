@@ -883,7 +883,7 @@ jobs:
             sleep $((attempt * 10))
           done
 
-      - name: Verify non-empty installers & generate SHA256SUMS.txt
+      - name: Verify non-empty installers & generate SHA256SUMS.txt + release-meta.json
         run: |
           ls -lh release-assets/
           cd release-assets
@@ -892,13 +892,39 @@ jobs:
           done
           sha256sum ExamProctor-x64.msi ExamProctorSetup-x64.exe ExamProctorFaculty-x64.msi ExamProctorFacultySetup-x64.exe ExamProctor*.pkg ExamProctor*.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          APP_VER="1.0.${{ github.run_number }}" COMMIT_SHA="${{ github.sha }}" RUN_ID="${{ github.run_id }}" RUN_NUM="${{ github.run_number }}" python3 - <<'PY'
+          import datetime, hashlib, json, os, pathlib
+          ver = os.environ["APP_VER"]
+          files = {}
+          for p in sorted(pathlib.Path(".").iterdir()):
+              if p.is_file() and p.suffix.lower() in (".msi", ".exe", ".pkg", ".dmg"):
+                  h = hashlib.sha256()
+                  with p.open("rb") as fh:
+                      for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                          h.update(chunk)
+                  files[p.name] = {
+                      "version": ver,
+                      "size": p.stat().st_size,
+                      "sha256": h.hexdigest().lower(),
+                  }
+          meta = {
+              "version": ver,
+              "commit": os.environ["COMMIT_SHA"],
+              "run_id": os.environ["RUN_ID"],
+              "run_number": int(os.environ["RUN_NUM"]),
+              "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+              "files": files,
+          }
+          pathlib.Path("release-meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          PY
 
-      - name: Upload SHA256SUMS & prune stale CI pre-releases
+      - name: Upload SHA256SUMS, release-meta.json & prune stale CI pre-releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="ci-build-${{ github.run_id }}"
-          gh release upload "$TAG" release-assets/SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
+          gh release upload "$TAG" release-assets/SHA256SUMS.txt release-assets/release-meta.json --repo "${{ github.repository }}" --clobber
           gh release list --repo "${{ github.repository }}" --limit 20 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease and (.tagName | startswith("ci-build-"))) | .tagName' | while read -r old_tag; do
             if [ -n "$old_tag" ] && [ "$old_tag" != "$TAG" ]; then
               gh release delete "$old_tag" --repo "${{ github.repository }}" --cleanup-tag -y || true
@@ -925,7 +951,7 @@ jobs:
           TAG="ci-build-${{ github.run_id }}"
           mkdir -p release-assets
           for attempt in 1 2 3; do
-            if gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*.msi' --pattern '*.exe' --pattern '*.pkg' --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --clobber; then
+            if gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*.msi' --pattern '*.exe' --pattern '*.pkg' --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --pattern 'release-meta.json' --clobber; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then exit 1; fi
@@ -948,6 +974,7 @@ jobs:
             release-assets/ExamProctor*.dmg
             release-assets/ExamProctor*.pkg
             release-assets/SHA256SUMS.txt
+            release-assets/release-meta.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

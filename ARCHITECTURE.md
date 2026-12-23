@@ -36,7 +36,7 @@ ExamProctor uses a client-server architecture designed to operate reliably over 
 |    - Isolated WebEngine storage & config; no privileged service/hooks        |
 +---------------------------------------+--------------------------------------+
                                         |
-                                        | HTTP / WebSocket (HOST_PORT: 8473 -> Container: 8000)
+                                        | HTTP / WebSocket (Port 80 reverse proxy -> Container: 8000)
                                         | (WebEngine loopback TCP proxy bridges LAN HTTP -> 127.0.0.1 for WebRTC)
                                         v
 +------------------------------------------------------------------------------+
@@ -81,7 +81,7 @@ The backend separates HTTP/WebSocket transport (`main.py`), domain logic (`exam_
 | Module | Responsibility |
 |---|---|
 | **`backend/config.py`** | Loads `.env` and `backend/.env`, resolves `PROJECT_ROOT`, `DATA_DIR`, `REACT_DIST_DIR`, `CLIENT_AGENT_DIR`, ephemeral secrets, database selection (`DB_BACKEND`), concurrency caps, timeout bounds, and strict HTTP proxy settings. |
-| **`backend/main.py`** | FastAPI entrypoint defining middleware (`_SelectiveGZipMiddleware`, CORS, strict proxy HTTPS redirect, DDoS token-bucket flood shield `TokenBucketShield`, `_DownloadGuard`, `_WsConnectionGuard`), Pydantic request models, REST routes, WebSocket handlers, native installer serving, and emergency `.bat`/`.sh` script routes. |
+| **`backend/main.py`** | FastAPI entrypoint defining middleware (`_SelectiveGZipMiddleware`, CORS, `X-Request-ID`, strict proxy HTTPS redirect, DDoS token-bucket flood shield `TokenBucketShield`, `_DownloadGuard`, `_WsConnectionGuard`), Pydantic request models, REST routes, WebSocket handlers, `release-meta.json`-aware native installer manifest (`GET /api/kiosk/app-manifest?os_name=windows|macos`), and emergency `.bat`/`.sh` script routes. |
 | **`backend/main_state.py`** | Shared mutable server runtime state (`BOOT_TIME`, in-memory presence/WebSocket registry `presence`) tracking connected candidates, heartbeats, active epochs, and live faculty monitors. |
 | **`backend/exam_service.py`** | Core domain engine (`service` singleton): slot lifecycle state machine (`DRAFT` → `LAUNCHED` → `COMPLETED`), candidate enrollment, portal authentication, single-use launch tickets, `session_epoch` eviction, server-authoritative timers (with viva pause and per-student extensions), telemetry event rules (`EVENT_RULES`) & weighted auto-lock, auto-submission/unsubmit, MCQ shuffling & evaluation, and audit logging. |
 | **`backend/database.py`** | Thread-safe repository interface (`repo`) implemented identically by `SupabaseBackend` (pooled `httpx` PostgREST client with retry logic, `PGRST204` missing-column fallback, `ReadTimeout` non-idempotent POST protection, and explicit HTTP error propagation) and `SQLiteBackend` (runtime translator for `supabase_schema.sql` with boolean/JSON column round-tripping and write locks). Chosen deterministically at startup—zero split-brain fallback. |
@@ -108,10 +108,10 @@ Configured across `Dockerfile`, `backend/polyglot_sandbox.py`, and `frontend/src
 |---|---|---|
 | **Python 3** | Python 3.12.8 + `requirements.txt` scientific/ML stack | Direct execution; includes NumPy, Pandas, SciPy, SymPy, Matplotlib, Seaborn, Scikit-learn, TensorFlow (CUDA 12/CPU), PyTorch + torchvision/torchaudio (CUDA 13/CPU), OpenCV, Pillow, NetworkX, Flask, BeautifulSoup4, Requests, PyMySQL, psycopg2. |
 | **C / C++** | GCC 12 / G++ (`stdc++.h` precompiled header at `/opt/uai_pch/bits`) | Compiled via `gcc`/`g++ -std=gnu++20` with bounded compilation semaphore (`_compile_sem`). |
-| **Java** | OpenJDK 17 (`openjdk-17-jdk-headless`) | `javac` compilation + `java` execution with heap caps. |
+| **Java** | OpenJDK 17 (`openjdk-17-jdk-headless`) | `javac` compilation (`-J-Xmx`, `-J-Xss8m`, `-J-XX:+UseSerialGC`) + `java` execution (`-Xmx`, `-Xss8m`, `-XX:MaxMetaspaceSize=128m`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+UseSerialGC`, `-XX:TieredStopAtLevel=1`). |
 | **JavaScript / TypeScript** | Node.js + TypeScript 5 (`tsc` + `@types/node@20`) | Direct Node execution / `tsc` transpilation to ES/CommonJS. |
 | **Go / Rust / PHP / Ruby / R / Bash** | `golang-go`, `rustc`, `php-cli`, `ruby`, `r-base-core`, `/bin/bash` | Compiled or interpreted inside per-student working directory with bounded output size (`MAX_OUTPUT_BYTES`) and CPU/wall-clock limits. |
-| **SQL** | `sqlite3`, `mariadb-client`, `postgresql-client-16` | Candidate queries execute inside isolated candidate-scoped schemas/databases in `exam-mysql`, `exam-postgres`, or ephemeral SQLite files. |
+| **SQL** | `sqlite3`, `mariadb-client`, `postgresql-client-17` | Candidate queries execute inside isolated candidate-scoped schemas/databases in `exam-mysql`, `exam-postgres`, or ephemeral SQLite files. |
 | **HTML5 / CSS3 / React (JSX/TSX)** | Built-in client sandbox (`iframe sandbox="allow-scripts allow-modals"` + local `@babel/standalone`) | Real-time browser preview pane for frontend/web labs with zero `allow-same-origin` privilege; reported natively in `GET /api/faculty/system` health checks. |
 
 ### Four-Layer Sandbox Isolation
@@ -133,7 +133,7 @@ Configured across `Dockerfile`, `backend/polyglot_sandbox.py`, and `frontend/src
 * **`client_agent/web_shell.py`:** Hardened embedded Chromium shell (`PySide6` `QMainWindow` + `QWebEngineView` + `QWebChannel` `NativeProctorBridge`):
   * **Ephemeral Student Profile & Startup Fullscreen:** Student desktop sessions run exclusively with ephemeral RAM-only `QWebEngineProfile` storage (`NoCache`, `NoPersistentCookies`, paired with `sessionStorage` in Chrome/SPA) so closing and reopening always requires fresh credential entry; desktop shells default to maximized/fullscreen on startup. Faculty uses isolated `ExamProctorFaculty` storage (`%LOCALAPPDATA%\ExamProctorFaculty` / `~/Library/Application Support/ExamProctorFaculty`).
   * **Hardware MAC Telemetry (`X-Device-MAC`):** Both `ExamRequestInterceptor` and `proctor_agent` / `proctor_agent_posix` inject the workstation's primary physical MAC address header so NAT/Docker proxy IPs never obscure device identity.
-  * **LAN HTTP WebRTC Proxy (`_LocalhostTcpBridge`):** Translates non-TLS LAN origins (`http://10.x.x.x:8473`, `http://192.168.137.1:8473`) transparently to `http://127.0.0.1:<ephemeral_port>` inside Chromium so camera/microphone `getUserMedia()` succeeds on LAN exam networks without self-signed certificates.
+  * **LAN HTTP WebRTC Proxy (`_LocalhostTcpBridge`):** Translates non-TLS LAN origins (`http://<tenant>.<base-domain>`, `http://10.x.x.x`, `http://192.168.137.1`) transparently to `http://127.0.0.1:<ephemeral_port>` inside Chromium so camera/microphone `getUserMedia()` succeeds on LAN exam networks without self-signed certificates.
   * **Strict Request Interceptor (`ExamRequestInterceptor`):** Blocks navigation away from the exam origin and strips unauthorized file/DevTools/external URL requests during locked sessions.
   * **Shortcut & UI Hardening:** Application-level `QShortcut` guards block Refresh/DevTools/Close/Paste shortcuts during locked exams (preserving terminal `Ctrl+C`), while `MultiMonitorCurtainManager` monitors `screenAdded`/`screenRemoved` to render borderless level-`1000` black curtains over every non-primary display.
   * **OS Permission Pre-Flight Bridge (`checkPermissions`, `requestPermission`):** Probes Windows Privacy ConsentStore (`webcam`/`microphone`) and macOS TCC (`Accessibility`, `Input Monitoring`, `Screen Recording`, `Camera`, `Microphone`) before exam entry so OS prompts never interrupt an active session.
@@ -162,7 +162,10 @@ Configured across `Dockerfile`, `backend/polyglot_sandbox.py`, and `frontend/src
 
 ### Telemetry, Camera & Bluetooth Policy
 
-* **Weighted Anomaly Scoring (`EVENT_RULES`):** Security violations (tab/focus switches, secondary display changes, prohibited processes, VM indicators, DevTools probes, webcam obstruction/missing face, audio threshold triggers) contribute weighted risk points and increment the candidate anomaly tally toward optional auto-lock (`auto_lock` threshold).
+* **Tiered Weighted Anomaly Scoring & Episode-Aware Dedup (`EVENT_RULES`):**
+  * **0 pts (`INFO`):** Kiosk-blocked switch/gesture attempts (`ALT_TAB_ATTEMPT`, `CMD_TAB_ATTEMPT`, `TOUCHPAD_GESTURE_ATTEMPT`, `TAB_SWITCH_RETURN`) when `require_agent=True`, silent/headless OS & antivirus background processes (Windows Defender, McAfee `mcshield`/`mfemms`/`mfevtps`/`mcagent`, macOS `VShieldScanner`/`fmpd`/`McAfee Reporter`, etc.), and removed `BULK_INSERT`.
+  * **1 pt (`WARN`):** Visible non-cheat / unclassified foreground popups or unknown killed `.exe`/`.app` with per-app cooldown.
+  * **2 pts (`HIGH`):** High-risk prohibited apps (external browsers, AI assistants/IDEs, chat/messaging, remote desktop). Episode-aware dedup collapses lingering slow-kill windows (5–20s), Electron helper processes, and `KILLED`-before-`DETECTED` races into **1 anomaly**, while a deliberate relaunch after confirmed exit scores as a **new anomaly**.
 * **Zero-Point Exemptions:**
   * Blocked keyboard/shortcut attempts (`KB_SHORTCUT_BLOCKED`) emit informative bottom-left warnings without penalizing student scores.
   * **Hardware Camera Absence (`CAMERA_HARDWARE_ABSENT` = 0 pts):** Lab workstations lacking physical cameras (detected via `enumerateDevices()` / OS probe) or slots with `enable_camera_proctoring = false` never penalize students or trigger camera lockouts.
@@ -193,7 +196,11 @@ Built with React 19 + Vite 8 (`frontend/src/`) and served locally with zero exte
 
 ## 7. Database Schema & Indexing (`supabase_schema.sql`)
 
-All structured state resides in **13 normalized PostgreSQL/Supabase tables** (automatically translated for local SQLite when `DB_BACKEND=sqlite`), plus summary views (`v_slot_overview`, `v_candidate_summary`) and composite indexes for low-latency exam queries:
+All structured state resides in **18 normalized PostgreSQL 17 / Supabase tables** (consolidated in [supabase_schema.sql](supabase_schema.sql) with zero extra migrations needed for fresh installs; `migrations/001`–`005` retained for older DB upgrades; translated automatically for local SQLite when `DB_BACKEND=sqlite`), plus `2` `security_invoker=true` summary views (`v_slot_overview`, `v_candidate_summary`), `4` locked trigger functions (`prevent_billing_ledger_mutation`, `trg_fn_tenant_invoices_no_delete`, `trg_fn_tenant_invoices_protect_issued`, `trg_fn_audit_log_append_only` — all `SET search_path = public, pg_temp` and revoked from `PUBLIC`/`anon`/`authenticated`), and `ALTER DEFAULT PRIVILEGES FOR ROLE postgres`:
+
+*Core multi-tenant & billing tables added alongside the 13 exam tables:* **`tenants`** (slug, branding, quotas, plan/GST, lifecycle status), **`tenant_settings`** (per-tenant config), **`semester_billing_ledger`** (append-only billable seats), **`invoice_sequences`** (FY-scoped Rule 46 counter), and **`tenant_invoices`** (validated GST/math CHECKs, `uq_tenant_invoices_active_semester`, immutability triggers).
+
+> **Note:** Linux is supported for **server/Docker hosting** only; the **desktop kiosk client** targets Windows x64 and macOS (`arm64`/`x86_64`).
 
 | Table | Purpose & Key Columns |
 |---|---|
@@ -219,6 +226,7 @@ All structured state resides in **13 normalized PostgreSQL/Supabase tables** (au
 
 * `GET /api/health` — Live health probe (database connectivity, writability, monitor loop health, dropped event counter).
 * `GET /api/public/languages`, `GET /api/public/branding`, `GET /api/public/vm-policy`, `GET /api/public/platforms` — Runtime capabilities, institutional branding, VM enforcement metadata, and supported client platforms.
+* `GET /api/kiosk/app-manifest?os_name=windows|macos&arch=...&role=student|faculty&current_version=...` — Returns latest bundle fingerprint, `release-meta.json`-backed auto-version (`1.0.<run_number>`), SHA-256 checksum, and semver-aware `update_available` flag (no downgrade banners).
 * `GET|HEAD /api/kiosk/installer/{os_name}` — Serves role- and arch-matched native installers (`windows`, `faculty-windows`, `macos?arch=arm64|x86_64`, `faculty-macos?arch=arm64|x86_64`).
 * `GET|HEAD /api/kiosk/restore-script/{os_name}` — Serves standalone emergency recovery scripts (`windows` → `ExamProctor_Restore_Windows.bat`, `macos` → `ExamProctor_Restore_macOS.sh`).
 * `POST /api/unlock/verify`, `POST /api/student/unlock-verify` — Authenticates student credentials for `/unlock` recovery actions (`examproctor://restore`, `ExamProctor --restore`, script download URLs).
@@ -248,7 +256,7 @@ All structured state resides in **13 normalized PostgreSQL/Supabase tables** (au
 ### Windows Native Installers (`scripts/build_windows_nuitka.ps1`, `installer/windows/*.wxs`)
 
 * Compiles standalone Nuitka distributions (`ExamProctor.exe`, `ExamProctorService.exe`, and `ExamProctorFaculty.exe`) embedding `PySide6-WebEngine`, `certifi`, stripped unnecessary Chromium locale/debug blobs, and runs `--self-check` integrity verification before WiX packaging.
-* WiX Toolset v5 produces both silent/enterprise `.msi` packages (`Product.wxs`, `FacultyProduct.wxs`) and branded Burn `.exe` wizards (`Bundle.wxs`, `FacultyBundle.wxs`, `ExamProctorUI.wxs`) with pre-install Privacy/EULA & Desktop shortcut selection, `examproctor://` & `.examproctor` associations, same-version upgrade support (`MajorUpgrade AllowSameVersionUpgrades="yes"`), and Windows service registration (`ExamProctorService`).
+* WiX Toolset **v5.0.2** produces both silent/enterprise `.msi` packages (`Product.wxs`, `FacultyProduct.wxs`) and branded Burn `.exe` wizards (`Bundle.wxs`, `FacultyBundle.wxs`, `ExamProctorUI.wxs`) auto-versioned to `1.0.<run_number>` via `APP_VERSION` (`1.0.0` local default) while preserving MSI `UpgradeCode`s so newer `.exe`/`.msi` releases run clean in-place **Upgrades** (not Repair/Uninstall prompts). CI publishes `release-meta.json` alongside `SHA256SUMS.txt` for drift-free **"Restart to Update"** detection.
 
 ### macOS Native Installers (`scripts/build_macos_installer.sh`, `installer/macos/*`)
 

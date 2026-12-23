@@ -6,13 +6,13 @@
 1. Freeze live exam slots and take a full backup:
    - Run `python scripts/backup_exam_data.py` (set `SUPABASE_DB_URL` if using external PostgreSQL/Supabase).
    - Export each college logically if needed: `python scripts/backup_exam_data.py --tenant-slug default --sqlite-path <copied-sqlite>`.
-2. Confirm `migrations/001_multitenant_option_b.sql` has been tested against a **staging clone** of the production Supabase/PostgreSQL database first.
+2. Fresh databases initialize cleanly from the single consolidated `supabase_schema.sql` (18 tables, 0 migrations, 0 seeds). For older existing databases, confirm `migrations/001`–`005` have been tested against a **staging clone** of the production Supabase/PostgreSQL 17 database first.
 3. Verify `SUPER_ADMIN` credentials (`PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD`) and default college `ADMIN` accounts after migration.
 4. Rotate `SESSION_SECRET` and `EVIDENCE_HMAC_KEY` only with a documented transition plan (rotating `EVIDENCE_HMAC_KEY` invalidates verification of historical bundles signed with the old key).
 
 ## 2. DNS, TLS & `netsh portproxy` Retirement
 1. Point wildcard DNS `*.<BASE_DOMAIN>` and `admin.<BASE_DOMAIN>` to the Ubuntu primary server IP.
-2. Check for **DNS rebinding protection** on campus/office routers if testing with `*.10.0.11.155.sslip.io` (RFC 1918 replies are sometimes dropped by ISP DNS resolvers; add split-horizon DNS or router allowlist if needed).
+2. Check for **DNS rebinding protection** on campus/office routers if testing with `*.<BASE_DOMAIN>` (RFC 1918 replies are sometimes dropped by ISP DNS resolvers; verify from a lab laptop with `nslookup admin.<BASE_DOMAIN>` and `nslookup <college-slug>.<BASE_DOMAIN>`).
 3. On the old Windows host (after cutover), retire the portproxy rule:
    ```powershell
    netsh interface portproxy delete v4tov4 listenport=80 listenaddress=0.0.0.0

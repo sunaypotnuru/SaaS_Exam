@@ -286,7 +286,7 @@ def _normalize_question_paper_pdf(raw_b64: str) -> tuple[str, bytes]:
     txt = str(raw_b64 or "").strip()
     if txt.lower().startswith("data:"):
         m = re.match(
-            r"^data:application/pdf(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$",
+            r"^data:application/(?:pdf|octet-stream)(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$",
             txt,
             re.IGNORECASE,
         )

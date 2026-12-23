@@ -779,6 +779,7 @@ Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
         )
         if int(rc) <= 32:
             raise RuntimeError("Administrator permission is required to install the update.")
+        _write_prefs({"applied_installer_sha256": expected_sha}, app_role=role)
         return {"ok": True, "mode": "uac", "relaunching": True}
 
     if sys.platform == "darwin":
