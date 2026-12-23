@@ -291,7 +291,7 @@ button:disabled, button[disabled], button.banned {
 .f-link { display: inline-flex; align-items: center; gap: 5px; background: none; border: none; color: var(--ep-primary, var(--primary)); font-weight: 650; font-size: .82rem; }
 .f-field { display: block; margin-bottom: 12px; }
 .f-field > span { display: block; font-size: .72rem; font-weight: 700; color: #475569; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .04em; }
-.f-field small { display: block; color: #94a3b8; font-size: .72rem; margin-top: 4px; }
+.f-field small { display: block; color: #475569; font-size: .72rem; margin-top: 4px; }
 .f-field input, .f-field select, .f-field textarea, .f-input, .f-textarea, .f-toolbar select, .f-set-item select, .f-table select {
   width: 100%; border: 1px solid #d5dce6; border-radius: 8px; padding: 9px 11px; font-size: .86rem; background: #fff; color: var(--l-text); outline: none; }
 .f-field input[type="checkbox"], .f-field input[type="radio"] {
@@ -349,7 +349,7 @@ button:disabled, button[disabled], button.banned {
 .tone-violet .f-stat-icon { background: #ede9fe; color: #6d28d9; } .tone-red .f-stat-icon { background: #fee2e2; color: #b91c1c; } .tone-amber .f-stat-icon { background: #fef3c7; color: #b45309; } .tone-slate .f-stat-icon { background: #f1f5f9; color: #475569; }
 .f-table-wrap { overflow: auto; border: 1px solid var(--l-border); border-radius: 10px; max-height: 70vh; }
 .f-table { width: 100%; border-collapse: collapse; font-size: .82rem; background: #fff; }
-.f-table th { position: sticky; top: 0; background: #f8fafc; text-align: left; font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: #64748b; font-weight: 800; padding: 9px 10px; border-bottom: 1px solid var(--l-border); z-index: 1; }
+.f-table th { position: sticky; top: 0; background: #f8fafc; text-align: left; font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: #475569; font-weight: 800; padding: 9px 10px; border-bottom: 1px solid var(--l-border); z-index: 1; }
 .f-table td { padding: 9px 10px; border-bottom: 1px solid #eef2f7; vertical-align: middle; }
 .f-table tr.clickable { cursor: pointer; } .f-table tr.clickable:hover td, .f-table tbody tr:hover td { background: #f8fbff; }
 .f-table .f-detail { max-width: 380px; color: #334155; font-size: .78rem; overflow-wrap: anywhere; word-break: break-word; }
@@ -389,7 +389,7 @@ button:disabled, button[disabled], button.banned {
 .f-secrets { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .f-secret { display: inline-flex; align-items: center; gap: 6px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 3px 4px 3px 10px; font-size: .76rem; } .f-secret span { color: #64748b; font-weight: 700; } .f-secret code { font-family: var(--font-mono); }
 .f-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--l-border); margin-bottom: 16px; }
-.f-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; border: none; background: transparent; color: #64748b; font-weight: 700; font-size: .84rem; border-bottom: 2px solid transparent; white-space: nowrap; }
+.f-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; border: none; background: transparent; color: #475569; font-weight: 700; font-size: .84rem; border-bottom: 2px solid transparent; white-space: nowrap; }
 .f-tabs button:hover { color: #0f172a; } .f-tabs button.on { color: var(--ep-primary-dark, #1d4ed8); border-bottom-color: var(--ep-primary, #2563eb); }
 .f-tabs button em { font-style: normal; background: #fee2e2; color: #b91c1c; border-radius: 999px; padding: 0 7px; font-size: .68rem; }
 .f-tabs.small button { padding: 8px 10px; font-size: .78rem; }
@@ -406,7 +406,7 @@ button:disabled, button[disabled], button.banned {
 .f-cand-name { font-size: .82rem; color: #334155; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .f-cand-mid { display: flex; align-items: center; gap: 8px; }
 .f-cand-time { margin-left: auto; font-family: var(--font-mono); font-weight: 800; font-size: .8rem; color: #1d4ed8; } .f-cand-time.low { color: #dc2626; }
-.f-cand-foot { display: flex; justify-content: space-between; font-size: .7rem; color: #94a3b8; } .f-cand-foot span { display: inline-flex; gap: 3px; align-items: center; }
+.f-cand-foot { display: flex; justify-content: space-between; font-size: .7rem; color: #475569; } .f-cand-foot span { display: inline-flex; gap: 3px; align-items: center; }
 .f-cand-actions { position: absolute; bottom: 30px; right: 8px; display: none; } .f-cand:hover .f-cand-actions { display: flex; }
 .f-set-columns { display: grid; gap: 12px; }
 .f-set-col { background: #fff; border: 1px solid var(--l-border); border-radius: 12px; padding: 10px; max-height: 70vh; overflow-y: auto; }
@@ -428,11 +428,11 @@ button:disabled, button[disabled], button.banned {
 .f-score { font-size: 1.05rem; margin-bottom: 10px; } .f-score b { color: #059669; font-size: 1.3rem; }
 .f-test { border: 1px solid var(--l-border); border-radius: 10px; padding: 10px; margin-bottom: 8px; } .f-test.pass { border-left: 4px solid #16a34a; } .f-test.fail { border-left: 4px solid #dc2626; }
 .f-test-head { display: flex; gap: 8px; align-items: center; font-size: .84rem; } .f-test-head > span:last-child { margin-left: auto; color: #64748b; font-size: .76rem; }
-.f-test-io { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; } .f-test-io small { color: #64748b; font-weight: 700; font-size: .66rem; text-transform: uppercase; }
+.f-test-io { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; } .f-test-io small { color: #475569; font-weight: 700; font-size: .66rem; text-transform: uppercase; }
 .f-test-io pre { background: #f8fafc; color: #0f172a; border: 1px solid #e2e8f0; font-family: var(--font-mono); font-size: .74rem; padding: 7px; border-radius: 6px; white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .f-kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .f-kv-grid > div { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px; padding: 10px 14px; min-width: 0; display: flex; flex-direction: column; justify-content: center; } .f-kv-grid > div.wide { grid-column: 1 / -1; text-align: center; align-items: center; padding: 16px 22px; min-height: 58px; }
-.f-kv-grid span { display: block; font-size: .66rem; color: #64748b; text-transform: uppercase; font-weight: 800; letter-spacing: .04em; margin-bottom: 2px; } .f-kv-grid b { display: block; font-size: .84rem; overflow-wrap: anywhere; word-break: break-word; line-height: 1.35; } .f-kv-grid b.small { font-size: .74rem; font-weight: 500; }
+.f-kv-grid span { display: block; font-size: .66rem; color: #475569; text-transform: uppercase; font-weight: 800; letter-spacing: .04em; margin-bottom: 2px; } .f-kv-grid b { display: block; font-size: .84rem; overflow-wrap: anywhere; word-break: break-word; line-height: 1.35; } .f-kv-grid b.small { font-size: .74rem; font-weight: 500; }
 .f-health { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f1f5f9; font-size: .84rem; } .f-health .f-sub { margin-left: auto; text-align: right; max-width: 55%; }
 .f-bar { height: 6px; background: #eef2f7; border-radius: 999px; overflow: hidden; margin-bottom: 3px; } .f-bar i { display: block; height: 100%; }
 
@@ -455,7 +455,7 @@ button:disabled, button[disabled], button.banned {
 /* ---------- webcam grid & proctoring enhancements ---------- */
 .f-cand-thumb { position: relative; width: 100%; height: 130px; background: #0f172a; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; margin-bottom: 2px; }
 .f-cand-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.thumb-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: .75rem; color: #64748b; }
+.thumb-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: .75rem; color: #475569; }
 .f-risk-badge { position: absolute; top: 6px; right: 6px; font-size: .65rem; font-weight: 800; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; letter-spacing: .4px; box-shadow: 0 2px 4px rgba(0,0,0,.4); }
 .risk-critical { background: #dc2626; color: #fff; border: 1px solid #ef4444; }
 .risk-high { background: #ea580c; color: #fff; border: 1px solid #f97316; }

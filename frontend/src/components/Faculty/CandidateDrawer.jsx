@@ -1561,7 +1561,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <label className="f-field">
               <span>Incident Category</span>
-              <select value={incidentCategory} onChange={(e) => setIncidentCategory(e.target.value)}>
+              <select aria-label="Incident category" value={incidentCategory} onChange={(e) => setIncidentCategory(e.target.value)}>
                 <option value="UNAUTHORIZED_MATERIALS">Unauthorized Materials / Notes</option>
                 <option value="COMMUNICATION_TALKING">Communication / Talking to Peer</option>
                 <option value="IMPERSONATION_SUBSTITUTE">Impersonation / Substitute Candidate</option>
@@ -1574,7 +1574,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
 
             <label className="f-field">
               <span>Severity Level</span>
-              <select value={incidentSeverity} onChange={(e) => setIncidentSeverity(e.target.value)}>
+              <select aria-label="Incident severity" value={incidentSeverity} onChange={(e) => setIncidentSeverity(e.target.value)}>
                 <option value="CRITICAL">CRITICAL (Immediate Disqualification / Exam Nullification)</option>
                 <option value="HIGH">HIGH (Serious Breach / Disciplinary Referral)</option>
                 <option value="MEDIUM">MEDIUM (Moderate Anomaly / Suspicious Conduct)</option>

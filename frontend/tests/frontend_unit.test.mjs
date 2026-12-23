@@ -99,3 +99,35 @@ test('themePalettes module executes cleanly with valid contrast hexes and duplic
   assert.equal(dup?.id, 't1');
   assert.equal(mod.findDuplicatePalette({ primary: '#2563EB', accent: '#38BDF8' }, [{ id: 't1', theme_colors: { primary: '#2563EB', accent: '#38BDF8' } }], 't1'), null);
 });
+
+test('Prompt 2/3/4 frontend security, idle-timeout, SEO, A11y, and bank-transfer invariants', () => {
+  const paCode = readSrc('components/PlatformAdmin/PlatformAdminApp.jsx');
+  assert.match(paCode, /uai:faculty-unauthorized/);
+  assert.match(paCode, /Configure supplier bank details below/);
+  assert.match(paCode, /\^\[A-Z\]\{4\}0\[A-Z0-9\]\{6\}\$/);
+  const facCode = readSrc('components/Faculty/FacultyView.jsx');
+  assert.match(facCode, /uai:faculty-unauthorized/);
+  assert.match(facCode, /setBootError\(ev\?\.detail/);
+  const stuApp = readSrc('components/Student/StudentApp.jsx');
+  assert.match(stuApp, /lazyRetry\(\(\) => import\('\.\/StudentPortalDashboard'\)\)/);
+  assert.match(stuApp, /lazyRetry\(\(\) => import\('\.\/StudentMCQView'\)\)/);
+  assert.match(stuApp, /lazyRetry\(\(\) => import\('\.\/StudentView'\)\)/);
+  assert.match(stuApp, /lazyRetry\(\(\) => import\('\.\/PreExamBriefing'\)\)/);
+  const idxCss = readSrc('index.css');
+  assert.match(idxCss, /prefers-reduced-motion:\s*reduce/);
+  assert.match(idxCss, /:focus-visible/);
+  const webview = readSrc('components/Student/WebviewPreview.jsx');
+  assert.ok(!/allow-scripts[^"']*allow-same-origin|allow-same-origin[^"']*allow-scripts/.test(webview), 'Preview iframe must never combine allow-scripts + allow-same-origin');
+});
+
+test('frontend index.html, robots.txt, and favicon.svg enforce noindex offline assets', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+  const idxHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(idxHtml, /<html lang="en">/);
+  assert.match(idxHtml, /noindex,\s*nofollow/);
+  assert.ok(!/maximum-scale=1|user-scalable=no/i.test(idxHtml), 'Viewport must allow 200% zoom');
+  assert.match(idxHtml, /href="\/favicon\.svg"/);
+  const robots = fs.readFileSync(path.join(root, 'public', 'robots.txt'), 'utf8');
+  assert.match(robots, /Disallow:\s*\//);
+  assert.ok(fs.existsSync(path.join(root, 'public', 'favicon.svg')));
+});

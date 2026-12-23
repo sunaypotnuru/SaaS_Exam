@@ -1209,18 +1209,18 @@ export default function PlatformAdminApp() {
                                     </div>
                                     {invAction.id === inv.id && invAction.mode === 'payment' && (
                                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                                        <input className="f-input sm" style={{ width: 150 }} placeholder="Unique UTR / Ref" value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
-                                        <select className="f-input sm" style={{ width: 96 }} value={invAction.payment_mode} onChange={(e) => setInvAction((p) => ({ ...p, payment_mode: e.target.value }))}>
+                                        <input className="f-input sm" style={{ width: 150 }} aria-label="Unique UTR or reference number" placeholder="Unique UTR / Ref" value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
+                                        <select className="f-input sm" style={{ width: 96 }} aria-label="Payment mode" value={invAction.payment_mode} onChange={(e) => setInvAction((p) => ({ ...p, payment_mode: e.target.value }))}>
                                           <option value="NEFT">NEFT</option>
                                           <option value="RTGS">RTGS</option>
                                           <option value="IMPS">IMPS</option>
                                           <option value="CHEQUE">CHEQUE</option>
                                           <option value="OTHER">OTHER</option>
                                         </select>
-                                        <input type="date" className="f-input sm" style={{ width: 132 }} value={invAction.payment_date} onChange={(e) => setInvAction((p) => ({ ...p, payment_date: e.target.value }))} />
-                                        <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 100 }} placeholder="Received ₹" value={invAction.amount_inr} onChange={(e) => setInvAction((p) => ({ ...p, amount_inr: e.target.value }))} />
-                                        <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 88 }} placeholder="TDS ₹" value={invAction.tds_inr} onChange={(e) => setInvAction((p) => ({ ...p, tds_inr: e.target.value }))} />
-                                        <input className="f-input sm" style={{ width: 140 }} placeholder="TDS note (e.g. Sec 393)" value={invAction.tds_section_note} onChange={(e) => setInvAction((p) => ({ ...p, tds_section_note: e.target.value }))} />
+                                        <input type="date" className="f-input sm" style={{ width: 132 }} aria-label="Payment date" value={invAction.payment_date} onChange={(e) => setInvAction((p) => ({ ...p, payment_date: e.target.value }))} />
+                                        <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 100 }} aria-label="Amount received in rupees" placeholder="Received ₹" value={invAction.amount_inr} onChange={(e) => setInvAction((p) => ({ ...p, amount_inr: e.target.value }))} />
+                                        <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 88 }} aria-label="TDS deducted in rupees" placeholder="TDS ₹" value={invAction.tds_inr} onChange={(e) => setInvAction((p) => ({ ...p, tds_inr: e.target.value }))} />
+                                        <input className="f-input sm" style={{ width: 140 }} aria-label="TDS section note" placeholder="TDS note (e.g. Sec 393)" value={invAction.tds_section_note} onChange={(e) => setInvAction((p) => ({ ...p, tds_section_note: e.target.value }))} />
                                         <button type="button" className="f-btn sm f-btn-primary" disabled={invBusy} onClick={async () => {
                                           if (!invAction.value.trim()) { flash('UTR reference is required.', 'err'); return; }
                                           const recvPaise = Math.round(Number(invAction.amount_inr || 0) * 100);
@@ -1245,8 +1245,8 @@ export default function PlatformAdminApp() {
                                     )}
                                     {invAction.id === inv.id && invAction.mode === 'void' && (
                                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                                        <input className="f-input sm" style={{ width: 170 }} placeholder="Void reason (required)" value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
-                                        <input className="f-input sm" style={{ width: 140 }} placeholder="Credit Note # (opt)" value={invAction.credit_note_ref} onChange={(e) => setInvAction((p) => ({ ...p, credit_note_ref: e.target.value }))} />
+                                        <input className="f-input sm" style={{ width: 170 }} aria-label="Void reason" placeholder="Void reason (required)" value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
+                                        <input className="f-input sm" style={{ width: 140 }} aria-label="Credit note reference" placeholder="Credit Note # (opt)" value={invAction.credit_note_ref} onChange={(e) => setInvAction((p) => ({ ...p, credit_note_ref: e.target.value }))} />
                                         <button type="button" className="f-btn sm f-btn-primary" disabled={invBusy} onClick={async () => {
                                           if (!invAction.value.trim()) { flash('Void reason is required.', 'err'); return; }
                                           setInvBusy(true);
