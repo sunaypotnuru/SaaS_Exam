@@ -718,7 +718,20 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
             )}
 
             {isOwner && c.status === 'SUBMITTED' && slot?.exam_type !== 'MCQ' && (
-              <button className="f-btn sm" onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`, `${roll}_evidence.py`).catch((e) => toast(e.message, 'error'))}>
+              <button
+                className="f-btn sm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await facultyApi.downloadFile(`/faculty/slots/${slot.id}/candidates/${roll}/evidence`, `${roll}_evidence.py`);
+                  } catch (e) {
+                    toast(e.message, 'error');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
                 <Download size={14} /> Evidence
               </button>
             )}

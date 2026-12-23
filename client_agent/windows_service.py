@@ -482,7 +482,15 @@ class WindowsRecoveryCoordinator:
                 return {"ok": True, "verb": verb, "killed": killed, "failed": failed}
 
             if verb == "INSTALL_APP_UPDATE":
-                if self._active_pid and _is_process_alive(self._active_pid, self._active_create_time):
+                ckpt_active = False
+                ckpt_p = getattr(self, "_ckpt_file", None)
+                if ckpt_p and Path(ckpt_p).is_file():
+                    try:
+                        ckpt_data = json.loads(Path(ckpt_p).read_text(encoding="utf-8", errors="ignore") or "{}")
+                        ckpt_active = bool(ckpt_data.get("exam_active"))
+                    except Exception:
+                        ckpt_active = False
+                if ckpt_active or (self._active_pid and _is_process_alive(self._active_pid, self._active_create_time)):
                     return {"ok": False, "error": "Cannot install app update during an active exam"}
                 inst_raw = str(req.get("installer_path") or "").strip()
                 expected_sha = str(req.get("sha256") or "").strip().lower()
@@ -496,26 +504,47 @@ class WindowsRecoveryCoordinator:
                     or inst_path.suffix.lower() != ".msi"
                 ):
                     return {"ok": False, "error": "Invalid .msi update package path"}
+                _MAX_UPDATE_BYTES = 512 * 1024 * 1024
+                try:
+                    if inst_path.stat().st_size > _MAX_UPDATE_BYTES:
+                        return {"ok": False, "error": "Update package exceeds 512 MB size limit"}
+                except OSError:
+                    return {"ok": False, "error": "Unable to stat update package"}
                 import hashlib
                 import hmac as _hmac
                 import re as _re
+                import secrets as _secrets
                 import shutil as _shutil
 
                 # Validate caller-supplied done_marker strictly (prevent arbitrary file overwrite as LocalSystem).
                 safe_marker = ""
                 if done_marker:
                     mrk_path = Path(done_marker)
+                    tmp_root = Path(tempfile.gettempdir()).resolve()
+                    try:
+                        mrk_resolved = mrk_path.resolve()
+                        in_tmp = mrk_resolved.is_relative_to(tmp_root)
+                    except Exception:
+                        mrk_resolved = mrk_path
+                        in_tmp = False
                     if (
                         not mrk_path.is_symlink()
+                        and in_tmp
                         and _re.fullmatch(r"done_\d+_\d+\.txt", mrk_path.name)
                         and mrk_path.parent.name in ("ExamProctorUpdate", "ExamProctorSvcUpdate")
                     ):
-                        safe_marker = str(mrk_path.resolve())
+                        safe_marker = str(mrk_resolved)
                 # Copy installer into service-owned staging dir BEFORE hashing to prevent TOCTOU swaps.
                 stage_dir = Path(tempfile.gettempdir()) / "ExamProctorSvcUpdate"
                 stage_dir.mkdir(parents=True, exist_ok=True)
-                staged_msi = stage_dir / f"staged_{os.getpid()}_{int(time.time())}.msi"
+                staged_msi = stage_dir / f"staged_{os.getpid()}_{int(time.time())}_{_secrets.token_hex(8)}.msi"
                 _shutil.copy2(inst_path, staged_msi)
+                if staged_msi.stat().st_size > _MAX_UPDATE_BYTES:
+                    try:
+                        staged_msi.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return {"ok": False, "error": "Staged update package exceeds 512 MB size limit"}
                 h = hashlib.sha256()
                 with staged_msi.open("rb") as fh:
                     while True:

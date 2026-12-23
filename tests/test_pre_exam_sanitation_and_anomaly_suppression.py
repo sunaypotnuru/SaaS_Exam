@@ -79,7 +79,7 @@ def test_active_exam_process_kills_are_info_events_and_detected_are_critical(
     cand = service.start_exam(slot, cand)
     assert cand["status"] == "ACTIVE"
 
-    # Terminated background application is an INFO event with 0 violation points (does not inflate anomaly count)
+    # High-risk prohibited application killed (e.g. chatgpt.exe) -> HIGH, 2 violation points (1 episode)
     res = service.log_event(
         slot,
         cand,
@@ -91,12 +91,12 @@ def test_active_exam_process_kills_are_info_events_and_detected_are_critical(
         source="AGENT",
     )
 
-    assert res["severity"] == "INFO"
-    assert res["violation_points"] == 0
+    assert res["severity"] == "HIGH"
+    assert res["violation_points"] == 2
     assert res["is_locked"] is False
 
-    # Unkillable prohibited application running is a CRITICAL anomaly with 3 violation points
-    res_detected = service.log_event(
+    # Follow-up DETECTED event for the SAME app within 90s kill episode is deduplicated (0 extra points)
+    res_same_ep = service.log_event(
         slot,
         cand,
         "BLACKLISTED_PROCESS_DETECTED",
@@ -106,8 +106,22 @@ def test_active_exam_process_kills_are_info_events_and_detected_are_critical(
         },
         source="AGENT",
     )
+    assert res_same_ep.get("violation_points", 2) == 2
+    assert res_same_ep["is_locked"] is False
+
+    # Unkillable DIFFERENT high-risk prohibited application (claude.exe) -> CRITICAL, +2 pts (= 4 total)
+    res_detected = service.log_event(
+        slot,
+        cand,
+        "BLACKLISTED_PROCESS_DETECTED",
+        {
+            "process": "claude.exe",
+            "detail": "Prohibited application 'claude.exe' running and cannot be terminated",
+        },
+        source="AGENT",
+    )
     assert res_detected["severity"] == "CRITICAL"
-    assert res_detected["violation_points"] == 3
+    assert res_detected["violation_points"] == 4
     assert res_detected["is_locked"] is False
 
 

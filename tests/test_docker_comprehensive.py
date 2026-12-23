@@ -58,10 +58,11 @@ def is_docker_available():
         return False
 
 
-# Skip all tests if Docker is not available or credentials missing
+# Require explicit opt-in so bare `pytest` does not fail against a strict multi-tenant live server
+_RUN_LIVE_DOCKER = os.getenv("RUN_LIVE_DOCKER_TESTS", "").strip().lower() in ("1", "true", "yes")
 pytestmark = pytest.mark.skipif(
-    not is_docker_available() or not ADMIN_EMAIL or not ADMIN_PASSWORD,
-    reason="Docker container not running at TEST_BASE_URL or admin credentials not configured",
+    not _RUN_LIVE_DOCKER or not is_docker_available() or not ADMIN_EMAIL or not ADMIN_PASSWORD,
+    reason="Live Docker tests require RUN_LIVE_DOCKER_TESTS=1, running container at TEST_BASE_URL, and admin credentials",
 )
 
 

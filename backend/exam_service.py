@@ -442,15 +442,17 @@ EVENT_RULES: Dict[str, Tuple[str, int, str]] = {
     "AGENT_HEARTBEAT": ("INFO", 0, "Agent heartbeat"),
     "PRE_EXAM_CLEANUP": ("INFO", 0, "Pre-exam application closed"),
     "BLACKLISTED_PROCESS_KILLED": (
-        "INFO",
-        0,
-        "Prohibited background application terminated",
+        "HIGH",
+        2,
+        "Prohibited application terminated",
     ),
     "BLACKLISTED_PROCESS_DETECTED": (
         "CRITICAL",
-        3,
+        2,
         "Prohibited application detected running",
     ),
+    "ALT_TAB_ATTEMPT": ("INFO", 0, "Alt+Tab switch attempt blocked"),
+    "CMD_TAB_ATTEMPT": ("INFO", 0, "Cmd+Tab switch attempt blocked"),
     "UNAUTHORIZED_WINDOW_CLOSED": ("INFO", 0, "Unauthorized secondary window closed"),
     "UNAUTHORIZED_APP_KILLED": ("INFO", 0, "Unauthorized foreground application closed"),
     "INPUT_MONITORING_REVOKED": ("CRITICAL", 0, "macOS Input Monitoring permission revoked during exam"),
@@ -685,6 +687,62 @@ def _exam_start_grace_seconds() -> int:
         except ValueError:
             pass
     return max(0, int(EXAM_START_ANOMALY_GRACE_SECONDS))
+
+
+_HIGH_RISK_APP_TOKENS = (
+    "chrome", "msedge", "edge", "firefox", "brave", "opera", "vivaldi", "safari",
+    "arc", "tor", "duckduckgo", "chromium", "chatgpt", "openai", "claude",
+    "anthropic", "copilot", "gemini", "perplexity", "deepseek", "grok", "cursor",
+    "windsurf", "ollama", "lmstudio", "lm-studio", "antigravity", "whatsapp",
+    "telegram", "discord", "slack", "teams", "signal", "skype", "zoom", "meet",
+    "anydesk", "teamviewer", "rustdesk", "parsec", "vnc", "mstsc", "rdp",
+    "splashtop", "nomachine", "screenconnect", "ultraviewer", "supremo", "logmein",
+    "vscode", "pycharm", "intellij", "idea64", "webstorm", "clion", "goland",
+    "rider", "android studio", "sublime_text", "notepad++", "atom", "eclipse",
+    "netbeans", "xcode", "devcpp", "codeblocks", "taskmgr", "procexp",
+    "processhacker", "systeminformer", "cheatengine", "wireshark", "burpsuite",
+    "postman",
+)
+_SILENT_AV_OS_PROCS = frozenset({
+    "msmpeng", "nissrv", "securityhealthsystray", "securityhealthhost",
+    "mcshield", "mfemms", "mfevtps", "mcagent", "mfeann", "masvc",
+    "avastsvc", "avgsvc", "ccsvchst", "ekrn", "bdagent", "nvcontainer",
+    "nvdisplay.container", "nvidia overlay", "nvidia share", "audiodg",
+    "igfxem", "igfxhk", "igfxcuiservice", "rtkauduservice64",
+    "realtekaudioservice", "wavesmaxxaudio", "nahimicservice",
+})
+
+
+def _normalize_app_sig(raw: str) -> str:
+    s = str(raw or "").strip().lower()
+    if "/" in s or "\\" in s:
+        s = s.replace("\\", "/").rsplit("/", 1)[-1]
+    for suf in (".exe", ".app"):
+        if s.endswith(suf):
+            s = s[: -len(suf)]
+    return s.strip()[:60]
+
+
+def _classify_prohibited_app_risk(app_name: str, window_title: str = "", default_sev: str = "HIGH") -> Tuple[str, int, str]:
+    """Return (severity, points, tier) for detected/killed apps: silent=0, unknown/AV GUI=1, high-risk=2."""
+    sig = _normalize_app_sig(app_name)
+    title_low = str(window_title or "").strip().lower()
+    if sig in _SILENT_AV_OS_PROCS and not title_low:
+        return "INFO", 0, "silent"
+    is_high = sig in ("code", "code.exe", "slack", "edge")
+    if not is_high:
+        combined = f"{sig} {title_low}"
+        for tok in _HIGH_RISK_APP_TOKENS:
+            if tok in ("arc", "tor", "rdp", "vnc", "meet", "edge", "atom", "grok"):
+                if re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", combined):
+                    is_high = True
+                    break
+            elif tok in combined:
+                is_high = True
+                break
+    if is_high:
+        return default_sev, 2, "high"
+    return "MEDIUM", 1, "standard"
 
 
 class ExamService:
@@ -7116,11 +7174,22 @@ th{{background:#f1f5f9;}}
         if _fg_title_raw:
             details["window_title"] = _fg_title_raw[:200]
         roll = cand["roll_number"]
-        if event_type in (
-            "FOREGROUND_APP_CHANGED",
-            "BLACKLISTED_WINDOW_DETECTED",
+        _app_episode_events = (
             "BLACKLISTED_PROCESS_DETECTED",
-        ):
+            "BLACKLISTED_PROCESS_KILLED",
+            "BLACKLISTED_WINDOW_DETECTED",
+            "UNAUTHORIZED_APP_KILLED",
+        )
+        _app_sig = _normalize_app_sig(_fg_app_raw or _fg_title_raw or details.get("detail", ""))
+        if event_type in _app_episode_events:
+            _raw_def_sev = "CRITICAL" if event_type in ("BLACKLISTED_PROCESS_DETECTED", "BLACKLISTED_WINDOW_DETECTED") else "HIGH"
+            _tier_sev, _tier_pts, _tier_lbl = _classify_prohibited_app_risk(_fg_app_raw, _fg_title_raw, default_sev=_raw_def_sev)
+            severity = _tier_sev
+            points = _tier_pts
+            details["app_risk_tier"] = _tier_lbl
+        if event_type in _app_episode_events:
+            tkey = (slot["id"], roll, event_type, _app_sig)
+        elif event_type == "FOREGROUND_APP_CHANGED":
             _fg_key_sig = f"{_fg_app_raw}|{_fg_title_raw}".strip().lower()[:60]
             tkey = (slot["id"], roll, event_type, _fg_key_sig)
         else:
@@ -7139,6 +7208,8 @@ th{{background:#f1f5f9;}}
             "AUDIO_ANOMALY": 20.0,
             "VOICE_DETECTED": 20.0,
             "BLACKLISTED_PROCESS_DETECTED": 90.0,
+            "BLACKLISTED_PROCESS_KILLED": 90.0,
+            "UNAUTHORIZED_APP_KILLED": 60.0,
             "BLACKLISTED_WINDOW_DETECTED": 60.0,
             "MULTIPLE_MONITORS_DETECTED": 60.0,
             "MULTI_MONITOR": 60.0,
@@ -7423,6 +7494,14 @@ th{{background:#f1f5f9;}}
                             dedup_zero_points = True
                         else:
                             self._event_throttle[_mkey] = now
+                    elif is_active_exam and not in_warmup_grace and points > 0 and event_type in _app_episode_events and _app_sig:
+                        # Single anomaly per detection-to-kill episode across repeated poll ticks
+                        # (e.g., chatgpt.exe lingering 5-10s -> DETECTED +2, then KILLED -> 0 pts).
+                        _akey = (slot["id"], roll, "__APP_EPISODE__", _app_sig)
+                        if now - self._event_throttle.get(_akey, 0) < 90.0:
+                            dedup_zero_points = True
+                        else:
+                            self._event_throttle[_akey] = now
                     if is_active_exam or points == 0:
                         if len(self._event_throttle) >= 8192:
                             self._event_throttle.clear()

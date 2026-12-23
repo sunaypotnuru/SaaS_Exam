@@ -4085,7 +4085,11 @@ class Watchdog:
         _fg_detail = (
             f"{_fg_app_lbl} ({name}) came to the foreground: {title[:80]}"
             if title
-            else f"{_fg_app_lbl} ({name}) came to the foreground and was terminated"
+            else (
+                f"{_fg_app_lbl} ({name}) came to the foreground and was minimized"
+                if _is_protected
+                else f"{_fg_app_lbl} ({name}) came to the foreground and was terminated"
+            )
         )
         self.report(
             "FOREGROUND_APP_CHANGED",
@@ -4681,6 +4685,7 @@ class Watchdog:
         "hpsystemeventutilityhost.exe", "omengaminghub.exe", "nitrosense.exe", "msicenter.exe",
         "radeonsoftware.exe", "amdsoftware.exe", "igcc.exe", "crossdeviceservice.exe",
         "crossdeviceresume.exe", "bcastdvr.exe", "hxtsr.exe", "microsoft.copilot.exe", "copilot.exe",
+        "mcshield.exe", "mfemms.exe", "mfevtps.exe", "mcagent.exe", "mfeann.exe", "masvc.exe",
     })
 
     def _close_open_explorer_windows(self) -> None:
@@ -4872,7 +4877,11 @@ class Watchdog:
                     c_monitors = disp["attached_monitors"]
                     self._ensure_secondary_blankers(c_monitors)
                     if c_monitors > 1:
-                        self.report("MULTIPLE_MONITORS_DETECTED", f"{c_monitors} displays connected (secondary screens disabled)", throttle_s=20)
+                        self._mm_ticks = int(getattr(self, "_mm_ticks", 0) or 0) + 1
+                        if self._mm_ticks >= 2:
+                            self.report("MULTIPLE_MONITORS_DETECTED", f"{c_monitors} displays connected (secondary screens disabled)", throttle_s=20)
+                    else:
+                        self._mm_ticks = 0
                     if disp["mirroring_drivers"]:
                         self.report("VIRTUAL_DISPLAY_DETECTED", f"Virtual mirroring driver detected: {', '.join(disp['mirroring_drivers'])}", throttle_s=30)
                     if c_monitors <= 1 and not disp["mirroring_drivers"]:

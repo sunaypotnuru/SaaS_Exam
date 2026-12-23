@@ -1252,6 +1252,8 @@ export default function StudentView({
       const nextDirtyRef = { ...dirtyRef.current };
       delete nextDirtyRef[p];
       dirtyRef.current = nextDirtyRef;
+      delete boilerplatesRef.current[p];
+      rejectedSaveRef.current.delete(p);
       if (lastCodeTabRef.current === p) lastCodeTabRef.current = null;
       setFiles((f) => f.filter((x) => x.file_path !== p));
       setContents((c) => { const n = { ...c }; delete n[p]; return n; });
@@ -1319,6 +1321,10 @@ export default function StudentView({
       if (boilerplatesRef.current[from] !== undefined) {
         boilerplatesRef.current[cleanTo] = boilerplatesRef.current[from];
         delete boilerplatesRef.current[from];
+      }
+      if (rejectedSaveRef.current.has(from)) {
+        rejectedSaveRef.current.set(cleanTo, rejectedSaveRef.current.get(from));
+        rejectedSaveRef.current.delete(from);
       }
       try {
         const backup = JSON.parse(draftStore.get(backupKey) || '{}');
@@ -1447,6 +1453,12 @@ export default function StudentView({
           delete boilerplatesRef.current[k];
         }
       });
+      Array.from(rejectedSaveRef.current.keys()).forEach((k) => {
+        if (k.startsWith(prefix)) {
+          rejectedSaveRef.current.set(newPrefix + k.slice(prefix.length), rejectedSaveRef.current.get(k));
+          rejectedSaveRef.current.delete(k);
+        }
+      });
       try {
         const backup = JSON.parse(draftStore.get(backupKey) || '{}');
         let changed = false;
@@ -1532,6 +1544,12 @@ export default function StudentView({
         if (k.startsWith(prefix) || k === folderPath) delete nextDirtyRef[k];
       });
       dirtyRef.current = nextDirtyRef;
+      Object.keys(boilerplatesRef.current).forEach((k) => {
+        if (k === folderPath || k.startsWith(prefix)) delete boilerplatesRef.current[k];
+      });
+      Array.from(rejectedSaveRef.current.keys()).forEach((k) => {
+        if (k === folderPath || k.startsWith(prefix)) rejectedSaveRef.current.delete(k);
+      });
       if (lastCodeTabRef.current && (lastCodeTabRef.current === folderPath || lastCodeTabRef.current.startsWith(prefix))) {
         lastCodeTabRef.current = null;
       }

@@ -384,9 +384,11 @@ class PosixRecoveryCoordinator:
                     os.chmod(stage_dir, 0o700)
                 except OSError:
                     pass
+                _MAX_UPDATE_BYTES = 512 * 1024 * 1024
                 staged_pkg = stage_dir / f"staged_{os.getpid()}_{_secrets.token_hex(6)}.pkg"
                 open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 h = hashlib.sha256()
+                copied = 0
                 try:
                     src_fd = os.open(str(pkg_path), open_flags)
                     with os.fdopen(src_fd, "rb") as src_fh, staged_pkg.open("wb") as dst_fh:
@@ -394,8 +396,17 @@ class PosixRecoveryCoordinator:
                             chunk = src_fh.read(1024 * 1024)
                             if not chunk:
                                 break
+                            copied += len(chunk)
+                            if copied > _MAX_UPDATE_BYTES:
+                                raise ValueError("Update .pkg exceeds 512 MB size limit")
                             h.update(chunk)
                             dst_fh.write(chunk)
+                except ValueError as _ve:
+                    try:
+                        staged_pkg.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return {"ok": False, "error": str(_ve)}
                 except OSError:
                     try:
                         staged_pkg.unlink(missing_ok=True)
