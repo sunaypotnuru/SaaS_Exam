@@ -233,8 +233,22 @@ class PlatformAdminUpdateReq(_StrictModel):
     password: Optional[str] = None
 
 
+class CollegeAdminUpdateReq(_StrictModel):
+    full_name: Optional[str] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = None
+
+
 def _enrich_tenant(t: Dict[str, Any]) -> Dict[str, Any]:
     item = dict(t)
+    raw_tc = item.get("theme_colors")
+    if isinstance(raw_tc, str):
+        import json as _json
+        try:
+            raw_tc = _json.loads(raw_tc)
+        except Exception:
+            raw_tc = {}
+    item["theme_colors"] = raw_tc if isinstance(raw_tc, dict) else {}
     item["entitlements"] = parse_entitlements(t.get("entitlements"), default_if_empty=True)
     item["effective_status"] = effective_tenant_status(t)
     item["contract_expired"] = is_contract_expired(t)
@@ -446,6 +460,7 @@ def list_tenants(user=Depends(_platform_guard)):
         item = _enrich_tenant(t)
         item["student_count"] = repo.count("academic_students", {"tenant_id": t["id"], "is_active": True})
         item["faculty_count"] = repo.count("faculty_users", {"tenant_id": t["id"], "is_active": True})
+        item["admin_count"] = repo.count("faculty_users", {"tenant_id": t["id"], "role": "ADMIN", "is_active": True})
         item["slot_count"] = repo.count("exam_slots", {"tenant_id": t["id"]})
         item["billable_current_sem"] = repo.count(
             "semester_billing_ledger",
@@ -829,6 +844,84 @@ def create_tenant_admin(
             "full_name": row["full_name"],
             "role": "ADMIN",
             "is_active": True,
+        }
+    }
+
+
+@router.get("/tenants/{tenant_id}/admins")
+def list_tenant_admins(tenant_id: str, user=Depends(_platform_guard)):
+    if not get_tenant_by_id(tenant_id):
+        raise HTTPException(404, "Tenant not found.")
+    rows = repo.select("faculty_users", {"tenant_id": tenant_id, "role": "ADMIN"})
+    rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return {
+        "admins": [
+            {
+                "id": r.get("id"),
+                "tenant_id": tenant_id,
+                "email": r.get("email"),
+                "full_name": r.get("full_name"),
+                "department": r.get("department") or "",
+                "designation": r.get("designation") or "",
+                "role": r.get("role") or "ADMIN",
+                "is_active": bool(r.get("is_active", True)),
+                "last_login_at": r.get("last_login_at"),
+                "created_at": r.get("created_at"),
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.patch("/tenants/{tenant_id}/admins/{admin_id}")
+def update_tenant_admin(
+    tenant_id: str, admin_id: str, req: CollegeAdminUpdateReq, user=Depends(_platform_guard)
+):
+    if not get_tenant_by_id(tenant_id):
+        raise HTTPException(404, "Tenant not found.")
+    rows = repo.select("faculty_users", {"id": admin_id, "tenant_id": tenant_id}, limit=1)
+    if not rows or rows[0].get("role") != "ADMIN":
+        raise HTTPException(404, "College ADMIN account not found.")
+    target = rows[0]
+    patch: Dict[str, Any] = {}
+    if req.full_name is not None:
+        clean_name = req.full_name.strip()[:120]
+        if not clean_name:
+            raise HTTPException(400, "full_name cannot be empty.")
+        patch["full_name"] = clean_name
+    if req.is_active is not None:
+        patch["is_active"] = bool(req.is_active)
+        if not req.is_active:
+            patch["token_version"] = int(target.get("token_version") or 1) + 1
+    if req.password is not None:
+        try:
+            patch["password_hash"] = hash_password(req.password, validate_strength=True)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        patch["password_changed_at"] = utcnow()
+        patch["token_version"] = int(target.get("token_version") or 1) + 1
+    if not patch:
+        return {"admin": {"id": target["id"], "email": target["email"], "is_active": bool(target.get("is_active", True))}}
+    patch["updated_at"] = utcnow()
+    repo.update("faculty_users", patch, {"id": admin_id, "tenant_id": tenant_id})
+    import main as _main
+    _main._invalidate_faculty_cache(target["email"], tenant_id)
+    from exam_service import service
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "TENANT_ADMIN_UPDATED",
+        "",
+        tenant_id,
+        {"admin_id": admin_id, "email": target["email"], "fields": sorted(k for k in patch if k not in ("updated_at", "password_hash"))},
+    )
+    return {
+        "admin": {
+            "id": target["id"],
+            "tenant_id": tenant_id,
+            "email": target["email"],
+            "full_name": patch.get("full_name", target["full_name"]),
+            "is_active": bool(patch.get("is_active", target.get("is_active", True))),
         }
     }
 

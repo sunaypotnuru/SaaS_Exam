@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import { Key, User, Hash, Lock, AlertCircle, ArrowRight, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
+import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
 import { voiceAnnouncer } from '../../services/voice';
 import { studentApi, deviceFingerprint, detectPlatform, detectVirtualMachine } from '../../services/api';
 
 export default function StudentLoginModal({ onLoginSuccess, onBackToPortal }) {
   const { branding } = useBranding();
+  const loginBg = useLoginBgStyle(branding);
   const isMobile = detectPlatform() === 'unsupported';
   const params = new URLSearchParams(window.location.search);
   const [examLabId, setExamLabId] = useState(params.get('lab') || params.get('exam_lab_id') || '');
@@ -107,7 +109,7 @@ export default function StudentLoginModal({ onLoginSuccess, onBackToPortal }) {
   );
 
   return (
-    <div className="stu-center stu-login-bg">
+    <div className="stu-center stu-login-bg" style={loginBg.artStyle}>
       <div className="stu-card" style={{ width: '100%', maxWidth: 460 }}>
         <div style={{ textAlign: 'center', marginBottom: 22 }}>
           <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}><ExamLogo size={46} showText isLight={false} /></div>

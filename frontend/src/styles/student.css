@@ -24,9 +24,9 @@ body.theme-dark .stu-briefing-bg {
 body.theme-light .stu-login-bg,
 body.theme-dark .stu-login-bg,
 body.theme-contrast .stu-login-bg {
-  background: radial-gradient(1200px 650px at 15% 0%, #1e3a8a 0%, transparent 65%),
-              radial-gradient(950px 550px at 90% 100%, #0e7490 0%, transparent 60%),
-              #0b132b !important;
+  background: radial-gradient(1200px 650px at 15% 0%, var(--ep-primary-dark, #1e3a8a) 0%, transparent 65%),
+              radial-gradient(950px 550px at 90% 100%, var(--ep-accent, #0e7490) 0%, transparent 60%),
+              var(--ep-sidebar-bg, #0b132b) !important;
   color: #e2e8f0 !important;
 }
 
@@ -90,15 +90,15 @@ body.theme-light .stu-login-bg .stu-input-wrap input:focus,
 body.theme-dark .stu-login-bg .stu-input-wrap input:focus,
 body.theme-contrast .stu-login-bg .stu-input-wrap input:focus {
   background: #0f172a !important;
-  border-color: #38bdf8 !important;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25) !important;
+  border-color: var(--ep-accent, #38bdf8) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ep-accent, #38bdf8) 25%, transparent) !important;
 }
 
 .stu-login-bg .stu-input-wrap > svg,
 body.theme-light .stu-login-bg .stu-input-wrap > svg,
 body.theme-dark .stu-login-bg .stu-input-wrap > svg,
 body.theme-contrast .stu-login-bg .stu-input-wrap > svg {
-  color: #38bdf8 !important;
+  color: var(--ep-accent, #38bdf8) !important;
   pointer-events: none;
 }
 
@@ -106,11 +106,11 @@ body.theme-contrast .stu-login-bg .stu-input-wrap > svg {
 body.theme-light .stu-login-bg .stu-btn-primary,
 body.theme-dark .stu-login-bg .stu-btn-primary,
 body.theme-contrast .stu-login-bg .stu-btn-primary {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  background: linear-gradient(135deg, var(--ep-primary, #2563eb), var(--ep-primary-dark, #1d4ed8)) !important;
   color: #ffffff !important;
   border: none !important;
   font-weight: 650;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45) !important;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ep-primary, #2563eb) 45%, transparent) !important;
 }
 
 .stu-login-bg .stu-btn-primary:hover:not(:disabled),
