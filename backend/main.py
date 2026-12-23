@@ -3705,12 +3705,22 @@ def _resolve_native_installer(
         PROJECT_ROOT.parent / "build" / "macos" / "out",
         PROJECT_ROOT / "build" / "macos" / "out",
     ]
+    def _installer_sort_key(p: Path) -> Tuple[int, ...]:
+        m = re.search(r"-(\d+)\.(\d+)\.(\d+)(?=-|\.)", p.name)
+        if m:
+            return tuple(int(g) for g in m.groups())
+        return (0, 0, 0)
+
     for sdir in search_dirs:
         if not sdir.is_dir():
             continue
         for pat in patterns:
-            matches = sorted(sdir.glob(pat))
-            if matches and matches[0].is_file():
+            matches = sorted(
+                (p for p in sdir.glob(pat) if p.is_file()),
+                key=lambda p: (_installer_sort_key(p), p.name),
+                reverse=True,
+            )
+            if matches:
                 return clean_os, clean_fmt, matches[0]
     return clean_os, clean_fmt, None
 
@@ -3762,8 +3772,13 @@ def kiosk_app_manifest(
     cur_bhash = (current_bundle_hash or "").strip().lower()
     cur_isha = (current_installer_sha256 or "").strip().lower()
 
+    resolved_version = APP_VERSION
+    if fp and fp.is_file():
+        m_ver = re.search(r"-(\d+\.\d+\.\d+)(?=-|\.)", fp.name)
+        if m_ver and (not APP_VERSION or APP_VERSION == "1.0.0"):
+            resolved_version = m_ver.group(1)
     payload: Dict[str, Any] = {
-        "version": APP_VERSION,
+        "version": resolved_version,
         "bundle_hash": bundle_hash,
         "role": clean_role,
         "os": clean_os,
@@ -3783,7 +3798,7 @@ def kiosk_app_manifest(
         )
         dl_url = f"/api/kiosk/installer/{clean_os}" + (f"?{dl_q}" if dl_q else "")
         already_applied = bool(cur_isha and cur_isha == sha)
-        ver_differs = bool(cur_ver and cur_ver != APP_VERSION)
+        ver_differs = bool(cur_ver and cur_ver != resolved_version)
         hash_differs = bool(cur_bhash and cur_bhash != bundle_hash)
         payload.update(
             {
