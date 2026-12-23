@@ -85,8 +85,10 @@ _tenant_by_slug: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 _tenant_by_id: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 _tenant_by_domain: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 _CACHE_TTL_S = 30.0
+_CACHE_MAX_ENTRIES = 2048
 _billing_locks_guard = threading.Lock()
 _billing_locks: Dict[str, threading.Lock] = {}
+_BILLING_LOCKS_MAX = 2048
 
 
 def get_tenant_billing_lock(tenant_id: str) -> threading.Lock:
@@ -94,6 +96,12 @@ def get_tenant_billing_lock(tenant_id: str) -> threading.Lock:
     with _billing_locks_guard:
         lk = _billing_locks.get(tid)
         if lk is None:
+            if len(_billing_locks) >= _BILLING_LOCKS_MAX:
+                for k, existing in list(_billing_locks.items()):
+                    if not existing.locked():
+                        _billing_locks.pop(k, None)
+                        if len(_billing_locks) < _BILLING_LOCKS_MAX:
+                            break
             lk = threading.Lock()
             _billing_locks[tid] = lk
         return lk
@@ -181,6 +189,8 @@ def get_tenant_by_id(tenant_id: str) -> Optional[Dict[str, Any]]:
     rows = repo.select("tenants", {"id": tid}, limit=1)
     row = dict(rows[0]) if rows else None
     with _tenant_cache_lock:
+        if len(_tenant_by_id) >= _CACHE_MAX_ENTRIES:
+            _tenant_by_id.clear()
         _tenant_by_id[tid] = (now, row)
         if row and row.get("slug"):
             _tenant_by_slug[str(row["slug"]).lower()] = (now, row)
@@ -199,6 +209,8 @@ def get_tenant_by_slug(slug: str) -> Optional[Dict[str, Any]]:
     rows = repo.select("tenants", {"slug": clean}, limit=1)
     row = dict(rows[0]) if rows else None
     with _tenant_cache_lock:
+        if len(_tenant_by_slug) >= _CACHE_MAX_ENTRIES:
+            _tenant_by_slug.clear()
         _tenant_by_slug[clean] = (now, row)
         if row and row.get("id"):
             _tenant_by_id[str(row["id"])] = (now, row)
@@ -217,6 +229,8 @@ def get_tenant_by_custom_domain(hostname: str) -> Optional[Dict[str, Any]]:
     rows = repo.select("tenants", {"custom_domain": clean}, limit=1)
     row = dict(rows[0]) if rows else None
     with _tenant_cache_lock:
+        if len(_tenant_by_domain) >= _CACHE_MAX_ENTRIES:
+            _tenant_by_domain.clear()
         _tenant_by_domain[clean] = (now, row)
     return dict(row) if row else None
 
@@ -614,7 +628,11 @@ def check_storage_quota(
     except (TypeError, ValueError):
         return True, ""
     if lim_mb <= 0:
-        return True, ""
+        return (
+            False,
+            f"Institution storage quota is set to {lim_mb} MB (no uploads allowed). "
+            "Contact the platform administrator to raise max_storage_mb.",
+        )
     limit_bytes = lim_mb * 1024 * 1024
     used_bytes = get_tenant_storage_bytes(tid, force=force)
     projected = used_bytes + max(0, int(adding_bytes or 0))

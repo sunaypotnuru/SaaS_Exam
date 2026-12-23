@@ -306,7 +306,7 @@ export default function UnlockPortal() {
           </h1>
 
           <p style={{ fontSize: '1rem', color: '#bae6fd', lineHeight: 1.6, maxWidth: 520, margin: '0 0 32px' }}>
-            Restores system shortcuts, Dock/taskbar, Explorer/WindowManager settings, trackpad gestures, and audio/Bluetooth settings across Windows, macOS, and Linux once your exam is completed.
+            Restores system shortcuts, Dock/taskbar, Explorer/WindowManager settings, trackpad gestures, and audio/Bluetooth settings on Windows and macOS once your exam is completed.
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 520 }}>
@@ -386,7 +386,7 @@ export default function UnlockPortal() {
                   Native Service &amp; Daemon Recovery
                 </div>
                 <div style={{ fontSize: '.82rem', color: '#93c5fd', lineHeight: 1.45 }}>
-                  Works with the Windows LocalSystem Service and macOS/Linux recovery daemon via <code>ExamProctor --restore</code> or deep link.
+                  Works with the Windows LocalSystem Service and macOS recovery daemon via <code>ExamProctor --restore</code> or deep link.
                 </div>
               </div>
             </div>
@@ -746,7 +746,7 @@ export default function UnlockPortal() {
                           </span>
                         </div>
                         <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>
-                          Invokes the installed privileged ExamProctor daemon on Windows, macOS, or Linux with zero terminal commands.
+                          Invokes the installed privileged ExamProctor daemon on Windows or macOS with zero terminal commands.
                         </p>
                       </div>
                     </div>
@@ -777,9 +777,7 @@ export default function UnlockPortal() {
                     <a href={studentApi.installerUrl('macos')} download onClick={(e) => { e.preventDefault(); setError(''); studentApi.downloadInstaller('macos').catch((err) => setError(err?.message || 'Download failed')); }} style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Download size={12} /> macOS
                     </a>
-                    <a href={studentApi.installerUrl('linux')} download onClick={(e) => { e.preventDefault(); setError(''); studentApi.downloadInstaller('linux').catch((err) => setError(err?.message || 'Download failed')); }} style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Download size={12} /> Linux
-                    </a>
+                    <span style={{ color: '#94a3b8', fontSize: '.7rem', alignSelf: 'center' }}>(Linux desktop client not supported; server/Docker only)</span>
                   </div>
                 </div>
 

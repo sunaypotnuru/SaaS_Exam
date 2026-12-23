@@ -235,6 +235,9 @@ if not SUPER_ADMIN_PASSWORD:
         )
 SUPER_ADMIN_NAME = env_str("SUPER_ADMIN_NAME", "Exam Administrator")
 SEED_DEMO_DATA = env_bool("SEED_DEMO_DATA", False)
+# Guard default-tenant ADMIN auto-reseed: default False in strict multi-tenant mode
+# so removing the seeded tenant-default ADMIN stays permanent across restarts.
+SEED_DEFAULT_ADMIN = env_bool("SEED_DEFAULT_ADMIN", not env_bool("MULTI_TENANT_STRICT", False))
 
 # ---- Multi-Tenancy & Platform Plane (Option B) --------------------------------
 BASE_DOMAIN = env_str("BASE_DOMAIN", "").lower().strip(".")

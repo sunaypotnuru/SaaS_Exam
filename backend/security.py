@@ -176,12 +176,16 @@ def validate_upload_file(
         raise ValueError("Invalid file content detected (null bytes not allowed)")
 
     # 3. Control character check (prevent terminal injection)
-    if any(ord(c) < 32 and c not in "\n\r\t" for c in filename):
+    if any(ord(c) < 32 for c in filename):
         raise ValueError("Invalid characters in filename")
 
     # 4. Validate filename doesn't attempt path traversal
     if ".." in filename or filename.startswith("/") or filename.startswith("\\"):
         raise ValueError("Invalid filename (path traversal not allowed)")
+
+    # 4a. Trailing dot/space check (Windows filesystem aliasing)
+    if any(part and part[-1] in (" ", ".") for part in filename.replace("\\", "/").split("/")):
+        raise ValueError("Filenames and folders cannot end with a dot or space")
 
     # 4b. Check for Windows reserved filenames (before extensionless check so e.g. CON/AUX/PRN report reserved)
     reserved_names = {

@@ -190,7 +190,7 @@ logger.info("========================================")
 logger.info("ExamProctor Server Starting")
 logger.info("========================================")
 
-APP_VERSION = "1.0.0"
+APP_VERSION = os.environ.get("APP_VERSION", "1.0.0").strip() or "1.0.0"
 
 
 _background_tasks: List[asyncio.Task] = []
@@ -2462,9 +2462,10 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
                     return True, "College Administrator"
                 name = u.get("full_name") or u.get("email") or "Faculty"
                 return True, f"{role} ({name})"
-        from config import DEFAULT_TENANT_ID as _DEF_TID
+        from config import DEFAULT_TENANT_ID as _DEF_TID, SEED_DEFAULT_ADMIN as _SEED_DEF_ADMIN
         if (
-            not admin_rotated
+            _SEED_DEF_ADMIN
+            and not admin_rotated
             and slot_tid == _DEF_TID
             and SUPER_ADMIN_PASSWORD
             and _hmac.compare_digest(
@@ -4820,7 +4821,15 @@ async def ws_student(websocket: WebSocket):
         last_state = time.time()
         frame_bucket = TokenBucketShield(capacity=120, refill_per_sec=30.0)
         while True:
-            msg = await websocket.receive_json()
+            raw_ws_text = await websocket.receive_text()
+            if len(raw_ws_text) > 65536:
+                await websocket.close(code=1009)
+                return
+            try:
+                msg = json.loads(raw_ws_text)
+            except Exception:
+                await websocket.close(code=1008)
+                return
             if not frame_bucket.allow("ws_stu")[0]:
                 await websocket.close(code=1008)
                 return
@@ -4998,6 +5007,7 @@ async def ws_run(websocket: WebSocket):
             await websocket.close(code=1008)
         except Exception:
             pass
+        reset_request_context(ws_toks)
         return
     run_key = f"run|{ctx.slot['id']}|{ctx.cand['roll_number']}"
     if not sandbox_limiter.hit(run_key):
@@ -5008,6 +5018,7 @@ async def ws_run(websocket: WebSocket):
             await websocket.close(code=1008)
         except Exception:
             pass
+        reset_request_context(ws_toks)
         return
     entry = q.get("entry_file", "")
     if not service.language_allowed(ctx.slot, entry):
@@ -5021,6 +5032,7 @@ async def ws_run(websocket: WebSocket):
             await websocket.close(code=1008)
         except Exception:
             pass
+        reset_request_context(ws_toks)
         return
     stu_ws_key = f"{ctx.slot['id']}|{ctx.cand['roll_number']}"
     with _ws_run_active_lock:
@@ -5036,6 +5048,7 @@ async def ws_run(websocket: WebSocket):
                 await websocket.close(code=1008)
             except Exception:
                 pass
+            reset_request_context(ws_toks)
             return
         _ws_run_active[stu_ws_key] = cur + 1
 
@@ -5142,6 +5155,7 @@ async def ws_faculty_run(websocket: WebSocket):
             raise HTTPException(403, "Interactive code runner is not available for MCQ slots.")
     except (HTTPException, ServiceError) as exc:
         await _abort(getattr(exc, "detail", str(exc)))
+        reset_request_context(ws_toks)
         return
 
     email = str(user.get("email") or "").strip().lower()
@@ -5149,6 +5163,7 @@ async def ws_faculty_run(websocket: WebSocket):
     run_key = f"facrun|{fac_eff_tid}|{email}|{slot['id']}"
     if not sandbox_limiter.hit(run_key):
         await _abort("Too many code execution requests. Please wait a moment.")
+        reset_request_context(ws_toks)
         return
 
     fac_ws_key = f"fac|{fac_eff_tid}|{email}"
@@ -5157,6 +5172,7 @@ async def ws_faculty_run(websocket: WebSocket):
         cur = _ws_run_active.get(fac_ws_key, 0)
         if cur >= max_fac_ws:
             await _abort("Too many active terminal sessions. Close an existing run first.")
+            reset_request_context(ws_toks)
             return
         _ws_run_active[fac_ws_key] = cur + 1
 
@@ -9140,7 +9156,15 @@ async def ws_faculty(websocket: WebSocket):
 
     async def receive():
         while True:
-            msg = await websocket.receive_json()
+            raw_ws_text = await websocket.receive_text()
+            if len(raw_ws_text) > 65536:
+                await websocket.close(code=1009)
+                return
+            try:
+                msg = json.loads(raw_ws_text)
+            except Exception:
+                await websocket.close(code=1008)
+                return
             if not isinstance(msg, dict):
                 await websocket.close(code=1008)
                 return

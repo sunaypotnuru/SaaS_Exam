@@ -1746,7 +1746,7 @@ async def _run_capture(
         except asyncio.TimeoutError:
             pass
     except Exception as exc:
-        print(f"[RUN_CAPTURE EXCEPTION] {type(exc).__name__}: {exc}")
+        logger.error(f"[RUN_CAPTURE EXCEPTION] {type(exc).__name__}: {exc}")
     finally:
         if candidate_key and "proc" in locals():
             unregister_active_process(candidate_key[0], candidate_key[1], proc)
@@ -1767,7 +1767,7 @@ async def _run_capture(
 
     if proc.returncode is None:
         try:
-            await asyncio.to_thread(proc.wait, 3)
+            await asyncio.wait_for(proc.wait(), timeout=3)
         except Exception:
             pass
     code = proc.returncode
@@ -3511,7 +3511,7 @@ async def _pty_session(
             pass
     if proc.returncode is None:
         try:
-            await asyncio.to_thread(proc.wait, 3)
+            await asyncio.wait_for(proc.wait(), timeout=3)
         except Exception:
             pass
     code = proc.returncode

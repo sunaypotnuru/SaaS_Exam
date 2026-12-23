@@ -526,7 +526,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $BuildVer = if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -match "^v?([0-9]+\.[0-9]+\.[0-9]+)") { $Matches[1] } else { "1.0.0" }
+          $BuildVer = if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -match "^v?([0-9]+\.[0-9]+\.[0-9]+)") { $Matches[1] } else { "1.0.${{ github.run_number }}" }
           python -m venv .venv_build
           .\.venv_build\Scripts\python.exe -m pip install --upgrade pip
           .\.venv_build\Scripts\pip.exe install PySide6 PySide6-Addons psutil pywin32 certifi requests nuitka ordered-set zstandard
@@ -699,7 +699,7 @@ jobs:
           fi
           BUILD_VER="${GITHUB_REF_NAME#v}"
           if [ "${{ github.ref_type }}" != "tag" ] || ! printf '%s' "$BUILD_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            BUILD_VER="1.0.0"
+            BUILD_VER="1.0.${{ github.run_number }}"
           fi
           TARGET="${{ matrix.build_target }}"
           python3 -m pip install --retries 5 --timeout 30 --upgrade pip
@@ -874,7 +874,14 @@ jobs:
         run: |
           TAG="ci-build-${{ github.run_id }}"
           mkdir -p release-assets
-          gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*.msi' --pattern '*.exe' --pattern '*.pkg' --pattern '*.dmg' --clobber
+          for attempt in 1 2 3; do
+            if gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*.msi' --pattern '*.exe' --pattern '*.pkg' --pattern '*.dmg' --clobber; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "gh release download failed (attempt $attempt/3); retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+          done
 
       - name: Verify non-empty installers & generate SHA256SUMS.txt
         run: |
@@ -917,7 +924,14 @@ jobs:
         run: |
           TAG="ci-build-${{ github.run_id }}"
           mkdir -p release-assets
-          gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*.msi' --pattern '*.exe' --pattern '*.pkg' --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --clobber
+          for attempt in 1 2 3; do
+            if gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*.msi' --pattern '*.exe' --pattern '*.pkg' --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --clobber; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "gh release download failed (attempt $attempt/3); retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+          done
 
       - name: Create GitHub Release and Attach Assets
         uses: softprops/action-gh-release@v3

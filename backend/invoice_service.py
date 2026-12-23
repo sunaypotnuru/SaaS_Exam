@@ -42,8 +42,9 @@ def current_financial_year(dt: Optional[_dt.datetime] = None) -> str:
 
 
 def next_invoice_number(financial_year: Optional[str] = None) -> str:
-    """Atomically allocate the next sequential invoice number for the given FY."""
+    """Atomically allocate the next sequential invoice number for the given FY (GST Rule 46 <= 16 chars)."""
     fy = (financial_year or current_financial_year()).strip()
+    safe_prefix = (INVOICE_PREFIX or "EP").strip().upper()[:4] or "EP"
     with _seq_lock:
         for _attempt in range(8):
             rows = repo.select("invoice_sequences", {"financial_year": fy}, limit=1)
@@ -56,7 +57,10 @@ def next_invoice_number(financial_year: Optional[str] = None) -> str:
                     {"financial_year": fy, "last_number": cur_n},
                 )
                 if updated:
-                    return f"{INVOICE_PREFIX}/{fy}/{nxt:04d}"
+                    inv_no = f"{safe_prefix}/{fy}/{nxt:04d}"
+                    if len(inv_no) > 16:
+                        raise ValueError(f"Generated invoice number '{inv_no}' exceeds GST Rule 46 16-character limit.")
+                    return inv_no
                 continue
             nxt = 1
             try:
@@ -64,7 +68,10 @@ def next_invoice_number(financial_year: Optional[str] = None) -> str:
                     "invoice_sequences",
                     {"financial_year": fy, "last_number": nxt, "updated_at": utcnow()},
                 )
-                return f"{INVOICE_PREFIX}/{fy}/{nxt:04d}"
+                inv_no = f"{safe_prefix}/{fy}/{nxt:04d}"
+                if len(inv_no) > 16:
+                    raise ValueError(f"Generated invoice number '{inv_no}' exceeds GST Rule 46 16-character limit.")
+                return inv_no
             except ConflictError:
                 continue
         raise RuntimeError(f"Failed to allocate sequential invoice number for FY {fy} after retries.")
@@ -159,14 +166,52 @@ def generate_draft_invoice(
     if not tenant:
         raise ValueError("Tenant not found.")
     sem = (semester_code or tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE).strip().upper()
+    existing_invs = repo.select("tenant_invoices", {"tenant_id": tenant_id, "semester_code": sem})
+    active_dup = next(
+        (r for r in existing_invs if str(r.get("status") or "").upper() in ("DRAFT", "ISSUED", "PAID")),
+        None,
+    )
+    if active_dup:
+        raise ConflictError(
+            f"An active invoice ({active_dup.get('invoice_number')}, status={active_dup.get('status')}) "
+            f"already exists for semester {sem}. Void it first before generating a new invoice."
+        )
     summary = compute_billing_summary(tenant_id, semester_code=sem)
     base_paise = int(summary["base_amount_paise"])
     gst_bps = int(tenant.get("gst_rate_bps") if tenant.get("gst_rate_bps") is not None else GST_RATE_BPS)
     unit_paise = int(tenant.get("unit_price_paise") if tenant.get("unit_price_paise") is not None else BILLING_UNIT_PAISE)
-    # Use ledger's actual summed GST if ledger rows have mixed rates; otherwise compute clean split
     seller_sc = SELLER_STATE_CODE
     buyer_sc = str(tenant.get("state_code") or "").strip().upper()
-    split = compute_gst_split(base_paise, gst_bps, seller_sc, buyer_sc)
+    # Sum actual GST from immutable semester ledger rows to preserve mixed-rate accuracy
+    ledger_rows = repo.select(
+        "semester_billing_ledger",
+        {"tenant_id": tenant_id, "semester_code": sem},
+    )
+    if ledger_rows:
+        ledger_base = sum(max(0, int(r.get("unit_price_paise") or 0)) for r in ledger_rows)
+        ledger_gst = sum(
+            (max(0, int(r.get("unit_price_paise") or 0)) * max(0, int(r.get("gst_rate_bps") if r.get("gst_rate_bps") is not None else gst_bps)) + 5000) // 10000
+            for r in ledger_rows
+        )
+        base_paise = ledger_base
+        if seller_sc and buyer_sc and seller_sc.upper() == buyer_sc.upper():
+            cgst = ledger_gst // 2
+            sgst = ledger_gst - cgst
+            igst = 0
+        else:
+            cgst = 0
+            sgst = 0
+            igst = ledger_gst
+        split = {
+            "base_amount_paise": base_paise,
+            "cgst_paise": cgst,
+            "sgst_paise": sgst,
+            "igst_paise": igst,
+            "gst_amount_paise": ledger_gst,
+            "total_amount_paise": base_paise + ledger_gst,
+        }
+    else:
+        split = compute_gst_split(base_paise, gst_bps, seller_sc, buyer_sc)
     fy = (financial_year or current_financial_year()).strip()
     inv_no = next_invoice_number(fy)
     now = utcnow()
@@ -237,7 +282,15 @@ def transition_invoice(
         patch["void_reason"] = void_reason.strip()[:500]
     else:
         raise ValueError(f"Unsupported invoice target status: {tgt}")
-    repo.update("tenant_invoices", patch, {"id": invoice_id, "tenant_id": inv["tenant_id"]})
+    updated = repo.update(
+        "tenant_invoices",
+        patch,
+        {"id": invoice_id, "tenant_id": inv["tenant_id"], "status": cur},
+    )
+    if not updated:
+        raise ConflictError(
+            f"Invoice status changed concurrently (expected {cur}). Refresh and try again."
+        )
     return format_invoice_dict({**inv, **patch})
 
 

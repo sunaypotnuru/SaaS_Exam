@@ -127,7 +127,7 @@ export default function AddCollegeWizard({
     max_students: '',
     max_faculty: '',
     max_concurrent_candidates: '',
-    max_storage_mb: '',
+    max_storage_mb: '2048',
     contract_start_date: '',
     contract_end_date: '',
     auto_expire_to_read_only: false,
@@ -236,6 +236,11 @@ export default function AddCollegeWizard({
         return;
       }
     }
+    const rawGst = Number(plan.gst_rate_pct);
+    if (plan.gst_rate_pct !== '' && (!Number.isFinite(rawGst) || rawGst < 0 || rawGst > 100)) {
+      setErr('GST rate must be between 0% and 100%.');
+      return;
+    }
     setBusy(true);
     setErr('');
     try {
@@ -263,7 +268,7 @@ export default function AddCollegeWizard({
           active_semester_code: (plan.active_semester_code || '2026-ODD').trim().toUpperCase(),
           plan_type: plan.plan_type,
           unit_price_paise: Math.max(0, Math.round(Number(plan.unit_price_inr || 0) * 100)),
-          gst_rate_bps: Math.max(0, Math.min(10000, Math.round(Number(plan.gst_rate_pct || 0) * 100))),
+          gst_rate_bps: Math.round(Number(plan.gst_rate_pct || 0) * 100),
           seat_quota: toNullNum(plan.seat_quota),
           max_students: toNullNum(plan.max_students),
           max_faculty: toNullNum(plan.max_faculty),
@@ -784,7 +789,7 @@ export default function AddCollegeWizard({
                     style={{
                       background:
                         brand.login_bg_mode === 'image' && brand.login_bg_url
-                          ? `linear-gradient(135deg, rgba(15,23,42,.74), rgba(15,23,42,.48)), url("${brand.login_bg_url}") center/cover no-repeat`
+                          ? `linear-gradient(135deg, rgba(15,23,42,.74), rgba(15,23,42,.48)), url("${String(brand.login_bg_url).replace(/["\\()]/g, '')}") center/cover no-repeat`
                           : brand.login_bg_mode === 'color' && brand.login_bg_color
                             ? `linear-gradient(145deg, ${brand.login_bg_color}, ${brand.login_bg_color}CC)`
                             : `linear-gradient(145deg, ${brand.theme_colors.sidebar_bg}, ${brand.theme_colors.primary_dark}, ${brand.theme_colors.primary})`,

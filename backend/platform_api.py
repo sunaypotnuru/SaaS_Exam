@@ -270,7 +270,7 @@ def platform_health(user=Depends(_platform_guard)):
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
-        "migration_version": "003",
+        "migration_version": "005",
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,
@@ -512,6 +512,10 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
     tid = f"tenant-{uuid.uuid4().hex[:12]}"
     now = utcnow()
     onb_status = profile_patch.get("onboarding_status") or "APPROVED"
+    raw_gst_bps = req.gst_rate_bps if req.gst_rate_bps is not None else GST_RATE_BPS
+    if int(raw_gst_bps) < 0 or int(raw_gst_bps) > 10000:
+        raise HTTPException(400, "gst_rate_bps must be between 0 and 10000 (0% to 100%).")
+    default_storage_mb = int(req.max_storage_mb) if req.max_storage_mb is not None else 2048
     row: Dict[str, Any] = {
         "id": tid,
         "slug": slug,
@@ -527,8 +531,9 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
         "status": "ACTIVE",
         "plan_type": plan,
         "unit_price_paise": max(0, int(req.unit_price_paise if req.unit_price_paise is not None else BILLING_UNIT_PAISE)),
-        "gst_rate_bps": max(0, min(10000, int(req.gst_rate_bps if req.gst_rate_bps is not None else GST_RATE_BPS))),
+        "gst_rate_bps": int(raw_gst_bps),
         "seat_quota": int(req.seat_quota) if req.seat_quota is not None else None,
+        "max_storage_mb": default_storage_mb,
         "active_semester_code": (req.active_semester_code or DEFAULT_SEMESTER_CODE).strip().upper()[:32],
         "is_sandbox": bool(req.is_sandbox),
         "custom_domain": custom_dom,
@@ -604,7 +609,9 @@ def update_tenant(tenant_id: str, req: TenantUpdateReq, user=Depends(_platform_g
     if req.unit_price_paise is not None:
         patch["unit_price_paise"] = max(0, int(req.unit_price_paise))
     if req.gst_rate_bps is not None:
-        patch["gst_rate_bps"] = max(0, min(10000, int(req.gst_rate_bps)))
+        if int(req.gst_rate_bps) < 0 or int(req.gst_rate_bps) > 10000:
+            raise HTTPException(400, "gst_rate_bps must be between 0 and 10000 (0% to 100%).")
+        patch["gst_rate_bps"] = int(req.gst_rate_bps)
     if req.seat_quota is not None:
         patch["seat_quota"] = max(0, int(req.seat_quota))
     if req.active_semester_code is not None:
@@ -1047,6 +1054,8 @@ def create_platform_tenant_invoice(
             notes=req.notes,
             financial_year=req.financial_year,
         )
+    except ConflictError as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(404 if "not found" in str(exc).lower() else 400, str(exc))
     from exam_service import service
@@ -1068,6 +1077,8 @@ def issue_platform_invoice(invoice_id: str, user=Depends(_platform_guard)):
         inv = transition_invoice(invoice_id, "ISSUED")
     except LookupError as exc:
         raise HTTPException(404, str(exc))
+    except ConflictError as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     from exam_service import service
@@ -1087,6 +1098,8 @@ def mark_paid_platform_invoice(
         inv = transition_invoice(invoice_id, "PAID", payment_reference=req.payment_reference)
     except LookupError as exc:
         raise HTTPException(404, str(exc))
+    except ConflictError as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     from exam_service import service
@@ -1106,6 +1119,8 @@ def void_platform_invoice(
         inv = transition_invoice(invoice_id, "VOID", void_reason=req.void_reason)
     except LookupError as exc:
         raise HTTPException(404, str(exc))
+    except ConflictError as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     from exam_service import service
@@ -1125,6 +1140,7 @@ def print_platform_invoice(invoice_id: str, user=Depends(_platform_guard)):
     return Response(
         content=render_invoice_html(inv),
         media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
     )
 
 

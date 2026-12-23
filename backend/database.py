@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
 import sqlite3
 import threading
@@ -676,9 +677,17 @@ class SupabaseBackend:
         for attempt in range(4):
             try:
                 resp = self.client.request(method, f"{self.base}/{path}", **kw)
-                if resp.status_code in (408, 429, 500, 502, 503, 504) and attempt < 3:
-                    time.sleep(0.25 * (attempt + 1) ** 2)
+                if resp.status_code in (429, 503) and attempt < 3:
+                    time.sleep(0.25 * (attempt + 1) ** 2 * random.uniform(0.7, 1.3))
                     continue
+                if resp.status_code in (408, 500, 502, 504) and attempt < 3:
+                    _has_oc = any(
+                        isinstance(p, (tuple, list)) and len(p) >= 1 and p[0] == "on_conflict"
+                        for p in (kw.get("params") or [])
+                    )
+                    if method.upper() in ("GET", "HEAD", "PUT", "DELETE") or (method.upper() == "POST" and _has_oc):
+                        time.sleep(0.25 * (attempt + 1) ** 2 * random.uniform(0.7, 1.3))
+                        continue
                 if resp.status_code == 409 or (
                     resp.status_code >= 400 and '"23505"' in resp.text[:400]
                 ):
@@ -706,7 +715,7 @@ class SupabaseBackend:
                 if method == "POST" and not has_on_conflict and isinstance(exc, httpx.ReadTimeout):
                     raise DatabaseError(f"Supabase POST read timeout (non-idempotent request aborted): {exc}") from exc
                 if attempt < 3:
-                    time.sleep(0.25 * (attempt + 1) ** 2)
+                    time.sleep(0.25 * (attempt + 1) ** 2 * random.uniform(0.7, 1.3))
         raise DatabaseError(f"Supabase unreachable: {last_exc}")
 
     # ---- API ----------------------------------------------------------------
@@ -1031,6 +1040,10 @@ class SupabaseBackend:
                     "final_submissions",
                     "security_telemetry",
                     "faculty_users",
+                    "tenants",
+                    "semester_billing_ledger",
+                    "tenant_invoices",
+                    "invoice_sequences",
                 }:
                     raise DatabaseError(
                         f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
@@ -1173,6 +1186,10 @@ class SupabaseBackend:
                     "final_submissions",
                     "security_telemetry",
                     "faculty_users",
+                    "tenants",
+                    "semester_billing_ledger",
+                    "tenant_invoices",
+                    "invoice_sequences",
                 }:
                     raise DatabaseError(
                         f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
@@ -1335,6 +1352,10 @@ class SupabaseBackend:
                     "final_submissions",
                     "security_telemetry",
                     "faculty_users",
+                    "tenants",
+                    "semester_billing_ledger",
+                    "tenant_invoices",
+                    "invoice_sequences",
                 }:
                     raise DatabaseError(
                         f"Supabase core table {clean_table} returned PGRST205: {resp.text[:300]}"
@@ -1884,7 +1905,7 @@ class SQLiteBackend:
                 buyer_billing_address TEXT NOT NULL DEFAULT '',
                 billable_students INTEGER NOT NULL DEFAULT 0 CHECK (billable_students >= 0),
                 unit_price_paise INTEGER NOT NULL DEFAULT 0 CHECK (unit_price_paise >= 0),
-                gst_rate_bps INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0),
+                gst_rate_bps INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
                 base_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (base_amount_paise >= 0),
                 cgst_paise INTEGER NOT NULL DEFAULT 0 CHECK (cgst_paise >= 0),
                 sgst_paise INTEGER NOT NULL DEFAULT 0 CHECK (sgst_paise >= 0),
@@ -1900,7 +1921,9 @@ class SQLiteBackend:
                 notes TEXT NOT NULL DEFAULT '',
                 created_by TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
-                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                CHECK (base_amount_paise + gst_amount_paise = total_amount_paise),
+                CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise)
             )
         """)
         cur.execute("""

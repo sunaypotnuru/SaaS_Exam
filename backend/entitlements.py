@@ -207,7 +207,7 @@ def is_module_enabled(tenant: Optional[Dict[str, Any]], key: str) -> bool:
     if key not in ALL_ENTITLEMENT_KEYS:
         return False
     if not tenant:
-        return True
+        return False
     return bool(parse_entitlements(tenant.get("entitlements"), default_if_empty=True).get(key, True))
 
 

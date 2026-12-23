@@ -757,8 +757,13 @@ export const facultyApi = {
     });
     if (!res.ok) throw new Error('Unable to load invoice print view');
     const html = await res.text();
-    const w = window.open('', '_blank', 'noopener,noreferrer');
-    if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+    const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const w = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    if (!w) {
+      URL.revokeObjectURL(blobUrl);
+      throw new Error('Popup blocked. Allow popups for this site to print the invoice.');
+    }
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   },
 };
 
@@ -793,8 +798,13 @@ export const platformApi = {
     });
     if (!res.ok) throw new Error('Unable to load invoice print view');
     const html = await res.text();
-    const w = window.open('', '_blank', 'noopener,noreferrer');
-    if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+    const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const w = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    if (!w) {
+      URL.revokeObjectURL(blobUrl);
+      throw new Error('Popup blocked. Allow popups for this site to print the invoice.');
+    }
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   },
   audit: (limit = 300, tenantId = '') => {
     const params = [`limit=${enc(limit)}`];

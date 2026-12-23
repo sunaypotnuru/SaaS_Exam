@@ -227,16 +227,16 @@ def test_completed_exam_test_cases_update_resets_scores():
 def test_event_hub_dropped_events_and_maxsize():
     hub = EventHub()
     sub = hub.subscribe_faculty()
-    assert sub.queue.maxsize == 10000
+    assert sub.queue.maxsize == 1000
     assert hub.dropped_events == 0
 
     # Fill queue to simulate overflow
-    for i in range(10000):
+    for i in range(1000):
         sub.queue.put_nowait({"i": i})
 
     assert sub.queue.full()
     # Adding one more should increment dropped_events
-    hub._put(sub, {"i": 10001})
+    hub._put(sub, {"i": 1001})
     assert hub.dropped_events == 1
 
 

@@ -442,8 +442,24 @@ def verify_and_unpack(
         return True, metadata, int(metadata.get("total_files") or 0)
 
     zip_bytes = base64.b64decode(zip_b64.encode("ascii"))
+    MAX_EVIDENCE_FILES = 500
+    MAX_EVIDENCE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB
+    MAX_EVIDENCE_RATIO = 100.0
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-        names = zf.namelist()
+        infos = zf.infolist()
+        if len(infos) > MAX_EVIDENCE_FILES:
+            raise ValueError(f"[SECURITY ALERT] Evidence archive exceeds max file count ({MAX_EVIDENCE_FILES}).")
+        total_uncomp = 0
+        for member in infos:
+            if member.file_size < 0:
+                raise ValueError("[SECURITY ALERT] Negative file size in evidence archive.")
+            total_uncomp += member.file_size
+            if total_uncomp > MAX_EVIDENCE_UNCOMPRESSED_BYTES:
+                raise ValueError("[SECURITY ALERT] Evidence archive exceeds max uncompressed size (100 MB).")
+            if member.compress_size > 0 and member.file_size > 64 * 1024:
+                if (member.file_size / member.compress_size) > MAX_EVIDENCE_RATIO:
+                    raise ValueError(f"[SECURITY ALERT] Suspicious compression ratio in archive member: {member.filename}")
+        names = [m.filename for m in infos]
         file_count = len(names)
         expected_total = metadata.get("total_files")
         if expected_total is not None and int(expected_total) != file_count:

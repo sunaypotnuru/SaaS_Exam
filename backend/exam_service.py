@@ -46,6 +46,7 @@ from config import (
     REQUIRE_AGENT_DEFAULT,
     MAX_FILES_PER_WORKSPACE,
     SEED_DEMO_DATA,
+    SEED_DEFAULT_ADMIN,
     SINGLE_TENANT_FALLBACK_SLUG,
     SNAPSHOT_INTERVAL_SECONDS,
     SUBMIT_GRACE_SECONDS,
@@ -710,6 +711,11 @@ _SILENT_AV_OS_PROCS = frozenset({
     "nvdisplay.container", "nvidia overlay", "nvidia share", "audiodg",
     "igfxem", "igfxhk", "igfxcuiservice", "rtkauduservice64",
     "realtekaudioservice", "wavesmaxxaudio", "nahimicservice",
+    # macOS silent/headless AV & OS security daemons (McAfee / Apple XProtect)
+    "vshieldscanner", "vshieldcheck", "vshieldsc", "fmpd", "mcafee reporter",
+    "mcafeereporter", "cma", "masvc", "macmnsvc", "endpointsecurity",
+    "endpointsecurityd", "xprotect", "xprotectservice", "mrt", "syspolicyd",
+    "amfid", "tccd", "mds", "mds_stores", "mdworker", "mdworker_shared",
 })
 
 
@@ -720,7 +726,15 @@ def _normalize_app_sig(raw: str) -> str:
     for suf in (".exe", ".app"):
         if s.endswith(suf):
             s = s[: -len(suf)]
-    return s.strip()[:60]
+    # Collapse Electron / Chromium helper & renderer child processes onto their parent app
+    # (e.g. "ChatGPT Helper (Renderer)" -> "chatgpt", "Cursor Helper" -> "cursor")
+    s = re.sub(
+        r"\s+(?:helper(?:\s*\([^)]*\))?|renderer|gpu|plugin|crashpad_handler|\((?:renderer|gpu|plugin|utility|network)\))$",
+        "",
+        s,
+    ).strip()
+    s = re.sub(r"\s+helper$", "", s).strip()
+    return s[:60]
 
 
 def _classify_prohibited_app_risk(app_name: str, window_title: str = "", default_sev: str = "HIGH") -> Tuple[str, int, str]:
@@ -785,7 +799,8 @@ class ExamService:
         self._eval_lock_stripes: Dict[int, List[Any]] = {}
         self._eval_locks_guard = threading.Lock()
         self._eval_sem: Optional[Any] = None
-        self._event_throttle: Dict[Tuple[str, str, str], float] = {}
+        self._event_throttle: Dict[Tuple[str, ...], float] = {}
+        self._app_episodes: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         self._blocked_notify_throttle: Dict[Tuple[str, str, bool], float] = {}
         self._key_burst_history: Dict[Tuple[str, str], List[Tuple[float, str]]] = {}
         self._key_burst_last_escalated: Dict[Tuple[str, str], float] = {}
@@ -980,6 +995,7 @@ class ExamService:
                 hub.publish_faculty(
                     "audit_log",
                     str(slot_id or "").strip(),
+                    tenant_id=eff_tid or "",
                     audit=audit_entry,
                 )
             except Exception:
@@ -1099,8 +1115,9 @@ class ExamService:
             )
             print(f"[SEED] Platform SUPER_ADMIN {PLATFORM_ADMIN_EMAIL} created")
 
-        # 3. Seed default tenant college ADMIN (replaces legacy in-college SUPER_ADMIN)
-        if not repo.select("faculty_users", {"email": SUPER_ADMIN_EMAIL, "tenant_id": def_tid}, limit=1):
+        # 3. Seed default tenant college ADMIN only when explicitly allowed (SEED_DEFAULT_ADMIN).
+        # In MULTI_TENANT_STRICT mode, defaults to False so deleting the seeded default ADMIN persists across restarts.
+        if SEED_DEFAULT_ADMIN and not repo.select("faculty_users", {"email": SUPER_ADMIN_EMAIL, "tenant_id": def_tid}, limit=1):
             repo.insert(
                 "faculty_users",
                 {
@@ -2797,6 +2814,22 @@ class ExamService:
                 ]
                 if len(visible_files) > 30:
                     raise ServiceError(400, "At most 30 starter files per set.")
+                from tenant_context import check_storage_quota as _chk_sq
+                _add_bytes = 0
+                for _f in files:
+                    if isinstance(_f, dict):
+                        _fc = _f.get("file_content")
+                        if isinstance(_fc, str):
+                            _add_bytes += len(_fc.encode("utf-8", errors="ignore"))
+                _pdf_b64 = data.get("question_paper_pdf_b64")
+                if isinstance(_pdf_b64, str) and _pdf_b64:
+                    _add_bytes += len(_pdf_b64.encode("ascii", errors="ignore"))
+                _ok_sq, _err_sq = _chk_sq(
+                    slot.get("tenant_id") or effective_tenant_id(),
+                    adding_bytes=_add_bytes,
+                )
+                if not _ok_sq:
+                    raise ServiceError(413, _err_sq)
                 self._write_question_set(
                     slot["id"],
                     code,
@@ -3822,9 +3855,12 @@ class ExamService:
 
         if need_summary and need_telem:
             import concurrent.futures
+            import contextvars
+            ctx_sum = contextvars.copy_context()
+            ctx_tel = contextvars.copy_context()
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                f_sum = pool.submit(_fetch_summary)
-                f_tel = pool.submit(_fetch_telem)
+                f_sum = pool.submit(ctx_sum.run, _fetch_summary)
+                f_tel = pool.submit(ctx_tel.run, _fetch_telem)
                 rows = f_sum.result()
                 telem_by_roll = f_tel.result()
         else:
@@ -7207,10 +7243,10 @@ th{{background:#f1f5f9;}}
             "LOOKING_AWAY": 20.0,
             "AUDIO_ANOMALY": 20.0,
             "VOICE_DETECTED": 20.0,
-            "BLACKLISTED_PROCESS_DETECTED": 90.0,
-            "BLACKLISTED_PROCESS_KILLED": 90.0,
-            "UNAUTHORIZED_APP_KILLED": 60.0,
-            "BLACKLISTED_WINDOW_DETECTED": 60.0,
+            "BLACKLISTED_PROCESS_DETECTED": 5.0,
+            "BLACKLISTED_PROCESS_KILLED": 5.0,
+            "UNAUTHORIZED_APP_KILLED": 5.0,
+            "BLACKLISTED_WINDOW_DETECTED": 5.0,
             "MULTIPLE_MONITORS_DETECTED": 60.0,
             "MULTI_MONITOR": 60.0,
             "MULTIPLE_MONITORS": 60.0,
@@ -7495,16 +7531,56 @@ th{{background:#f1f5f9;}}
                         else:
                             self._event_throttle[_mkey] = now
                     elif is_active_exam and not in_warmup_grace and points > 0 and event_type in _app_episode_events and _app_sig:
-                        # Single anomaly per detection-to-kill episode across repeated poll ticks
-                        # (e.g., chatgpt.exe lingering 5-10s -> DETECTED +2, then KILLED -> 0 pts).
-                        _akey = (slot["id"], roll, "__APP_EPISODE__", _app_sig)
-                        if now - self._event_throttle.get(_akey, 0) < 90.0:
-                            dedup_zero_points = True
+                        # True episode-aware dedup:
+                        #   - Slow kill lingering 5-20s + Electron helpers -> 1 anomaly (2 pts)
+                        #   - KILLED arriving before DETECTED (<= 12s race grace) -> 1 anomaly
+                        #   - Deliberate relaunch after confirmed exit + 12s grace -> NEW anomaly
+                        _ep_key = (slot["id"], roll, _app_sig)
+                        _is_kill_ev = event_type in ("BLACKLISTED_PROCESS_KILLED", "UNAUTHORIZED_APP_KILLED")
+                        _ep = self._app_episodes.get(_ep_key)
+                        if len(self._app_episodes) >= 8192:
+                            stale_eps = [k for k, v in self._app_episodes.items() if now - float(v.get("last_seen") or 0.0) > 300.0]
+                            for k in stale_eps:
+                                self._app_episodes.pop(k, None)
+                            if len(self._app_episodes) >= 8192:
+                                self._app_episodes.clear()
+                        if _is_kill_ev:
+                            if _ep and _ep.get("state") == "OPEN" and (now - float(_ep.get("last_seen") or 0.0)) < 120.0:
+                                dedup_zero_points = True
+                                _ep["state"] = "KILLED"
+                                _ep["killed_at"] = now
+                                _ep["last_seen"] = now
+                            elif _ep and _ep.get("state") == "KILLED" and (now - float(_ep.get("killed_at") or 0.0)) < 12.0:
+                                dedup_zero_points = True
+                                _ep["last_seen"] = now
+                            else:
+                                self._app_episodes[_ep_key] = {
+                                    "state": "KILLED",
+                                    "charged_at": now,
+                                    "killed_at": now,
+                                    "last_seen": now,
+                                }
                         else:
-                            self._event_throttle[_akey] = now
+                            if _ep and _ep.get("state") == "OPEN" and (now - float(_ep.get("last_seen") or 0.0)) < 120.0:
+                                dedup_zero_points = True
+                                _ep["last_seen"] = now
+                            elif _ep and _ep.get("state") == "KILLED" and (now - float(_ep.get("killed_at") or 0.0)) < 12.0:
+                                dedup_zero_points = True
+                                _ep["last_seen"] = now
+                            else:
+                                self._app_episodes[_ep_key] = {
+                                    "state": "OPEN",
+                                    "charged_at": now,
+                                    "killed_at": None,
+                                    "last_seen": now,
+                                }
                     if is_active_exam or points == 0:
                         if len(self._event_throttle) >= 8192:
-                            self._event_throttle.clear()
+                            stale_t = [k for k, v in self._event_throttle.items() if now - v > 300.0]
+                            for k in stale_t:
+                                self._event_throttle.pop(k, None)
+                            if len(self._event_throttle) >= 8192:
+                                self._event_throttle.clear()
                         self._event_throttle[tkey] = now
 
             effective_points = 0 if dedup_zero_points else (points if is_active_exam else 0)
@@ -7555,19 +7631,7 @@ th{{background:#f1f5f9;}}
                     details["warmup_grace_active"] = True
                     details["warmup_grace_remaining_s"] = int(warmup_remaining)
 
-            try:
-                import sys as _sys
-                try:
-                    from main_state import presence
-                except ImportError:
-                    from backend.main_state import presence
-                is_evac = presence.is_evacuated(slot["id"], roll)
-                if not is_evac and "backend.main_state" in _sys.modules:
-                    is_evac = _sys.modules["backend.main_state"].presence.is_evacuated(slot["id"], roll)
-            except Exception:
-                is_evac = False
-            if not is_evac and isinstance(fresh.get("agent_info"), dict):
-                is_evac = bool(fresh["agent_info"].get("evacuated", False))
+            is_evac = is_evac_early
 
             cand_status = fresh.get("status")
             _terminal_cand_statuses = (
@@ -7918,7 +7982,11 @@ th{{background:#f1f5f9;}}
             )
             for c in repo.select(
                 "candidates",
-                cand_where,
+                (
+                    {**({"tenant_id": eff_tid_q} if eff_tid_q else {}), **cand_where}
+                    if isinstance(cand_where, dict)
+                    else ([("tenant_id", "eq", eff_tid_q)] if eff_tid_q else []) + list(cand_where)
+                ),
                 columns="slot_id,roll_number,full_name,assigned_set,status",
                 limit=10000,
             ):
@@ -7936,7 +8004,11 @@ th{{background:#f1f5f9;}}
         if slot_ids:
             for s in repo.select(
                 "exam_slots",
-                {"id": next(iter(slot_ids))} if len(slot_ids) == 1 else [("id", "in", list(slot_ids))],
+                (
+                    {**({"tenant_id": eff_tid_q} if eff_tid_q else {}), "id": next(iter(slot_ids))}
+                    if len(slot_ids) == 1
+                    else ([("tenant_id", "eq", eff_tid_q)] if eff_tid_q else []) + [("id", "in", list(slot_ids))]
+                ),
                 columns="id,status",
                 limit=2000,
             ):
@@ -9439,6 +9511,16 @@ th{{background:#f1f5f9;}}
             raise ServiceError(400, str(exc))
         if not patch:
             return format_public_branding(tenant)
+        from tenant_context import check_storage_quota as _chk_sq
+        _brand_bytes = sum(
+            len(str(v).encode("utf-8", errors="ignore"))
+            for k, v in patch.items()
+            if k in ("logo_url", "favicon_url", "login_bg_url") and isinstance(v, str) and v.startswith("data:")
+        )
+        if _brand_bytes > 0:
+            _ok_sq, _err_sq = _chk_sq(eff_tid, adding_bytes=_brand_bytes)
+            if not _ok_sq:
+                raise ServiceError(413, _err_sq)
         patch["updated_at"] = utcnow()
         repo.update("tenants", patch, {"id": eff_tid})
         invalidate_tenant_cache(eff_tid, tenant.get("slug") or "")

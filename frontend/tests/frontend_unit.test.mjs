@@ -69,3 +69,33 @@ test('App routes admin.* to PlatformAdminApp and code-splits all 4 portals via l
   assert.match(code, /lazyRetry\(\(\) => import\('\.\/components\/Student\/UnlockPortal'\)\)/);
   assert.match(code, /lazyRetry\(\(\) => import\('\.\/components\/PlatformAdmin\/PlatformAdminApp'\)\)/);
 });
+
+test('Phase 1 frontend hardening invariants (jitter, blob invoice print, Linux copy, default storage quota)', () => {
+  const wsCode = readSrc('services/websocket.js');
+  assert.match(wsCode, /0\.7 \+ Math\.random\(\) \* 0\.6/);
+  const stuWs = readSrc('hooks/useStudentSocket.js');
+  assert.match(stuWs, /0\.7 \+ Math\.random\(\) \* 0\.6/);
+  const apiCode = readSrc('services/api.js');
+  assert.match(apiCode, /URL\.createObjectURL\(new Blob\(\[html\]/);
+  const unlockCode = readSrc('components/Student/UnlockPortal.jsx');
+  assert.ok(!unlockCode.includes("installerUrl('linux')"), 'UnlockPortal must not link Linux desktop installer');
+  const wizCode = readSrc('components/PlatformAdmin/AddCollegeWizard.jsx');
+  assert.match(wizCode, /max_storage_mb:\s*'2048'/);
+  assert.match(wizCode, /GST rate must be between 0% and 100%/);
+  const stuView = readSrc('components/Student/StudentView.jsx');
+  assert.match(stuView, /PDF files cannot be created as writable code files/);
+  assert.match(stuView, /File and folder deletion is disabled for this exam slot/);
+});
+
+test('themePalettes module executes cleanly with valid contrast hexes and duplicate detection', async () => {
+  const mod = await import('../src/components/PlatformAdmin/themePalettes.js');
+  assert.ok(Array.isArray(mod.COLLEGE_PALETTES) && mod.COLLEGE_PALETTES.length >= 6);
+  assert.equal(mod.normalizeHex('#2563eb'), '#2563EB');
+  assert.equal(mod.normalizeHex('invalid', '#000000'), '#000000');
+  const dup = mod.findDuplicatePalette(
+    { primary: '#2563EB', accent: '#38BDF8' },
+    [{ id: 't1', theme_colors: { primary: '#2563EB', accent: '#38BDF8' } }],
+  );
+  assert.equal(dup?.id, 't1');
+  assert.equal(mod.findDuplicatePalette({ primary: '#2563EB', accent: '#38BDF8' }, [{ id: 't1', theme_colors: { primary: '#2563EB', accent: '#38BDF8' } }], 't1'), null);
+});

@@ -6,7 +6,7 @@ Every candidate gets a PRIVATE database + user on the lab SQL servers that run
 next to the exam server in docker-compose:
 
   * MySQL-compatible server (MariaDB 11 LTS image `exam-mysql`)
-  * PostgreSQL 16 (`exam-postgres`)
+  * PostgreSQL 16/17 (`exam-postgres`)
   * SQLite (file inside the candidate workspace, no server needed)
 
 Users can only touch their own database (no access to other students' data),
@@ -52,7 +52,7 @@ SQLITE_CLI = shutil.which("sqlite3")
 
 DIALECT_LABELS = {
     "mysql": "MySQL (MariaDB 11 LTS server)",
-    "postgresql": "PostgreSQL 16",
+    "postgresql": "PostgreSQL 16/17",
     "sqlite": "SQLite 3",
 }
 
@@ -610,7 +610,8 @@ class SqlEngines:
             elif wdir is not None:
                 for ext in ("", "-wal", "-shm"):
                     (wdir / f"lab_workspace.sqlite{ext}").unlink(missing_ok=True)
-            self._provisioned.pop(lock_key, None)
+            with self._lock:
+                self._provisioned.pop(lock_key, None)
 
     def _drop_single_candidate(self, slot_id: str, roll: str, tenant_id: str = "") -> None:
         db_name, user, _ = _names(slot_id, roll, tenant_id=tenant_id)

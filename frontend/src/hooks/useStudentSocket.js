@@ -80,7 +80,9 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
           return;
         }
         retry += 1;
-        reconnectTimer = setTimeout(connect, Math.min(8000, 800 * retry));
+        const baseDelay = Math.min(8000, 800 * retry);
+        const jitteredDelay = Math.round(baseDelay * (0.7 + Math.random() * 0.6));
+        reconnectTimer = setTimeout(connect, jitteredDelay);
       };
 
       ws.onerror = () => {

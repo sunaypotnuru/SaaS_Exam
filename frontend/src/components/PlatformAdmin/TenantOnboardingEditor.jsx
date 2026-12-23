@@ -83,7 +83,8 @@ export default function TenantOnboardingEditor({
 
   // College Admins tab state
   const [admins, setAdmins] = useState([]);
-  const [adminsLoading, setAdminsLoading] = useState(false);
+  const [adminsLoadedTid, setAdminsLoadedTid] = useState('');
+  const adminsLoading = mode === 'edit' && sec === 'admins' && !!initialTenant?.id && adminsLoadedTid !== initialTenant.id;
   const [adminForm, setAdminForm] = useState({
     full_name: '',
     email: '',
@@ -168,7 +169,7 @@ export default function TenantOnboardingEditor({
         if (!cancelled) setErr(e?.message || 'Failed to load college admins.');
       })
       .finally(() => {
-        if (!cancelled) setAdminsLoading(false);
+        if (!cancelled) setAdminsLoadedTid(initialTenant.id);
       });
     return () => { cancelled = true; };
   }, [mode, sec, initialTenant?.id]);

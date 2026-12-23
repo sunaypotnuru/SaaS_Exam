@@ -208,7 +208,18 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
     if (!uploadedFiles.length) return;
 
     let processed = 0;
+    let savedCount = 0;
+    let lastValidName = null;
     const newFiles = [...draft.files];
+
+    const flushBatch = () => {
+      processed++;
+      if (processed === uploadedFiles.length && savedCount > 0) {
+        upd({ files: newFiles });
+        if (lastValidName) setFile(lastValidName);
+        toast(`Uploaded ${savedCount} file(s) into paper set`, 'success');
+      }
+    };
 
     uploadedFiles.forEach((f) => {
       const reader = new FileReader();
@@ -216,22 +227,13 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
       const vRes = validateStarterPath(rawName, false);
       if (vRes.error) {
         toast(`Skipped "${f.name}": ${vRes.error}`, 'error');
-        processed++;
+        flushBatch();
         return;
       }
       const name = vRes.clean;
       const ext = name.split('.').pop()?.toLowerCase() || '';
       const isBinary = ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'zip', 'gz', 'tar', 'xlsx', 'xls', 'parquet'].includes(ext);
       const isData = ['csv', 'tsv', 'json', 'txt', 'sql', 'dat', 'parquet', 'pdf', 'doc', 'docx', 'md'].includes(ext);
-
-      const finishOne = () => {
-        processed++;
-        if (processed === uploadedFiles.length) {
-          upd({ files: newFiles });
-          setFile(name);
-          toast(`Uploaded ${uploadedFiles.length} file(s) into paper set`, 'success');
-        }
-      };
 
       reader.onload = (event) => {
         const content = event.target?.result || '';
@@ -241,11 +243,13 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
         } else {
           newFiles.push({ file_path: name, file_content: content, read_only: isData });
         }
-        finishOne();
+        savedCount++;
+        lastValidName = name;
+        flushBatch();
       };
       reader.onerror = () => {
         toast(`Failed to read file "${name}"`, 'error');
-        finishOne();
+        flushBatch();
       };
 
       if (isBinary) {

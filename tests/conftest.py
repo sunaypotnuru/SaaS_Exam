@@ -20,6 +20,8 @@ os.environ["DB_BACKEND"] = "sqlite"
 os.environ["SQLITE_PATH"] = os.path.join(_TMP, "test.sqlite3")
 os.environ["EXAM_DATA_DIR"] = os.path.join(_TMP, "data")
 os.environ["SEED_DEMO_DATA"] = "true"
+os.environ["MULTI_TENANT_STRICT"] = "false"
+os.environ["SEED_DEFAULT_ADMIN"] = "true"
 if os.environ.get("SUPER_ADMIN_EMAIL"):
     os.environ.setdefault("TEST_ADMIN_EMAIL", os.environ["SUPER_ADMIN_EMAIL"])
 if os.environ.get("SUPER_ADMIN_PASSWORD"):

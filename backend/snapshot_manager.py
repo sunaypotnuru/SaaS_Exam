@@ -388,7 +388,7 @@ class SnapshotManager:
             # For each candidate in the slot
             for candidate_dir in list(slot_dir.iterdir()):
                 if candidate_dir.is_dir() and not candidate_dir.is_symlink():
-                    with self._lock_for(safe_slot, candidate_dir.name):
+                    with self._lock_for(safe_slot, candidate_dir.name, tenant_id=tenant_id):
                         # Count and delete all snapshots and orphaned temp files for this candidate
                         for pattern in ("*.jpg", "*.tmp"):
                             for file in candidate_dir.glob(pattern):

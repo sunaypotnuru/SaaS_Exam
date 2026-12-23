@@ -1125,6 +1125,9 @@ export default function StudentView({
       return 'Add a file extension (e.g. .py, .cpp, .sql, .html).';
     }
     const fext = hasExt ? base.slice(dotIdx + 1).toLowerCase() : '';
+    if (fext === 'pdf') {
+      return 'PDF files cannot be created as writable code files.';
+    }
     if (fext && !ALLOWED_FILE_EXTS.has(fext)) {
       return `File type .${fext} is not permitted in this examination.`;
     }
@@ -1518,6 +1521,10 @@ export default function StudentView({
   };
 
   const deleteFolder = async (folderPath) => {
+    if (state.slot?.allow_file_create === false) {
+      toast('File and folder deletion is disabled for this exam slot.', 'error');
+      return;
+    }
     workspaceMutationLockRef.current = true;
     try {
       while (savePromiseRef.current) {

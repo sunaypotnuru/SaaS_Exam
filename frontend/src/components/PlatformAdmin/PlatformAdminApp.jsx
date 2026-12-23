@@ -210,7 +210,8 @@ export default function PlatformAdminApp() {
 
   // Support View
   const [svData, setSvData] = useState({ dashboard: null, students: [], slots: [], billing: null, audit: [] });
-  const [svLoading, setSvLoading] = useState(false);
+  const [svLoadedTid, setSvLoadedTid] = useState('');
+  const svLoading = page === 'support' && !!selectedTid && svLoadedTid !== selectedTid;
 
   // Audit Log page
   const [auditRows, setAuditRows] = useState([]);
@@ -338,7 +339,7 @@ export default function PlatformAdminApp() {
           if (!cancelled) setSvData({ dashboard: d, students: st?.students || [], slots: sl?.slots || [], billing: bil, audit: aud?.audit || [] });
         })
         .catch((e) => { if (!cancelled) flash(e.message, 'err'); })
-        .finally(() => { if (!cancelled) setSvLoading(false); });
+        .finally(() => { if (!cancelled) setSvLoadedTid(selectedTid); });
     }
     return () => { cancelled = true; };
   }, [user, page, selectedTid, auditTenant, flash]);

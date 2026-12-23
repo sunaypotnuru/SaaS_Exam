@@ -34,7 +34,7 @@ class _Subscriber:
     __slots__ = ("queue", "slot_id", "tenant_id")
 
     def __init__(self, slot_id: Optional[str], tenant_id: Optional[str] = None):
-        self.queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
+        self.queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
         self.slot_id = slot_id
         self.tenant_id = str(tenant_id).strip() if tenant_id else None
 
@@ -226,6 +226,7 @@ class EventHub:
 
     def _do_broadcast_slot(self, slot_id: str, msg: Dict[str, Any]) -> None:
         clean_sid = str(slot_id).strip()
+        msg_tid = str(msg.get("tenant_id") or "").strip()
         with self._lock:
             targets = list(
                 {
@@ -233,6 +234,7 @@ class EventHub:
                     for (sid, _), subs in self._students.items()
                     if sid == clean_sid
                     for s in subs
+                    if not msg_tid or not s.tenant_id or s.tenant_id == msg_tid
                 }
             )
         for sub in targets:

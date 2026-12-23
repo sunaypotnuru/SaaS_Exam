@@ -83,7 +83,8 @@ export class ManagedWebSocket {
 
         if (!this.closedByUs) {
           this.retry += 1;
-          const delay = Math.min(this.maxReconnectDelay, this.baseReconnectDelay * Math.pow(1.5, Math.min(this.retry, 6)));
+          const baseDelay = Math.min(this.maxReconnectDelay, this.baseReconnectDelay * Math.pow(1.5, Math.min(this.retry, 6)));
+          const delay = Math.round(baseDelay * (0.7 + Math.random() * 0.6));
           this.reconnectTimer = setTimeout(() => this.connect(), delay);
         }
       };
@@ -103,7 +104,8 @@ export class ManagedWebSocket {
       this.emit('error', e);
       if (!this.closedByUs) {
         this.retry += 1;
-        const delay = Math.min(this.maxReconnectDelay, this.baseReconnectDelay * Math.pow(1.5, Math.min(this.retry, 6)));
+        const baseDelay = Math.min(this.maxReconnectDelay, this.baseReconnectDelay * Math.pow(1.5, Math.min(this.retry, 6)));
+        const delay = Math.round(baseDelay * (0.7 + Math.random() * 0.6));
         this.reconnectTimer = setTimeout(() => this.connect(), delay);
       }
     }

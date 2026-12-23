@@ -98,11 +98,15 @@ def test_q1_tiered_scoring_and_slow_kill_single_episode():
     assert r_chr["severity"] == "HIGH"
     assert r_chr["violation_points"] == 5
 
-    # 6. After 90s cooldown expiry, a genuine relaunch of chatgpt.exe scores again (+2 pts -> 7 total)
+    # 6. After confirmed kill + cooldown expiry, a genuine relaunch of chatgpt.exe scores again (+2 pts -> 7 total)
     with service._throttle_lock:
         for k in list(service._event_throttle.keys()):
             if k[0] == slot["id"] and "chatgpt" in str(k):
                 service._event_throttle[k] = time.time() - 120.0
+        for ek, ev in list(service._app_episodes.items()):
+            if ek[0] == slot["id"] and "chatgpt" in str(ek):
+                ev["killed_at"] = time.time() - 120.0
+                ev["last_seen"] = time.time() - 120.0
     r_relaunch = service.log_event(slot, cand, "BLACKLISTED_PROCESS_KILLED", {"process": "chatgpt.exe", "detail": "relaunched"}, source="AGENT")
     assert r_relaunch["violation_points"] == 7
 

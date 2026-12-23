@@ -4719,6 +4719,11 @@ def _make_watchdog_class():
                 "com.apple.systemuiserver",
                 "com.apple.dock",
                 "com.apple.textinputmenuagent",
+                "com.apple.xprotect",
+                "com.mcafee.reporter",
+                "com.mcafee.menulet",
+                "com.mcafee.ssm.scanners",
+                "com.mcafee.endpoint",
             )
             while self.running:
                 try:
@@ -4977,9 +4982,13 @@ def _make_watchdog_class():
                     active_ticks += 1
                     monitors = count_displays()
                     if monitors > 1:
-                        self.report("MULTIPLE_MONITORS_DETECTED", f"{monitors} displays connected", throttle_s=20)
-                        self._speak("Multiple displays detected. Disconnect the second screen.")
+                        _mon_streak = int(getattr(self, "_multi_mon_streak", 0)) + 1
+                        self._multi_mon_streak = _mon_streak
+                        if _mon_streak >= 2:
+                            self.report("MULTIPLE_MONITORS_DETECTED", f"{monitors} displays connected", throttle_s=20)
+                            self._speak("Multiple displays detected. Disconnect the second screen.")
                     else:
+                        self._multi_mon_streak = 0
                         self._cancel_speech("display")
                     remote = detect_remote_session()
                     if remote:

@@ -641,7 +641,9 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     notes                   TEXT NOT NULL DEFAULT '',
     created_by              TEXT NOT NULL DEFAULT '',
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (base_amount_paise + gst_amount_paise = total_amount_paise),
+    CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created
@@ -692,8 +694,11 @@ BEGIN
            OR NEW.igst_paise IS DISTINCT FROM OLD.igst_paise
            OR NEW.gst_amount_paise IS DISTINCT FROM OLD.gst_amount_paise
            OR NEW.total_amount_paise IS DISTINCT FROM OLD.total_amount_paise
+           OR NEW.issued_at IS DISTINCT FROM OLD.issued_at
+           OR NEW.created_at IS DISTINCT FROM OLD.created_at
+           OR NEW.created_by IS DISTINCT FROM OLD.created_by
         THEN
-            RAISE EXCEPTION 'Issued/paid invoice financial fields are immutable; void and reissue instead.';
+            RAISE EXCEPTION 'Issued/paid invoice financial/metadata fields are immutable; void and reissue instead.';
         END IF;
         IF OLD.status = 'PAID' AND NEW.status NOT IN ('PAID', 'VOID') THEN
             RAISE EXCEPTION 'Paid invoices cannot revert to %.', NEW.status;
@@ -710,6 +715,39 @@ DROP TRIGGER IF EXISTS trg_tenant_invoices_protect_issued ON public.tenant_invoi
 CREATE TRIGGER trg_tenant_invoices_protect_issued
     BEFORE UPDATE ON public.tenant_invoices
     FOR EACH ROW EXECUTE FUNCTION public.trg_fn_tenant_invoices_protect_issued();
+
+-- Append-only immutability trigger on public.audit_log
+CREATE OR REPLACE FUNCTION public.trg_fn_audit_log_append_only()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_log is append-only; % operations are prohibited.', TG_OP;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.trg_fn_audit_log_append_only() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_audit_log_append_only ON public.audit_log;
+CREATE TRIGGER trg_audit_log_append_only
+    BEFORE UPDATE OR DELETE ON public.audit_log
+    FOR EACH ROW EXECUTE FUNCTION public.trg_fn_audit_log_append_only();
+
+-- Invoice arithmetic integrity constraints (NOT VALID for legacy compatibility)
+ALTER TABLE public.tenant_invoices
+    DROP CONSTRAINT IF EXISTS tenant_invoices_total_math_check;
+ALTER TABLE public.tenant_invoices
+    ADD CONSTRAINT tenant_invoices_total_math_check
+    CHECK (base_amount_paise + gst_amount_paise = total_amount_paise) NOT VALID;
+
+ALTER TABLE public.tenant_invoices
+    DROP CONSTRAINT IF EXISTS tenant_invoices_gst_split_check;
+ALTER TABLE public.tenant_invoices
+    ADD CONSTRAINT tenant_invoices_gst_split_check
+    CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise) NOT VALID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_invoices_active_semester
+    ON public.tenant_invoices (tenant_id, semester_code)
+    WHERE status IN ('DRAFT', 'ISSUED', 'PAID');
 
 ALTER TABLE public.invoice_sequences       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_invoices         ENABLE ROW LEVEL SECURITY;

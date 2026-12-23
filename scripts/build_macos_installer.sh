@@ -7,7 +7,7 @@
 # Optional env vars:
 #   VERSION="1.0.0"
 #   BUILD_TARGET="all"   # all | student | faculty
-#   DEFAULT_SERVER_URL="http://10.0.11.155:8473"
+#   DEFAULT_SERVER_URL="http://uai.10.0.11.155.sslip.io"
 #   CODESIGN_IDENTITY="Developer ID Application: ..."
 #   INSTALLER_SIGN_IDENTITY="Developer ID Installer: ..."
 #   NOTARY_PROFILE="ExamProctorNotary"
