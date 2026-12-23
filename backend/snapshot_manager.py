@@ -55,12 +55,19 @@ class SnapshotManager:
             raise ValueError("Invalid snapshot identifier")
         return safe[:100]
 
-    def _lock_for(self, safe_slot: str, safe_roll: str) -> threading.Lock:
-        idx = zlib.crc32(f"{safe_slot}\x00{safe_roll}".encode("utf-8")) % len(self._snap_locks)
+    def _lock_for(self, safe_slot: str, safe_roll: str, tenant_id: str = "") -> threading.Lock:
+        prefix = f"{self._sanitize_component(tenant_id)}\x00" if tenant_id else ""
+        idx = zlib.crc32(f"{prefix}{safe_slot}\x00{safe_roll}".encode("utf-8")) % len(self._snap_locks)
         return self._snap_locks[idx]
 
-    def _safe_slot_dir(self, slot_id: str) -> Path:
+    def _safe_slot_dir(self, slot_id: str, tenant_id: str = "") -> Path:
         base = self.snapshots_dir.resolve()
+        if tenant_id:
+            safe_tid = self._sanitize_component(tenant_id)
+            tenant_root = (base / safe_tid).resolve()
+            if not tenant_root.is_relative_to(base) or tenant_root == base:
+                raise ValueError("Snapshot tenant path escapes base directory")
+            base = tenant_root
         safe_slot = self._sanitize_component(slot_id)
         slot_dir = (base / safe_slot).resolve()
         if not slot_dir.is_relative_to(base) or slot_dir == base:
@@ -99,11 +106,11 @@ class SnapshotManager:
         return candidate_dir
 
     def get_first_snapshot_path(
-        self, slot_id: str, roll_number: str, create: bool = True
+        self, slot_id: str, roll_number: str, create: bool = True, tenant_id: str = ""
     ) -> Path:
         """Get the path for the permanent first snapshot"""
         roll = self._sanitize_component(roll_number, uppercase=True)
-        return self.get_snapshot_dir(slot_id, roll, create=create) / f"{roll}.jpg"
+        return self.get_snapshot_dir(slot_id, roll, create=create, tenant_id=tenant_id) / f"{roll}.jpg"
 
     def save_snapshot(
         self,
@@ -111,6 +118,7 @@ class SnapshotManager:
         roll_number: str,
         image_data: bytes,
         timestamp: Optional[str] = None,
+        tenant_id: str = "",
     ) -> Dict[str, Any]:
         """
         Save a webcam snapshot with automatic cleanup.
@@ -120,13 +128,14 @@ class SnapshotManager:
             roll_number: Student roll number
             image_data: Raw image bytes (JPEG format)
             timestamp: Optional timestamp (defaults to current time)
+            tenant_id: Optional tenant ID for directory isolation
 
         Returns:
             Dictionary with save result and paths
         """
         safe_slot = self._sanitize_component(slot_id)
         roll = self._sanitize_component(roll_number, uppercase=True)
-        candidate_dir = self.get_snapshot_dir(safe_slot, roll, create=True)
+        candidate_dir = self.get_snapshot_dir(safe_slot, roll, create=True, tenant_id=tenant_id)
 
         # Generate millisecond timestamp if not provided to avoid 1-second collisions
         if timestamp is None:
@@ -135,12 +144,12 @@ class SnapshotManager:
             safe_ts = self._sanitize_component(str(timestamp))
 
         # Paths
-        first_snapshot = self.get_first_snapshot_path(safe_slot, roll)
+        first_snapshot = self.get_first_snapshot_path(safe_slot, roll, tenant_id=tenant_id)
         current_snapshot = (candidate_dir / f"snapshot_{safe_ts}.jpg").resolve()
         if not current_snapshot.is_relative_to(candidate_dir.resolve()):
             raise ValueError("Invalid snapshot filename")
 
-        with self._lock_for(safe_slot, roll):
+        with self._lock_for(safe_slot, roll, tenant_id=tenant_id):
             # Check if first snapshot exists BEFORE saving
             first_existed_before = first_snapshot.exists()
 
@@ -244,12 +253,12 @@ class SnapshotManager:
         except Exception:
             return 0
 
-    def get_latest_only_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
+    def get_latest_only_snapshot(self, slot_id: str, roll_number: str, tenant_id: str = "") -> Optional[bytes]:
         """Get the newest periodic/anomaly snapshot without falling back to the baseline first snapshot."""
         safe_slot = self._sanitize_component(slot_id)
         safe_roll = self._sanitize_component(roll_number, uppercase=True)
-        with self._lock_for(safe_slot, safe_roll):
-            candidate_dir = self.get_snapshot_dir(safe_slot, safe_roll, create=False)
+        with self._lock_for(safe_slot, safe_roll, tenant_id=tenant_id):
+            candidate_dir = self.get_snapshot_dir(safe_slot, safe_roll, create=False, tenant_id=tenant_id)
             if not candidate_dir.is_dir():
                 return None
             try:
@@ -266,13 +275,13 @@ class SnapshotManager:
                 logger.error(f"Failed to get latest-only snapshot: {e}")
                 return None
 
-    def get_latest_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
+    def get_latest_snapshot(self, slot_id: str, roll_number: str, tenant_id: str = "") -> Optional[bytes]:
         """Get the most recent snapshot for a candidate"""
         safe_slot = self._sanitize_component(slot_id)
         safe_roll = self._sanitize_component(roll_number, uppercase=True)
-        with self._lock_for(safe_slot, safe_roll):
+        with self._lock_for(safe_slot, safe_roll, tenant_id=tenant_id):
             candidate_dir = self.get_snapshot_dir(
-                safe_slot, safe_roll, create=False
+                safe_slot, safe_roll, create=False, tenant_id=tenant_id
             )
             if not candidate_dir.is_dir():
                 return None
@@ -286,7 +295,7 @@ class SnapshotManager:
 
                 if not snapshots:
                     # Return first snapshot if no current snapshots exist
-                    first = self.get_first_snapshot_path(safe_slot, safe_roll, create=False)
+                    first = self.get_first_snapshot_path(safe_slot, safe_roll, create=False, tenant_id=tenant_id)
                     if first.exists() and not first.is_symlink():
                         return first.read_bytes()
                     return None
@@ -300,13 +309,13 @@ class SnapshotManager:
                 logger.error(f"Failed to get latest snapshot: {e}")
                 return None
 
-    def get_first_snapshot(self, slot_id: str, roll_number: str) -> Optional[bytes]:
+    def get_first_snapshot(self, slot_id: str, roll_number: str, tenant_id: str = "") -> Optional[bytes]:
         """Get the permanent first snapshot for a candidate (for faculty display)"""
         safe_slot = self._sanitize_component(slot_id)
         safe_roll = self._sanitize_component(roll_number, uppercase=True)
-        with self._lock_for(safe_slot, safe_roll):
+        with self._lock_for(safe_slot, safe_roll, tenant_id=tenant_id):
             first_snapshot = self.get_first_snapshot_path(
-                safe_slot, safe_roll, create=False
+                safe_slot, safe_roll, create=False, tenant_id=tenant_id
             )
 
             try:
@@ -317,13 +326,13 @@ class SnapshotManager:
                 logger.error(f"Failed to get first snapshot: {e}")
                 return None
 
-    def get_snapshot_info(self, slot_id: str, roll_number: str) -> Dict[str, Any]:
+    def get_snapshot_info(self, slot_id: str, roll_number: str, tenant_id: str = "") -> Dict[str, Any]:
         """Get information about snapshots for a candidate"""
         roll = self._sanitize_component(roll_number, uppercase=True)
         safe_slot = self._sanitize_component(slot_id)
-        with self._lock_for(safe_slot, roll):
-            candidate_dir = self.get_snapshot_dir(safe_slot, roll, create=False)
-            first_snapshot = self.get_first_snapshot_path(safe_slot, roll, create=False)
+        with self._lock_for(safe_slot, roll, tenant_id=tenant_id):
+            candidate_dir = self.get_snapshot_dir(safe_slot, roll, create=False, tenant_id=tenant_id)
+            first_snapshot = self.get_first_snapshot_path(safe_slot, roll, create=False, tenant_id=tenant_id)
 
             info = {
                 "roll_number": roll,
@@ -363,10 +372,10 @@ class SnapshotManager:
 
             return info
 
-    def cleanup_slot_snapshots(self, slot_id: str):
+    def cleanup_slot_snapshots(self, slot_id: str, tenant_id: str = ""):
         """Clean up all snapshots for a completed exam slot"""
         safe_slot = self._sanitize_component(slot_id)
-        slot_dir = self._safe_slot_dir(safe_slot)
+        slot_dir = self._safe_slot_dir(safe_slot, tenant_id=tenant_id)
 
         if not slot_dir.exists():
             return {"cleaned": 0}

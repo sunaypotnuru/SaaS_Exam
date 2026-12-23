@@ -578,7 +578,7 @@ def get_tenant_storage_bytes(tenant_id: str, *, force: bool = False) -> int:
 
     safe_tid = re.sub(r"[^A-Za-z0-9._\-]", "_", tid)[:128]
     total = 0
-    for base in (WORKSPACES_DIR, DATA_DIR / "snapshots", DATA_DIR / ".manifests"):
+    for base in (WORKSPACES_DIR, DATA_DIR / "snapshots", WORKSPACES_DIR / ".manifests", DATA_DIR / ".manifests"):
         total += _dir_size_bytes(base / safe_tid)
         if safe_tid != tid:
             total += _dir_size_bytes(base / tid)

@@ -537,7 +537,7 @@ class SupabaseBackend:
     ) -> List[str]:
         keys: List[str] = []
         tid = str(rec.get("tenant_id") or "").strip()
-        tp = f"{tid}:" if (tid and table in TENANT_SCOPED_TABLES) else ""
+        tp = f"{tid}:" if tid else ""
         slot_id = str(rec.get("slot_id") or "").strip()
         roll_id = str(rec.get("roll_number") or "").strip()
         file_path = str(rec.get("file_path") or "").strip()
@@ -1444,6 +1444,7 @@ class SupabaseBackend:
         roll_number: str,
         old_session_id: Optional[str],
         new_session_id: str,
+        tenant_id: str = "",
     ) -> bool:
         """
         Atomically check and update active_session_id for a candidate.
@@ -1451,12 +1452,13 @@ class SupabaseBackend:
         False if another session was already set (race condition detected).
         Propagates DatabaseError when the backend is unavailable.
         """
+        tid_filter = [("tenant_id", "eq", tenant_id)] if tenant_id else []
         if not old_session_id:
             where_empty = [
                 ("slot_id", "eq", slot_id),
                 ("roll_number", "eq", roll_number),
                 ("active_session_id", "eq", ""),
-            ]
+            ] + tid_filter
             rows = self.update(
                 "candidates",
                 {"active_session_id": new_session_id, "updated_at": utcnow()},
@@ -1470,7 +1472,7 @@ class SupabaseBackend:
                 ("slot_id", "eq", slot_id),
                 ("roll_number", "eq", roll_number),
                 ("active_session_id", "is", None),
-            ]
+            ] + tid_filter
             rows = self.update(
                 "candidates",
                 {"active_session_id": new_session_id, "updated_at": utcnow()},
@@ -1483,7 +1485,7 @@ class SupabaseBackend:
                 ("slot_id", "eq", slot_id),
                 ("roll_number", "eq", roll_number),
                 ("active_session_id", "eq", old_session_id),
-            ]
+            ] + tid_filter
             rows = self.update(
                 "candidates",
                 {"active_session_id": new_session_id, "updated_at": utcnow()},
@@ -1493,10 +1495,13 @@ class SupabaseBackend:
                 return True
 
         # Check if a transient timeout retry actually committed new_session_id already
+        cur_where = {"slot_id": slot_id, "roll_number": roll_number}
+        if tenant_id:
+            cur_where["tenant_id"] = tenant_id
         cur_rows = self.select(
             "candidates",
             columns="active_session_id",
-            where={"slot_id": slot_id, "roll_number": roll_number},
+            where=cur_where,
             limit=1,
         )
         if cur_rows and cur_rows[0].get("active_session_id") == new_session_id:
@@ -2611,6 +2616,7 @@ class SQLiteBackend:
         roll_number: str,
         old_session_id: Optional[str],
         new_session_id: str,
+        tenant_id: str = "",
     ) -> bool:
         """
         Atomically check and update active_session_id for a candidate.
@@ -2626,10 +2632,16 @@ class SQLiteBackend:
                     old_session_id = None
 
                 # SELECT the current active_session_id to check
-                cur.execute(
-                    "SELECT active_session_id FROM candidates WHERE slot_id = ? AND roll_number = ?",
-                    [slot_id, roll_number],
-                )
+                if tenant_id:
+                    cur.execute(
+                        "SELECT active_session_id FROM candidates WHERE slot_id = ? AND roll_number = ? AND tenant_id = ?",
+                        [slot_id, roll_number, tenant_id],
+                    )
+                else:
+                    cur.execute(
+                        "SELECT active_session_id FROM candidates WHERE slot_id = ? AND roll_number = ?",
+                        [slot_id, roll_number],
+                    )
 
                 row = cur.fetchone()
                 if row is None:
@@ -2649,10 +2661,16 @@ class SQLiteBackend:
                     return False
 
                 # Update the session_id
-                cur.execute(
-                    "UPDATE candidates SET active_session_id = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
-                    [new_session_id, utcnow(), slot_id, roll_number],
-                )
+                if tenant_id:
+                    cur.execute(
+                        "UPDATE candidates SET active_session_id = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ? AND tenant_id = ?",
+                        [new_session_id, utcnow(), slot_id, roll_number, tenant_id],
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE candidates SET active_session_id = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
+                        [new_session_id, utcnow(), slot_id, roll_number],
+                    )
 
                 if cur.rowcount == 0:
                     # Unexpected: row disappeared

@@ -950,24 +950,25 @@ def _unlink_file_parents(wdir: Path, rel: str) -> None:
 
 
 def prepare_workspace(
-    slot_id: str, roll: str, files: List[Dict[str, Any]]
+    slot_id: str, roll: str, files: List[Dict[str, Any]], tenant_id: str = ""
 ) -> Tuple[Path, Optional[int]]:
     """Write drafts to the candidate directory; remove files deleted since last run."""
-    with _workspace_lock_for(slot_id, roll):
-        return _prepare_workspace_locked(slot_id, roll, files)
+    with _workspace_lock_for(f"{tenant_id}|{slot_id}" if tenant_id else slot_id, roll):
+        return _prepare_workspace_locked(slot_id, roll, files, tenant_id=tenant_id)
 
 
 def _prepare_workspace_locked(
-    slot_id: str, roll: str, files: List[Dict[str, Any]]
+    slot_id: str, roll: str, files: List[Dict[str, Any]], tenant_id: str = ""
 ) -> Tuple[Path, Optional[int]]:
-    wdir = workspace_dir(slot_id, roll)
+    wdir = workspace_dir(slot_id, roll, tenant_id=tenant_id)
     wdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if IS_POSIX and hasattr(os, "chmod"):
         try:
             os.chmod(wdir, 0o700)
         except OSError:
             pass
-    uid = _uids.uid_for(f"{slot_id}|{roll.upper()}") if CAN_DROP_PRIVS else None
+    uid_key = f"{tenant_id}|{slot_id}|{roll.upper()}" if tenant_id else f"{slot_id}|{roll.upper()}"
+    uid = _uids.uid_for(uid_key) if CAN_DROP_PRIVS else None
     if IS_POSIX:
         try:
             os.chmod(WORKSPACES_DIR, 0o711)
@@ -985,7 +986,7 @@ def _prepare_workspace_locked(
         except OSError:
             pass
 
-    manifest_file = _manifest_path(slot_id, roll)
+    manifest_file = _manifest_path(slot_id, roll, tenant_id=tenant_id)
     if manifest_file.is_symlink():
         try:
             manifest_file.unlink()
@@ -1172,18 +1173,21 @@ def _prepare_workspace_locked(
     return wdir, uid
 
 
-def cleanup_candidate_uid(slot_id: str, roll: str) -> None:
+def cleanup_candidate_uid(slot_id: str, roll: str, tenant_id: str = "") -> None:
     """Terminate all sandbox processes owned by a candidate's allocated UID (POSIX)."""
     if CAN_DROP_PRIVS and not has_active_processes(slot_id, roll):
-        kill_uid(_uids.uid_for(f"{slot_id}|{roll.upper()}"))
+        uid_key = f"{tenant_id}|{slot_id}|{roll.upper()}" if tenant_id else f"{slot_id}|{roll.upper()}"
+        kill_uid(_uids.uid_for(uid_key))
 
 
-def purge_workspace(slot_id: str, roll: Optional[str] = None) -> None:
-    target = (
-        workspace_dir(slot_id, roll)
-        if roll
-        else WORKSPACES_DIR / _safe_component(slot_id)
-    )
+def purge_workspace(slot_id: str, roll: Optional[str] = None, tenant_id: str = "") -> None:
+    clean_tid = _safe_component(tenant_id) if tenant_id else ""
+    if roll:
+        target = workspace_dir(slot_id, roll, tenant_id=clean_tid)
+    elif clean_tid:
+        target = WORKSPACES_DIR / clean_tid / _safe_component(slot_id)
+    else:
+        target = WORKSPACES_DIR / _safe_component(slot_id)
     try:
         resolved = target.resolve()
         if resolved != WORKSPACES_DIR.resolve() and resolved.is_relative_to(
@@ -1195,12 +1199,13 @@ def purge_workspace(slot_id: str, roll: Optional[str] = None) -> None:
     try:
         mdir = WORKSPACES_DIR / ".manifests"
         if mdir.is_dir():
+            prefix_t = f"{clean_tid}__" if clean_tid else ""
             if roll:
-                mf = mdir / f"{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
+                mf = mdir / f"{prefix_t}{_safe_component(slot_id)}__{_safe_component(roll.upper())}.json"
                 if mf.exists() or mf.is_symlink():
                     mf.unlink()
             else:
-                prefix = f"{_safe_component(slot_id)}__"
+                prefix = f"{prefix_t}{_safe_component(slot_id)}__"
                 for mf in mdir.glob(f"{prefix}*.json"):
                     try:
                         mf.unlink()
@@ -2604,12 +2609,17 @@ async def execute(
         }
 
     pre_detected_gpu = bool(HAS_GPU) and _uses_gpu_ml_frameworks(lang, files=files)
+    try:
+        from tenant_context import effective_tenant_id as _eff_tid_fn
+        _exec_tid = _eff_tid_fn()
+    except Exception:
+        _exec_tid = ""
 
     async def _execute_inner():
         async with _sem():
             logger.info(f"[EXECUTE] {exec_id} - Preparing workspace...")
             workspace_start = time.monotonic()
-            wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
+            wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files, _exec_tid)
             workspace_duration = time.monotonic() - workspace_start
             logger.info(
                 f"[EXECUTE] {exec_id} - Workspace prepared in {workspace_duration:.3f}s, uid={uid}"
@@ -2829,8 +2839,14 @@ async def interactive_session(
         )
         return
 
+    try:
+        from tenant_context import effective_tenant_id as _eff_tid_fn
+        _int_tid = _eff_tid_fn()
+    except Exception:
+        _int_tid = ""
+
     async with _interactive_sem():
-        wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files)
+        wdir, uid = await asyncio.to_thread(prepare_workspace, slot_id, roll, files, _int_tid)
         if not (wdir / entry_rel).exists():
             await send(
                 {"type": "error", "data": f"Entry file '{entry_rel}' not found."}

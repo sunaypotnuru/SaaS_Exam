@@ -741,7 +741,7 @@ def _resolve_student(
         raise HTTPException(401, "Session expired. Please log in again.")
     tok_tid = str(body.get("tid") or "").strip()
     req_tid = current_tenant_id()
-    if tok_tid and req_tid and tok_tid != req_tid:
+    if not tok_tid or not req_tid or tok_tid != req_tid:
         raise HTTPException(403, "Session token does not belong to this institution.")
     token_ip = str(body.get("ip") or "").strip()
     clean_req_ip = str(req_ip or "").strip()
@@ -816,7 +816,7 @@ def student_portal_auth(request: Request) -> str:
         raise HTTPException(401, "Invalid or expired portal session.")
     tok_tid = str(body.get("tid") or "").strip()
     eff_tid = current_tenant_id()
-    if tok_tid and eff_tid and tok_tid != eff_tid:
+    if not tok_tid or not eff_tid or tok_tid != eff_tid:
         raise HTTPException(403, "Portal session does not belong to this institution.")
     roll = str(body.get("roll") or "").strip().upper()
     if not roll:
@@ -1058,7 +1058,7 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
     else:
         if tok_tid is None:
             rows = [
-                r for r in repo.select("faculty_users", {"email": email}, limit=10)
+                r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
                 if not r.get("tenant_id")
             ]
         else:
@@ -1715,15 +1715,15 @@ def student_login(req: StudentLogin, request: Request):
             429, "Too many login attempts from your IP address. Please wait 5 minutes."
         )
 
-    # Level 3: Check per-slot rate limit (prevents distributed attacks)
-    if not slot_limiter.hit(f"slot|{req.exam_lab_id.strip().upper()}"):
+    # Level 3: Check per-slot rate limit (prevents distributed attacks, tenant-scoped)
+    if not slot_limiter.hit(f"slot|{current_tenant_id()}|{req.exam_lab_id.strip().upper()}"):
         raise HTTPException(
             429,
             "Exam slot is experiencing high login traffic. Please wait a moment and try again.",
         )
 
-    # Level 4: Check per-(IP+roll) rate limit (existing, for backward compatibility)
-    key = f"{ip}|{roll}"
+    # Level 4: Check per-(tenant+IP+roll) rate limit
+    key = f"{current_tenant_id()}|{ip}|{roll}"
     if not login_limiter.hit(key):
         raise HTTPException(
             429, "Too many login attempts. Wait 5 minutes or contact the invigilator."
@@ -1863,7 +1863,13 @@ def student_portal_change_password(
     if isinstance(res, dict):
         res["token"] = sign_token(
             "student_portal",
-            {"roll": roll, "ip": ip, "iat": int(time.time()), "iat_ms": int(time.time() * 1000) + 100},
+            {
+                "roll": roll,
+                "tid": current_tenant_id(),
+                "ip": ip,
+                "iat": int(time.time()),
+                "iat_ms": int(time.time() * 1000) + 100,
+            },
             30 * 24 * 3600,
         )
     return res
@@ -1883,7 +1889,8 @@ def student_portal_launch_exam(
     if not native_ok:
         raise HTTPException(403, native_reason)
     ip = client_ip(request)
-    if not ip_limiter.hit(f"portal_launch|{ip}") or not login_limiter.hit(f"portal_launch|{ip}|{roll}"):
+    pl_tid = current_tenant_id()
+    if not ip_limiter.hit(f"portal_launch|{pl_tid}|{ip}") or not login_limiter.hit(f"portal_launch|{pl_tid}|{ip}|{roll}"):
         raise HTTPException(429, "Too many launch attempts. Please wait a moment.")
     res = service.create_launch_ticket(
         roll,
@@ -1892,7 +1899,7 @@ def student_portal_launch_exam(
         entry_password=req.entry_password,
         require_entry_pw=True,
     )
-    login_limiter.reset(f"portal_launch|{ip}|{roll}")
+    login_limiter.reset(f"portal_launch|{pl_tid}|{ip}|{roll}")
     base = public_base_url(request).rstrip("/")
     res["launch_uri"] = f"examproctor://launch?ticket={res['ticket']}&server={urllib.parse.quote(base, safe='')}"
     res["server_url"] = base
@@ -3021,11 +3028,12 @@ def student_artifacts(ctx: StudentCtx = Depends(student_auth)):
     if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED"):
         raise HTTPException(403, "Examination has already been submitted and sealed.")
     service.assert_can_work(ctx.slot, fresh_cand, "view artifacts")
-    wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
+    art_tid = ctx.slot.get("tenant_id") or current_tenant_id()
+    wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"], tenant_id=art_tid)
     drafts = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
     if not wdir.exists():
         if drafts:
-            sandbox.prepare_workspace(ctx.slot["id"], ctx.cand["roll_number"], drafts)
+            sandbox.prepare_workspace(ctx.slot["id"], ctx.cand["roll_number"], drafts, tenant_id=art_tid)
     elif drafts:
         _sync_visual_drafts_to_wdir(wdir, drafts)
     if not wdir.exists():
@@ -3085,12 +3093,13 @@ def student_artifact_file(file_path: str, ctx: StudentCtx = Depends(student_auth
     ext = os.path.splitext(clean_path)[1].lower()
     if ext not in VISUAL_ARTIFACT_EXTS:
         raise HTTPException(400, "Requested file type is not a viewable artifact.")
-    wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"])
+    art_tid = ctx.slot.get("tenant_id") or current_tenant_id()
+    wdir = sandbox.workspace_dir(ctx.slot["id"], ctx.cand["roll_number"], tenant_id=art_tid)
     unresolved_target = wdir / clean_path
     drafts = service.get_drafts(ctx.slot["id"], ctx.cand["roll_number"])
     if not unresolved_target.is_file():
         if drafts:
-            sandbox.prepare_workspace(ctx.slot["id"], ctx.cand["roll_number"], drafts)
+            sandbox.prepare_workspace(ctx.slot["id"], ctx.cand["roll_number"], drafts, tenant_id=art_tid)
     elif drafts:
         _sync_visual_drafts_to_wdir(wdir, drafts, target_rel=clean_path)
     if unresolved_target.is_symlink():
@@ -3851,7 +3860,7 @@ def agent_exchange_ticket(req: ExchangeTicketReq, request: Request):
 def agent_register(req: AgentRegister, request: Request):
     ip = client_ip(request)
     clean_roll = req.roll_number.strip().upper()
-    limiter_key = f"agent|{ip}|{clean_roll}"
+    limiter_key = f"agent|{current_tenant_id()}|{ip}|{clean_roll}"
     ip_bad_key = f"agent_bad_ip|{ip}"
     if not ip_limiter.peek(ip_bad_key) or not login_limiter.hit(limiter_key):
         raise HTTPException(429, "Too many attempts.")
@@ -4385,11 +4394,15 @@ def _persist_candidate_snapshots(
 
 
 def _load_cand_first_last_snapshots(
-    slot_id: str, roll: str, cand: Optional[Dict[str, Any]] = None
+    slot_id: str, roll: str, cand: Optional[Dict[str, Any]] = None, tenant_id: str = ""
 ) -> tuple[Optional[bytes], Optional[bytes]]:
     """Load (first_bytes, last_bytes) from disk first, seamlessly falling back to DB-backed base64."""
-    first_bytes = snapshot_manager.get_first_snapshot(slot_id, roll)
-    last_bytes = snapshot_manager.get_latest_only_snapshot(slot_id, roll)
+    eff_tid = tenant_id or ""
+    if not eff_tid:
+        s = service.get_slot(slot_id, use_cache=True)
+        eff_tid = str((s or {}).get("tenant_id") or "")
+    first_bytes = snapshot_manager.get_first_snapshot(slot_id, roll, tenant_id=eff_tid)
+    last_bytes = snapshot_manager.get_latest_only_snapshot(slot_id, roll, tenant_id=eff_tid)
     if cand is None and (first_bytes is None or last_bytes is None):
         cand = service.get_candidate(slot_id, roll, fresh=True)
     if cand:
@@ -4488,7 +4501,7 @@ def agent_snapshot_upload(
         invalidate_storage_cache(snap_tid)
 
         # Save snapshot with automatic cleanup + DB first/latest persistence
-        result = snapshot_manager.save_snapshot(slot["id"], roll, image_data)
+        result = snapshot_manager.save_snapshot(slot["id"], roll, image_data, tenant_id=snap_tid)
 
         if not result.get("saved"):
             raise HTTPException(
@@ -4550,7 +4563,7 @@ def student_snapshot_upload(
             raise HTTPException(413, err_st)
         invalidate_storage_cache(snap_tid)
 
-        result = snapshot_manager.save_snapshot(slot_id, roll, image_data)
+        result = snapshot_manager.save_snapshot(slot_id, roll, image_data, tenant_id=snap_tid)
         if not result.get("saved"):
             raise HTTPException(
                 500, f"Failed to save snapshot: {result.get('error', 'Unknown error')}"
@@ -4649,7 +4662,7 @@ def faculty_snapshot_info(slot_id: str, roll: str, user=Depends(faculty_auth)):
 
     try:
         clean_roll = roll.upper()
-        info = snapshot_manager.get_snapshot_info(slot["id"], clean_roll)
+        info = snapshot_manager.get_snapshot_info(slot["id"], clean_roll, tenant_id=slot.get("tenant_id") or "")
         cand = service.get_candidate(slot["id"], clean_roll, fresh=True) or {}
         if not info.get("first_snapshot_exists") and cand.get("first_snapshot_b64"):
             info["first_snapshot_exists"] = True
@@ -5136,12 +5149,13 @@ async def ws_faculty_run(websocket: WebSocket):
         return
 
     email = str(user.get("email") or "").strip().lower()
-    run_key = f"facrun|{email}|{slot['id']}"
+    fac_eff_tid = str(user.get("tenant_id") or current_tenant_id() or "")
+    run_key = f"facrun|{fac_eff_tid}|{email}|{slot['id']}"
     if not sandbox_limiter.hit(run_key):
         await _abort("Too many code execution requests. Please wait a moment.")
         return
 
-    fac_ws_key = f"fac|{email}"
+    fac_ws_key = f"fac|{fac_eff_tid}|{email}"
     max_fac_ws = max(2, MAX_WS_RUN_PER_STUDENT + 1)
     with _ws_run_active_lock:
         cur = _ws_run_active.get(fac_ws_key, 0)
@@ -5290,7 +5304,7 @@ def faculty_login(req: FacultyLogin, request: Request):
         raise HTTPException(429, "Too many attempts. Try again in 5 minutes.")
     if on_platform:
         rows = [
-            r for r in repo.select("faculty_users", {"email": email}, limit=10)
+            r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
             if not r.get("tenant_id") and r.get("role") == "SUPER_ADMIN"
         ]
     else:
@@ -5358,7 +5372,7 @@ def faculty_logout(user=Depends(faculty_auth)):
         user_tid = user.get("tenant_id")
         if user_tid is None:
             rows = [
-                r for r in repo.select("faculty_users", {"email": email}, limit=10)
+                r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
                 if not r.get("tenant_id")
             ]
         else:
@@ -5429,7 +5443,7 @@ def faculty_change_password(req: PasswordChange, user=Depends(faculty_auth)):
     user_tid = user.get("tenant_id")
     if user_tid is None:
         rows = [
-            r for r in repo.select("faculty_users", {"email": user["email"]}, limit=10)
+            r for r in repo.select("faculty_users", {"email": user["email"], "tenant_id": None}, limit=5)
             if not r.get("tenant_id")
         ]
     else:
@@ -6978,11 +6992,18 @@ def all_telemetry(
         )
     if user.get("role") in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT"):
         import concurrent.futures
+        import contextvars
+        ctx_slots = contextvars.copy_context()
+        ctx_rows = contextvars.copy_context()
+        eff_tid_tel = effective_tenant_id()
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            f_slots = pool.submit(service.list_slots, user)
-            f_rows = pool.submit(service.telemetry, None, None, limit, since, min_severity, None)
+            f_slots = pool.submit(ctx_slots.run, service.list_slots, user)
+            f_rows = pool.submit(ctx_rows.run, service.telemetry, None, None, limit, since, min_severity, None)
             slots = {s["id"]: s for s in f_slots.result()}
-            rows = [r for r in f_rows.result() if r.get("slot_id") in slots]
+            rows = [
+                r for r in f_rows.result()
+                if r.get("slot_id") in slots and (not r.get("tenant_id") or r.get("tenant_id") == eff_tid_tel)
+            ]
     else:
         slots = {s["id"]: s for s in service.list_slots(user=user)}
         rows = service.telemetry(
@@ -7032,6 +7053,7 @@ async def slot_evaluate_all(
         with _eval_jobs_lock:
             _eval_jobs[job_id] = {
                 "job_id": job_id,
+                "tenant_id": slot.get("tenant_id") or current_tenant_id(),
                 "slot_id": slot["id"],
                 "created_by": user.get("email", ""),
                 "status": "PROCESSING",
@@ -7155,6 +7177,8 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
     with _eval_jobs_lock:
         job = _eval_jobs.get(job_id)
         if not job or job.get("slot_id") != canonical_id:
+            raise HTTPException(404, "Evaluation job not found.")
+        if not slot and job.get("tenant_id") and job.get("tenant_id") != (user.get("tenant_id") or current_tenant_id()):
             raise HTTPException(404, "Evaluation job not found.")
         if not slot:
             owner_email = str(job.get("created_by") or "").strip().lower()
@@ -7770,6 +7794,8 @@ async def create_export_job(slot_id: str, request: Request):
         }
 
     def _worker():
+        from tenant_context import reset_request_context, set_request_context
+        toks = set_request_context(tenant_id=eff_tid_exp)
         try:
             path = _build_export_zip_file(slot["id"])
             with _export_jobs_lock:
@@ -7788,10 +7814,12 @@ async def create_export_job(slot_id: str, request: Request):
                 "ARCHIVE_EXPORTED",
                 slot["id"],
                 slot["exam_lab_id"],
+                tenant_id=eff_tid_exp,
             )
             hub.publish_faculty(
                 "export_ready",
                 slot["id"],
+                tenant_id=eff_tid_exp,
                 job_id=job_id,
                 download_url=f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download",
             )
@@ -7801,8 +7829,10 @@ async def create_export_job(slot_id: str, request: Request):
                     _export_jobs[job_id]["status"] = "ERROR"
                     _export_jobs[job_id]["error"] = str(exc)
             hub.publish_faculty(
-                "export_error", slot["id"], job_id=job_id, error=str(exc)
+                "export_error", slot["id"], tenant_id=eff_tid_exp, job_id=job_id, error=str(exc)
             )
+        finally:
+            reset_request_context(toks)
 
     _submit_export_job(_worker)
     return JSONResponse(
@@ -8921,7 +8951,7 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
     user_tid = user.get("tenant_id")
     if user_tid is None:
         rows = [
-            r for r in repo.select("faculty_users", {"email": user["email"]}, limit=10)
+            r for r in repo.select("faculty_users", {"email": user["email"], "tenant_id": None}, limit=5)
             if not r.get("tenant_id")
         ]
     else:
@@ -9451,7 +9481,8 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                     or bool(c_info.get("session_reset"))
                 ):
                     continue
-                key = (sid, cand["roll_number"])
+                slot_tid_m = str(slot.get("tenant_id") or "")
+                key = presence._k(sid, cand["roll_number"], tenant_id=slot_tid_m)
                 started = parse_ts(cand.get("start_time"))
                 just_started = (
                     bool(started)
@@ -9459,9 +9490,11 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                     < HEARTBEAT_TIMEOUT_SECONDS + 15
                 )
                 if key not in presence.keys() and not boot_grace and not just_started:
-                    # Active candidate with no live connection at all (e.g. never reconnected after a restart):
-                    # register an offline presence entry so the next tick raises HEARTBEAT_LOST.
-                    presence.init_offline(sid, cand["roll_number"])
+                    _mtoks = set_request_context(tenant_id=slot_tid_m)
+                    try:
+                        presence.init_offline(sid, cand["roll_number"])
+                    finally:
+                        reset_request_context(_mtoks)
 
 
 async def _startup():

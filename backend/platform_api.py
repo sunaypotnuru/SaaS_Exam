@@ -350,7 +350,7 @@ def create_platform_admin(req: PlatformAdminCreateReq, user=Depends(_platform_gu
     if not email or "@" not in email:
         raise HTTPException(400, "Valid email address is required.")
     existing = [
-        r for r in repo.select("faculty_users", {"email": email}, limit=10)
+        r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
         if not r.get("tenant_id")
     ]
     if existing:

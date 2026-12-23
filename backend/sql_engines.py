@@ -324,8 +324,8 @@ class SqlEngines:
         self._key_locks = [threading.RLock() for _ in range(4096)]
         self._pg_hardened = False
 
-    def _lock_for(self, key: Tuple[str, str, str]) -> threading.RLock:
-        raw = f"{key[0]}|{key[1]}|{key[2]}".encode("utf-8", errors="replace")
+    def _lock_for(self, key: Tuple[Any, ...]) -> threading.RLock:
+        raw = "|".join(str(p) for p in key).encode("utf-8", errors="replace")
         return self._key_locks[zlib.crc32(raw) % 4096]
 
     # ------------------------------------------------------------------ status

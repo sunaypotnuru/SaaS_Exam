@@ -113,8 +113,6 @@ def set_academic_years(years: List[str], tenant_id: str = "") -> List[str]:
         {"tenant_id": tid, "key": "academic_years", "value": payload, "updated_at": utcnow()},
         "tenant_id,key",
     )
-    global YEARS
-    YEARS = clean
     return clean
 
 
@@ -751,6 +749,7 @@ class ExamService:
         now = time.time()
         acl = {
             "id": str(slot["id"]),
+            "tenant_id": slot.get("tenant_id"),
             "created_by": slot.get("created_by"),
             "faculty_email": slot.get("faculty_email"),
             "assigned_invigilators": list(slot.get("assigned_invigilators") or []),
@@ -2160,18 +2159,26 @@ class ExamService:
                 cand_offset += 5000
             if to_seal:
                 import concurrent.futures
+                slot_tid_cs = slot.get("tenant_id") or effective_tenant_id()
+
+                def _seal_in_tenant(cand_row):
+                    from tenant_context import reset_request_context, set_request_context
+                    toks = set_request_context(tenant_id=slot_tid_cs)
+                    try:
+                        return self.seal_submission(
+                            slot,
+                            cand_row,
+                            mode="SLOT_COMPLETED",
+                            submitted_by=actor["email"],
+                        )
+                    finally:
+                        reset_request_context(toks)
 
                 with concurrent.futures.ThreadPoolExecutor(
                     max_workers=min(16, len(to_seal))
                 ) as pool:
                     futs = {
-                        pool.submit(
-                            self.seal_submission,
-                            slot,
-                            c,
-                            mode="SLOT_COMPLETED",
-                            submitted_by=actor["email"],
-                        ): c["roll_number"]
+                        pool.submit(_seal_in_tenant, c): c["roll_number"]
                         for c in to_seal
                     }
                     for fut in concurrent.futures.as_completed(futs):
@@ -2310,17 +2317,17 @@ class ExamService:
         from sql_engines import sql_engines
         from main_state import presence
 
-        purge_workspace(slot["id"])
-        presence.clear_slot(slot["id"])
+        slot_tid = str(slot.get("tenant_id") or "")
+        purge_workspace(slot["id"], tenant_id=slot_tid)
+        presence.clear_slot(slot["id"], tenant_id=slot_tid)
         try:
             from snapshot_manager import snapshot_manager
 
-            snapshot_manager.cleanup_slot_snapshots(slot["id"])
+            snapshot_manager.cleanup_slot_snapshots(slot["id"], tenant_id=slot_tid)
         except Exception:
             pass
 
         def _cleanup_sql():
-            slot_tid = str(slot.get("tenant_id") or "")
             for r in rolls:
                 try:
                     sql_engines.drop_candidate_everywhere(slot["id"], r, tenant_id=slot_tid)
@@ -4083,9 +4090,9 @@ class ExamService:
         from snapshot_manager import snapshot_manager
         from sql_engines import sql_engines
 
-        presence.clear_candidate(slot["id"], clean_roll)
-        purge_workspace(slot["id"], clean_roll)
         slot_tid = str(slot.get("tenant_id") or "")
+        presence.clear_candidate(slot["id"], clean_roll)
+        purge_workspace(slot["id"], clean_roll, tenant_id=slot_tid)
         try:
             import shutil as _sh
             snap_dir = snapshot_manager.get_snapshot_dir(slot["id"], clean_roll, create=False, tenant_id=slot_tid)
@@ -4609,7 +4616,7 @@ class ExamService:
 
             # Atomically set the new session ID to prevent race conditions
             session_set = repo.check_and_set_session(
-                slot["id"], clean_roll, prev_session, session_id
+                slot["id"], clean_roll, prev_session, session_id, tenant_id=slot.get("tenant_id") or ""
             )
             if not session_set:
                 # Another concurrent login has already set a new session
@@ -5933,6 +5940,7 @@ th{{background:#f1f5f9;}}
             for k in expired:
                 self._launch_tickets.pop(k, None)
             self._launch_tickets[ticket] = {
+                "tenant_id": slot.get("tenant_id") or effective_tenant_id(),
                 "slot_id": slot["id"],
                 "exam_lab_id": slot.get("exam_lab_id") or "",
                 "exam_title": slot.get("exam_title") or "",
@@ -5971,6 +5979,10 @@ th{{background:#f1f5f9;}}
         if rec_ip and cur_ip and rec_ip not in loopback_ips and cur_ip not in loopback_ips and rec_ip != cur_ip:
             raise ServiceError(403, "Launch ticket IP mismatch. Launch from the same device.")
 
+        rec_tid = str(record.get("tenant_id") or "").strip()
+        cur_tid = effective_tenant_id()
+        if rec_tid and cur_tid and rec_tid != cur_tid:
+            raise ServiceError(403, "Launch ticket does not belong to this institution.")
         slot = self.get_slot(record["slot_id"])
         cand = self.get_candidate(record["slot_id"], record["roll_number"], fresh=True) if slot else None
         if not slot or not cand or slot.get("status") != "LAUNCHED":
@@ -6000,6 +6012,7 @@ th{{background:#f1f5f9;}}
             self._update_candidate(slot["id"], cand["roll_number"], {"agent_info": ai})
         with self._ticket_lock:
             self._bootstrap_tokens[bootstrap_token] = {
+                "tenant_id": slot.get("tenant_id") or cur_tid,
                 "slot_id": slot["id"],
                 "roll_number": cand["roll_number"],
                 "vm_hint": clean_vm,
@@ -6011,7 +6024,9 @@ th{{background:#f1f5f9;}}
             "exam_lab_id": slot.get("exam_lab_id") or "",
             "exam_title": slot.get("exam_title") or "",
             "roll_number": cand["roll_number"],
-            "agent_key": agent_key(slot["id"], cand["roll_number"]),
+            "agent_key": agent_key(
+                slot["id"], cand["roll_number"], tenant_id=slot.get("tenant_id") or cur_tid
+            ),
             "kiosk_bootstrap_token": bootstrap_token,
             "session_epoch": new_epoch,
         }
@@ -8594,6 +8609,7 @@ th{{background:#f1f5f9;}}
             source="SERVER",
             ip=client_ip,
         )
+        slot_tid_seal = slot.get("tenant_id") or effective_tenant_id()
         self.audit(
             actor=submitted_by
             or ("SYSTEM" if mode_clean != "MANUAL" else cand["roll_number"]),
@@ -8607,6 +8623,7 @@ th{{background:#f1f5f9;}}
                 "hmac": evidence.get("hmac_signature", "")[:16],
             },
             ip=client_ip,
+            tenant_id=slot_tid_seal,
         )
         hub.send_student(
             slot["id"],
@@ -8617,7 +8634,11 @@ th{{background:#f1f5f9;}}
             total_files=evidence["total_files"],
         )
         hub.publish_faculty(
-            "submission", slot["id"], roll_number=cand["roll_number"], mode=mode_clean
+            "submission",
+            slot["id"],
+            tenant_id=slot_tid_seal,
+            roll_number=cand["roll_number"],
+            mode=mode_clean,
         )
         self._schedule_evaluation(slot, cand["roll_number"])
         return saved
@@ -8625,6 +8646,15 @@ th{{background:#f1f5f9;}}
     def _schedule_evaluation(self, slot, roll: str) -> None:
         """Auto-grade (incl. hidden tests) in the background right after sealing."""
         import asyncio as _aio
+        slot_tid_ev = slot.get("tenant_id") or effective_tenant_id()
+
+        async def _eval_in_tenant():
+            from tenant_context import reset_request_context, set_request_context
+            toks = set_request_context(tenant_id=slot_tid_ev)
+            try:
+                return await self.evaluate_submission(slot["id"], roll)
+            finally:
+                reset_request_context(toks)
 
         try:
             qs = repo.select(
@@ -8632,9 +8662,7 @@ th{{background:#f1f5f9;}}
             )
             if not any(q.get("test_cases") for q in qs) or hub.loop is None:
                 return
-            fut = _aio.run_coroutine_threadsafe(
-                self.evaluate_submission(slot["id"], roll), hub.loop
-            )
+            fut = _aio.run_coroutine_threadsafe(_eval_in_tenant(), hub.loop)
 
             def _eval_callback(f):
                 try:
@@ -9223,15 +9251,20 @@ th{{background:#f1f5f9;}}
     # ------------------------------------------------------------------ dashboard
     def dashboard(self, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         since = (_now() - timedelta(hours=1)).isoformat()
+        eff_tid_dash = effective_tenant_id()
         is_scoped = bool(user and user.get("role") not in ("SUPER_ADMIN", "ADMIN"))
         if not is_scoped:
             import concurrent.futures
+            import contextvars
+            ctx_slots = contextvars.copy_context()
+            ctx_recent = contextvars.copy_context()
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                f_slots = pool.submit(self.list_slots, user)
+                f_slots = pool.submit(ctx_slots.run, self.list_slots, user)
                 f_recent = pool.submit(
+                    ctx_recent.run,
                     repo.select,
                     "security_telemetry",
-                    [("timestamp", "gt", since), ("points", "gt", 0)],
+                    [("tenant_id", "eq", eff_tid_dash), ("timestamp", "gt", since), ("points", "gt", 0)],
                     [("timestamp", True)],
                     1000,
                     None,
@@ -9246,7 +9279,7 @@ th{{background:#f1f5f9;}}
             if not slot_ids:
                 recent = []
             else:
-                where: List = [("timestamp", "gt", since), ("points", "gt", 0), ("slot_id", "in", list(slot_ids))]
+                where: List = [("tenant_id", "eq", eff_tid_dash), ("timestamp", "gt", since), ("points", "gt", 0), ("slot_id", "in", list(slot_ids))]
                 recent = repo.select(
                     "security_telemetry",
                     where,
@@ -9265,9 +9298,7 @@ th{{background:#f1f5f9;}}
             "slots_draft": sum(1 for s in slots if s["status"] == "DRAFT"),
             "slots_completed": sum(1 for s in slots if s["status"] == "COMPLETED"),
             "candidates_live": sum(int(s.get("active_candidates") or 0) for s in live),
-            "candidates_online": (
-                presence.online_count(slot_ids) if is_scoped else presence.online_count()
-            ),
+            "candidates_online": presence.online_count(slot_ids, tenant_id=eff_tid_dash),
             "submissions_live": sum(
                 int(s.get("submitted_candidates") or 0) for s in live
             ),
@@ -9279,6 +9310,23 @@ th{{background:#f1f5f9;}}
 
     # ------------------------------------------------------------------ branding
     def get_branding(self, tenant_id: str = "") -> Dict[str, Any]:
+        if not tenant_id and is_platform_context() and not current_support_tenant_id():
+            return {
+                "tenant_id": "",
+                "slug": "admin",
+                "institution_name": "ExamProctor Platform",
+                "display_name": "ExamProctor Platform",
+                "portal_title": "ExamProctor — Super Admin Console",
+                "short_name": "EP",
+                "logo_url": "",
+                "favicon_url": "",
+                "theme_colors": {},
+                "login_bg_mode": "default",
+                "login_bg_url": "",
+                "login_bg_color": "",
+                "status": "ACTIVE",
+                "features": {},
+            }
         eff_tid = (tenant_id or effective_tenant_id()).strip()
         tenant = get_tenant_by_id(eff_tid)
         if tenant:

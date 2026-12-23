@@ -142,8 +142,10 @@ class Presence:
     # Alias for backwards compatibility
     student_left = clear_candidate
 
-    def clear_slot(self, slot_id: str) -> None:
+    def clear_slot(self, slot_id: str, tenant_id: str = "") -> None:
         clean_sid = str(slot_id).strip()
+        tid = str(tenant_id or "").strip()
+        target_ns = f"{tid}|{clean_sid}" if (tid and "|" not in clean_sid) else ""
         with self._lock:
             keys_to_del = [
                 k
@@ -159,7 +161,7 @@ class Presence:
                     | set(self._browser_fs.keys())
                     | set(self._agent_info.keys())
                 )
-                if k[0] == clean_sid
+                if (k[0] == target_ns if target_ns else (k[0] == clean_sid or k[0].split("|", 1)[-1] == clean_sid))
             ]
             for k in keys_to_del:
                 self._browser.pop(k, None)
@@ -201,14 +203,28 @@ class Presence:
         with self._lock:
             return self._browser_conns.get(self._k(slot_id, roll), 0)
 
-    def online_count(self, slot_ids: Optional[Any] = None) -> int:
+    def online_count(self, slot_ids: Optional[Any] = None, tenant_id: str = "") -> int:
         now = time.time()
-        allowed = {str(s).strip() for s in slot_ids} if slot_ids is not None else None
+        tid = str(tenant_id or "").strip()
+        if slot_ids is not None:
+            allowed_raw = {str(s).strip() for s in slot_ids}
+            allowed_ns = {
+                f"{tid}|{s}" if (tid and "|" not in s) else s for s in allowed_raw
+            }
+        else:
+            allowed_raw = None
+            allowed_ns = None
         with self._lock:
+            def _match(ns_sid: str) -> bool:
+                if allowed_ns is None:
+                    return (not tid) or ns_sid.startswith(f"{tid}|")
+                if tid:
+                    return ns_sid in allowed_ns
+                return ns_sid in allowed_raw or ns_sid.split("|", 1)[-1] in allowed_raw
             return sum(
                 1
                 for k, t in self._browser.items()
-                if (allowed is None or k[0] in allowed)
+                if _match(k[0])
                 and self._browser_conns.get(k, 0) > 0
                 and now - t < HEARTBEAT_TIMEOUT_SECONDS
             )
