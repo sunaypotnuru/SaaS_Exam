@@ -22,10 +22,11 @@ Standard external browsers (Chrome, Edge, Firefox, Safari) are restricted solely
   * Isolated Linux execution per candidate UID (`200000+`) with `iptables` kernel egress filtering (`CAP_NET_ADMIN`) restricting outbound traffic strictly to internal MariaDB/MySQL and PostgreSQL containers.
   * Supports **Python 3** (NumPy, Pandas, SciPy, SymPy, Statsmodels, Scikit-learn, Matplotlib, Seaborn, PyTorch, TensorFlow, OpenCV, NetworkX, Flask), **C (GCC)**, **C++ (G++ w/ PCH)**, **Java 17**, **JavaScript (Node.js)**, **TypeScript**, **Go**, **Rust**, **PHP**, **Ruby**, **R**, **Bash**, **SQL** (MariaDB/MySQL, PostgreSQL 16, SQLite), plus sandboxed live preview targets for **HTML5**, **CSS3**, and **React (JSX/TSX)**—with optional NVIDIA CUDA/GPU container acceleration.
 * **Hybrid Multi-Tenant SaaS Database Engine:**
-  * Single repository abstraction supporting **Supabase (PostgREST + PostgreSQL 17)** and local **SQLite**, initialized from one consolidated, non-destructive, seed-free [supabase_schema.sql](supabase_schema.sql) (18 RLS-locked tables, 2 `security_invoker=true` views, 4 locked trigger functions with `SET search_path = public, pg_temp`, zero extra migrations on fresh installs; `migrations/001`–`005` kept for upgrading older databases) without split-brain mid-session fallbacks.
+  * Single repository abstraction supporting **Supabase (PostgREST + PostgreSQL 17.12)** and local **SQLite**, initialized from one consolidated, non-destructive, seed-free [supabase_schema.sql](supabase_schema.sql) (18 RLS-locked tables, 2 `security_invoker=true` views, 4 locked trigger functions with `SET search_path = public, pg_temp`, zero extra migrations on fresh installs; `migrations/001`–`005` kept for upgrading older databases; note `audit_log` append-only trigger + `ON DELETE RESTRICT` means audited test colleges should be set to `SUSPENDED`/archived rather than hard-deleted) without split-brain mid-session fallbacks.
+  * **Post-Wipe Bootstrap Model:** Sole active platform `SUPER_ADMIN` (`tenant_id = NULL`, configured via `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` with zero credentials stored in docs), auto-seeded `tenant-default` (`slug='default'`) with `SEED_DEFAULT_ADMIN=false`, and **Universal AI University** (`uai`) onboarded as the first customer tenant.
 * **Proctoring, Integrity, Auto-Update & Accessibility Compliance:**
   * Server-authoritative countdown timers with Pause-for-Viva, late-entry windows (30-minute default on new slots), per-candidate extensions, tiered anomaly & episode-aware dedup policy (kiosk-blocked switch/gesture attempts & silent OS/AV helpers = `0 pts INFO`; unknown visible foreground popups = `1 pt WARN`; high-risk prohibited apps = `2 pts HIGH` with slow-kill + helper dedup; deliberate relaunch scores anew; `BULK_INSERT` removed), `auto_lock` toggle, webcam absence exemption (`CAMERA_HARDWARE_ABSENT`, 0 pts), Bluetooth lockdown & restoration, hardware MAC capture & mid-exam `DEVICE_MAC_CHANGED` detection, and multi-finger trackpad gesture suppression.
-  * CI-stamped auto-versioned native installers (`1.0.<run_number>`) with `release-meta.json` manifest discovery (`GET /api/kiosk/app-manifest?os_name=windows|macos`) and SHA-256 verified **"Restart to Update"** (Windows `ExamProctorService` / Burn `UpgradeCode` upgrade; macOS `LaunchDaemon` `.pkg` upgrade preserving `in.universalai` bundle ID and TCC grants).
+  * CI-stamped auto-versioned native installers (**`1.0.15`** current on `develop` commit `045c68b`; pattern `1.0.<run_number>`) with `release-meta.json` manifest discovery (`GET /api/kiosk/app-manifest?os_name=windows|macos`, no `.env` `APP_VERSION` pinning, no-downgrade semver comparison) and SHA-256 verified **"Restart to Update"** (Windows `ExamProctorService` / Burn `UpgradeCode` upgrade; macOS `LaunchDaemon` `.pkg` upgrade preserving `in.universalai` bundle ID and TCC grants; `backups/release-assets-1.0.13/` kept for rollback).
   * HMAC-SHA256 evidence sealing, AST/token similarity comparison, offline Monaco IntelliSense across 13 languages, `StudentsPage` pagination (`50` / `100` per page) with strict 5-column read-only roster (`ID, Roll Number, Name, Email ID, Division`) for `FACULTY`/`EXAM_DEPT`, and multi-tenant role separation (`SUPER_ADMIN` platform scope, plus tenant-scoped `ADMIN`, `EXAM_DEPT`, `FACULTY`, `INVIGILATOR`, and `STUDENT`).
 * **Platform Support Matrix (Linux Scope):**
   * **Linux Server / Docker:** Fully supported (`exam-server` + `exam-mysql` + `exam-postgres` with per-UID `iptables` isolation).
@@ -52,12 +53,15 @@ From any student/faculty laptop on campus Wi-Fi, verify wildcard subdomain resol
 # Windows (Command Prompt / PowerShell)
 nslookup admin.<BASE_DOMAIN>
 nslookup <college-slug>.<BASE_DOMAIN>
+curl.exe -i -H "Host: <college-slug>.<BASE_DOMAIN>" http://<SERVER_LAN_IP>/api/health/ready
+curl.exe -s "http://<college-slug>.<BASE_DOMAIN>/api/kiosk/app-manifest?os_name=windows&current_version=1.0.13"
 ```
 
 ```bash
 # macOS
 nslookup admin.<BASE_DOMAIN>
 nslookup <college-slug>.<BASE_DOMAIN>
+curl -i http://<college-slug>.<BASE_DOMAIN>/api/health/ready
 ```
 
 Both must resolve to the exam server LAN/public IP (no router DNS-rebinding block).

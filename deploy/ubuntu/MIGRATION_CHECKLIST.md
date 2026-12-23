@@ -6,8 +6,8 @@
 1. Freeze live exam slots and take a full backup:
    - Run `python scripts/backup_exam_data.py` (set `SUPABASE_DB_URL` if using external PostgreSQL/Supabase).
    - Export each college logically if needed: `python scripts/backup_exam_data.py --tenant-slug default --sqlite-path <copied-sqlite>`.
-2. Fresh databases initialize cleanly from the single consolidated `supabase_schema.sql` (18 tables, 0 migrations, 0 seeds). For older existing databases, confirm `migrations/001`–`005` have been tested against a **staging clone** of the production Supabase/PostgreSQL 17 database first.
-3. Verify `SUPER_ADMIN` credentials (`PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD`) and default college `ADMIN` accounts after migration.
+2. Fresh databases initialize cleanly from the single consolidated `supabase_schema.sql` (18 tables, 0 migrations, 0 seeds). For older existing databases, confirm `migrations/001`–`005` have been tested against a **staging clone** of the production Supabase/PostgreSQL 17.12 database first. Note: `audit_log` uses an append-only trigger (`trg_audit_log_append_only`) + `ON DELETE RESTRICT` on `tenant_id`, so audited test colleges should be `SUSPENDED`/archived rather than hard-deleted.
+3. Verify `SUPER_ADMIN` (`PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD`) is active with `tenant_id = NULL`, `SEED_DEFAULT_ADMIN=false` prevents recreating a `tenant-default` `ADMIN`, and leave `APP_VERSION` unset in `.env` so `release-meta.json` (`1.0.15` on `045c68b`) drives manifest versioning automatically.
 4. Rotate `SESSION_SECRET` and `EVIDENCE_HMAC_KEY` only with a documented transition plan (rotating `EVIDENCE_HMAC_KEY` invalidates verification of historical bundles signed with the old key).
 
 ## 2. DNS, TLS & `netsh portproxy` Retirement
@@ -28,7 +28,7 @@
 - **Firewall (UFW):** Allow only `22/tcp` (restricted SSH), `80/tcp`, and `443/tcp+udp`. Never expose `8000`, `3306`, or `5432` publicly.
 
 ## 4. Desktop / macOS Handoff Checklist (After macOS Team Merges)
-- Desktop/macOS `web_shell.py` (`_LocalhostTcpBridge` Host rewrite), `app_main.py` (neutral `DEFAULT_SERVER_URL` + `is_trusted_server_url()` allowlist), and `build_macos_installer.sh` are ALREADY integrated on `develop`. Pass `EXAMPROCTOR_DEFAULT_SERVER_URL` / `-DefaultServerUrl` at build time (e.g. `http://uai.10.0.11.155.sslip.io` for Universal AI University LAN testing, or empty `""` for multi-college distribution).
+- Desktop/macOS `web_shell.py` (`_LocalhostTcpBridge` Host rewrite), `app_main.py` (neutral `DEFAULT_SERVER_URL` + `is_trusted_server_url()` allowlist), and `build_macos_installer.sh` are ALREADY integrated on `develop` (auto-versioned **`1.0.15`** via `release-meta.json`; rollback archive in `backups/release-assets-1.0.13/`). Pass `EXAMPROCTOR_DEFAULT_SERVER_URL` / `-DefaultServerUrl` at build time (e.g. `http://uai.<BASE_DOMAIN>` for Universal AI University LAN testing, or empty `""` for multi-college distribution). Note: Linux is supported for **server/Docker only**, not as a desktop kiosk client.
 
 ## 5. Post-Cutover Smoke Tests
 - `https://admin.<BASE_DOMAIN>` loads Founder Console (`PlatformAdminApp`).
