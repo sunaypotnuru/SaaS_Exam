@@ -1254,7 +1254,8 @@ class ExamService:
         if slot:
             with self._cache_lock:
                 if len(self._slot_cache) > 2000:
-                    self._slot_cache.clear()
+                    for _old_k, _ in sorted(self._slot_cache.items(), key=lambda kv: kv[1][0])[:500]:
+                        self._slot_cache.pop(_old_k, None)
                 self._slot_cache[f"{eff_tid}|{slot['id']}" if eff_tid else slot["id"]] = (time.time(), dict(slot))
                 self._slot_cache[cache_key] = (time.time(), dict(slot))
         return slot
@@ -3800,7 +3801,8 @@ class ExamService:
                     stamp = time.time()
                     with self._cache_lock:
                         if len(self._pic_cache) >= 8192:
-                            self._pic_cache.clear()
+                            for _old_k, _ in sorted(self._pic_cache.items(), key=lambda kv: kv[1][0])[:2048]:
+                                self._pic_cache.pop(_old_k, None)
                         for ur in missing_rolls:
                             val = fetched_pics.get(ur, "")
                             self._pic_cache[f"{pic_tid}|{ur}"] = (stamp, val)
@@ -7789,8 +7791,12 @@ th{{background:#f1f5f9;}}
         since: Optional[str] = None,
         min_severity: Optional[str] = None,
         filter_slot_ids: Optional[List[str]] = None,
+        tenant_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
+        eff_tid_q = str(tenant_id or effective_tenant_id() or "").strip()
         where: List = []
+        if eff_tid_q:
+            where.append(("tenant_id", "eq", eff_tid_q))
         if slot_id:
             where.append(("slot_id", "eq", slot_id))
         elif filter_slot_ids is not None:

@@ -381,19 +381,11 @@ async def request_timing_middleware(request: Request, call_next):
     res_slug = str(tenant_row.get("slug") or "") if tenant_row else ""
     res_status = str(tenant_row.get("status") or "ACTIVE").upper() if tenant_row else "ACTIVE"
 
-    # Audited Read-Only Support View header (ONLY accepted on platform plane; verified in _resolve_faculty)
+    # Audited Read-Only Support View header (ONLY accepted on platform plane; verified AFTER auth in _resolve_faculty)
     hdr_support_tid = (request.headers.get("x-support-tenant-id") or "").strip()
     active_support_tid = ""
-    if res_is_platform and hdr_support_tid:
-        # Defer full actor authorization to _resolve_faculty, but reject unknown tenant IDs early on API paths
-        if path.startswith("/api/faculty/"):
-            target_t = get_tenant_by_id(hdr_support_tid)
-            if not target_t:
-                _REQ_IP_CTX.reset(_ip_tok)
-                _REQ_MAC_CTX.reset(_mac_tok)
-                _REQ_ID_CTX.reset(_rid_tok)
-                return JSONResponse({"detail": "Support View target tenant not found."}, status_code=404)
-            active_support_tid = hdr_support_tid
+    if res_is_platform and hdr_support_tid and path.startswith("/api/faculty/"):
+        active_support_tid = hdr_support_tid
 
     # Enforce SUSPENDED tenant status on non-exempt routes
     if (
@@ -1071,7 +1063,8 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
         with _faculty_cache_lock:
             if _faculty_cache_gen.get(ck, 0) == start_gen:
                 if len(_faculty_cache) > 1000:
-                    _faculty_cache.clear()
+                    for _old_k, _ in sorted(_faculty_cache.items(), key=lambda kv: kv[1][0])[:250]:
+                        _faculty_cache.pop(_old_k, None)
                 _faculty_cache[ck] = (time.time(), user)
     if (
         not user
@@ -1082,6 +1075,8 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
             401, "Faculty account disabled or password changed. Sign in again."
         )
     sv_tid = current_support_tenant_id() if (on_platform and user.get("role") == "SUPER_ADMIN" and not user.get("tenant_id")) else ""
+    if sv_tid and not get_tenant_by_id(sv_tid):
+        raise HTTPException(404, "Support View target tenant not found.")
     return {
         "id": user.get("id") or "",
         "tenant_id": user.get("tenant_id") or None,
@@ -2467,9 +2462,10 @@ def _is_authorized_faculty_override(pw: str, slot: dict) -> tuple[bool, str]:
                     return True, "College Administrator"
                 name = u.get("full_name") or u.get("email") or "Faculty"
                 return True, f"{role} ({name})"
+        from config import DEFAULT_TENANT_ID as _DEF_TID
         if (
             not admin_rotated
-            and slot_tid == "tenant-default"
+            and slot_tid == _DEF_TID
             and SUPER_ADMIN_PASSWORD
             and _hmac.compare_digest(
                 pw.encode("utf-8"), SUPER_ADMIN_PASSWORD.encode("utf-8")

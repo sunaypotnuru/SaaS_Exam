@@ -45,30 +45,29 @@ def next_invoice_number(financial_year: Optional[str] = None) -> str:
     """Atomically allocate the next sequential invoice number for the given FY."""
     fy = (financial_year or current_financial_year()).strip()
     with _seq_lock:
-        rows = repo.select("invoice_sequences", {"financial_year": fy}, limit=1)
-        if rows:
-            nxt = int(rows[0].get("last_number") or 0) + 1
-            repo.update(
-                "invoice_sequences",
-                {"last_number": nxt, "updated_at": utcnow()},
-                {"financial_year": fy},
-            )
-        else:
+        for _attempt in range(8):
+            rows = repo.select("invoice_sequences", {"financial_year": fy}, limit=1)
+            if rows:
+                cur_n = int(rows[0].get("last_number") or 0)
+                nxt = cur_n + 1
+                updated = repo.update(
+                    "invoice_sequences",
+                    {"last_number": nxt, "updated_at": utcnow()},
+                    {"financial_year": fy, "last_number": cur_n},
+                )
+                if updated:
+                    return f"{INVOICE_PREFIX}/{fy}/{nxt:04d}"
+                continue
             nxt = 1
             try:
                 repo.insert(
                     "invoice_sequences",
                     {"financial_year": fy, "last_number": nxt, "updated_at": utcnow()},
                 )
+                return f"{INVOICE_PREFIX}/{fy}/{nxt:04d}"
             except ConflictError:
-                rows2 = repo.select("invoice_sequences", {"financial_year": fy}, limit=1)
-                nxt = int(rows2[0].get("last_number") or 0) + 1 if rows2 else 1
-                repo.update(
-                    "invoice_sequences",
-                    {"last_number": nxt, "updated_at": utcnow()},
-                    {"financial_year": fy},
-                )
-    return f"{INVOICE_PREFIX}/{fy}/{nxt:04d}"
+                continue
+        raise RuntimeError(f"Failed to allocate sequential invoice number for FY {fy} after retries.")
 
 
 def compute_gst_split(

@@ -276,7 +276,11 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
         # Support `<sub_or_admin>.<ip>.sslip.io` dynamically (e.g. uai.10.0.11.155.sslip.io)
         # Reject multi-level nested subdomains like `a.b.10.0.11.155.sslip.io` unconditionally
         parts = hostname.split(".")
-        if len(parts) >= 7 and parts[-2:] == ["sslip", "io"] and all(p.isdigit() for p in parts[-6:-2]):
+        if (
+            len(parts) >= 7
+            and parts[-2:] == ["sslip", "io"]
+            and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts[-6:-2])
+        ):
             if len(parts) > 7:
                 return "not_found", None, "Nested or invalid subdomain."
             sslip_base = ".".join(parts[1:])
@@ -459,7 +463,7 @@ def check_entitlement(tenant_id_or_row: Any, key: str) -> Tuple[bool, Optional[D
         else get_tenant_by_id(str(tenant_id_or_row or effective_tenant_id()))
     )
     if not tenant:
-        return True, None
+        return False, module_disabled_payload(key)
     if is_module_enabled(tenant, key):
         return True, None
     return False, module_disabled_payload(key)

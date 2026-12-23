@@ -42,6 +42,14 @@
 			roll_size 50mb
 			roll_keep 10
 		}
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete token
+				}
+				request>headers>Authorization delete
+			}
+		}
 	}
 }
