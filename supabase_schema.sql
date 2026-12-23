@@ -87,7 +87,6 @@ CREATE TABLE IF NOT EXISTS public.tenants (
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_tenants_slug ON public.tenants(slug);
 CREATE INDEX IF NOT EXISTS idx_tenants_status ON public.tenants(status);
 CREATE INDEX IF NOT EXISTS idx_tenants_onboarding_status ON public.tenants(onboarding_status);
 CREATE INDEX IF NOT EXISTS idx_tenants_gstin ON public.tenants(gstin) WHERE gstin <> '';
@@ -164,6 +163,8 @@ CREATE TABLE IF NOT EXISTS public.academic_students (
     password_hash       TEXT NOT NULL,
     profile_pic_b64     TEXT NOT NULL DEFAULT '',
     is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    is_anonymized       BOOLEAN NOT NULL DEFAULT FALSE,
+    anonymized_at       TIMESTAMPTZ,
     archived_at         TIMESTAMPTZ,
     last_login_at       TIMESTAMPTZ,
     last_login_ip       TEXT NOT NULL DEFAULT '',
@@ -599,12 +600,22 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     financial_year          TEXT NOT NULL,
     semester_code           TEXT NOT NULL,
     status                  TEXT NOT NULL DEFAULT 'DRAFT'
-                            CHECK (status IN ('DRAFT', 'ISSUED', 'PAID', 'VOID')),
+                            CHECK (status IN ('DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'PAID', 'VOID')),
     seller_legal_name       TEXT NOT NULL DEFAULT '',
     seller_gstin            TEXT NOT NULL DEFAULT '',
     seller_state_code       TEXT NOT NULL DEFAULT '',
     seller_address          TEXT NOT NULL DEFAULT '',
-    sac_code                TEXT NOT NULL DEFAULT '998314',
+    sac_code                TEXT NOT NULL DEFAULT '998315',
+    reverse_charge          BOOLEAN NOT NULL DEFAULT FALSE,
+    amount_in_words         TEXT NOT NULL DEFAULT '',
+    authorized_signatory    TEXT NOT NULL DEFAULT '',
+    credit_note_ref         TEXT NOT NULL DEFAULT '',
+    seller_bank_account_name TEXT NOT NULL DEFAULT '',
+    seller_bank_name        TEXT NOT NULL DEFAULT '',
+    seller_bank_account_no  TEXT NOT NULL DEFAULT '',
+    seller_bank_ifsc        TEXT NOT NULL DEFAULT '',
+    seller_bank_branch      TEXT NOT NULL DEFAULT '',
+    seller_bank_upi         TEXT NOT NULL DEFAULT '',
     buyer_legal_name        TEXT NOT NULL DEFAULT '',
     buyer_gstin             TEXT NOT NULL DEFAULT '',
     buyer_state_code        TEXT NOT NULL DEFAULT '',
@@ -620,6 +631,8 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     igst_paise              INTEGER NOT NULL DEFAULT 0 CHECK (igst_paise >= 0),
     gst_amount_paise        INTEGER NOT NULL DEFAULT 0 CHECK (gst_amount_paise >= 0),
     total_amount_paise      INTEGER NOT NULL DEFAULT 0 CHECK (total_amount_paise >= 0),
+    amount_paid_paise       INTEGER NOT NULL DEFAULT 0 CHECK (amount_paid_paise >= 0),
+    tds_deducted_paise      INTEGER NOT NULL DEFAULT 0 CHECK (tds_deducted_paise >= 0),
     issued_at               TIMESTAMPTZ,
     due_date                TEXT NOT NULL DEFAULT '',
     paid_at                 TIMESTAMPTZ,
@@ -644,7 +657,40 @@ CREATE INDEX IF NOT EXISTS idx_tenant_invoices_status
     ON public.tenant_invoices (status, financial_year);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_invoices_active_semester
     ON public.tenant_invoices (tenant_id, semester_code)
-    WHERE status IN ('DRAFT', 'ISSUED', 'PAID');
+    WHERE status IN ('DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'PAID');
+
+CREATE TABLE IF NOT EXISTS public.invoice_payments (
+    id                      TEXT PRIMARY KEY,
+    tenant_id               TEXT NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    invoice_id              TEXT NOT NULL REFERENCES public.tenant_invoices(id) ON DELETE RESTRICT,
+    utr_reference           TEXT NOT NULL UNIQUE,
+    payment_mode            TEXT NOT NULL CHECK (payment_mode IN ('NEFT', 'RTGS', 'IMPS', 'CHEQUE', 'OTHER')),
+    payment_date            TEXT NOT NULL,
+    amount_received_paise   INTEGER NOT NULL CHECK (amount_received_paise > 0),
+    tds_deducted_paise      INTEGER NOT NULL DEFAULT 0 CHECK (tds_deducted_paise >= 0),
+    tds_section_note        TEXT NOT NULL DEFAULT '',
+    notes                   TEXT NOT NULL DEFAULT '',
+    recorded_by             TEXT NOT NULL DEFAULT '',
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice
+    ON public.invoice_payments (invoice_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_tenant
+    ON public.invoice_payments (tenant_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION public.trg_fn_invoice_payments_append_only()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
+BEGIN
+    RAISE EXCEPTION 'invoice_payments is append-only; % operations are prohibited.', TG_OP;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_invoice_payments_append_only ON public.invoice_payments;
+CREATE TRIGGER trg_invoice_payments_append_only
+    BEFORE UPDATE OR DELETE ON public.invoice_payments
+    FOR EACH ROW EXECUTE FUNCTION public.trg_fn_invoice_payments_append_only();
 
 CREATE OR REPLACE FUNCTION public.trg_fn_tenant_invoices_no_delete()
 RETURNS TRIGGER LANGUAGE plpgsql
@@ -666,7 +712,7 @@ BEGIN
     IF OLD.status = 'VOID' THEN
         RAISE EXCEPTION 'VOID invoices are permanently immutable.';
     END IF;
-    IF OLD.status IN ('ISSUED', 'PAID') THEN
+    IF OLD.status IN ('ISSUED', 'PARTIALLY_PAID', 'PAID') THEN
         IF NEW.invoice_number IS DISTINCT FROM OLD.invoice_number
            OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
            OR NEW.financial_year IS DISTINCT FROM OLD.financial_year
@@ -689,6 +735,15 @@ BEGIN
            OR NEW.igst_paise IS DISTINCT FROM OLD.igst_paise
            OR NEW.gst_amount_paise IS DISTINCT FROM OLD.gst_amount_paise
            OR NEW.total_amount_paise IS DISTINCT FROM OLD.total_amount_paise
+           OR NEW.reverse_charge IS DISTINCT FROM OLD.reverse_charge
+           OR NEW.amount_in_words IS DISTINCT FROM OLD.amount_in_words
+           OR NEW.authorized_signatory IS DISTINCT FROM OLD.authorized_signatory
+           OR NEW.seller_bank_account_name IS DISTINCT FROM OLD.seller_bank_account_name
+           OR NEW.seller_bank_name IS DISTINCT FROM OLD.seller_bank_name
+           OR NEW.seller_bank_account_no IS DISTINCT FROM OLD.seller_bank_account_no
+           OR NEW.seller_bank_ifsc IS DISTINCT FROM OLD.seller_bank_ifsc
+           OR NEW.seller_bank_branch IS DISTINCT FROM OLD.seller_bank_branch
+           OR NEW.seller_bank_upi IS DISTINCT FROM OLD.seller_bank_upi
            OR NEW.issued_at IS DISTINCT FROM OLD.issued_at
            OR NEW.created_at IS DISTINCT FROM OLD.created_at
            OR NEW.created_by IS DISTINCT FROM OLD.created_by
@@ -698,7 +753,10 @@ BEGIN
         IF OLD.status = 'PAID' AND NEW.status NOT IN ('PAID', 'VOID') THEN
             RAISE EXCEPTION 'Paid invoices cannot revert to %.', NEW.status;
         END IF;
-        IF OLD.status = 'ISSUED' AND NEW.status NOT IN ('ISSUED', 'PAID', 'VOID') THEN
+        IF OLD.status = 'PARTIALLY_PAID' AND NEW.status NOT IN ('PARTIALLY_PAID', 'PAID', 'VOID') THEN
+            RAISE EXCEPTION 'Partially paid invoices cannot revert to %.', NEW.status;
+        END IF;
+        IF OLD.status = 'ISSUED' AND NEW.status NOT IN ('ISSUED', 'PARTIALLY_PAID', 'PAID', 'VOID') THEN
             RAISE EXCEPTION 'Issued invoices cannot revert to %.', NEW.status;
         END IF;
     END IF;
@@ -729,6 +787,7 @@ CREATE TRIGGER trg_audit_log_append_only
 
 ALTER TABLE public.invoice_sequences       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_invoices         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoice_payments        ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
@@ -746,6 +805,9 @@ ALTER FUNCTION public.trg_fn_tenant_invoices_protect_issued() SET search_path = 
 
 REVOKE EXECUTE ON FUNCTION public.trg_fn_audit_log_append_only() FROM PUBLIC, anon, authenticated;
 ALTER FUNCTION public.trg_fn_audit_log_append_only() SET search_path = public, pg_temp;
+
+REVOKE EXECUTE ON FUNCTION public.trg_fn_invoice_payments_append_only() FROM PUBLIC, anon, authenticated;
+ALTER FUNCTION public.trg_fn_invoice_payments_append_only() SET search_path = public, pg_temp;
 
 -- Default privileges for role `postgres` in `public` (objects created by `supabase_admin`
 -- still require explicit ENABLE ROW LEVEL SECURITY & REVOKE in every future migration).

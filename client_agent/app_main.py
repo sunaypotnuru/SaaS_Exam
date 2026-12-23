@@ -389,6 +389,12 @@ def _decode_logo_bytes(server_url: str, logo_url: str) -> Optional[bytes]:
         return None
     target_url = urljoin(server_url.rstrip("/") + "/", raw)
     try:
+        p_srv = urlparse(server_url)
+        p_tgt = urlparse(target_url)
+        if p_tgt.scheme.lower() not in ("http", "https"):
+            return None
+        if not p_tgt.netloc or p_tgt.netloc.lower() != p_srv.netloc.lower():
+            return None
         req = urllib.request.Request(target_url, method="GET")
         with urllib.request.urlopen(req, timeout=5, context=_ssl_context()) as resp:
             data = resp.read(2 * 1024 * 1024)
@@ -986,10 +992,17 @@ def _ensure_explorer_running(wait_before_spawn_s: float = 0.0) -> None:
         if wait_before_spawn_s > 0 and _wait_shell(wait_before_spawn_s):
             return
 
-        sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+        sys_root = r"C:\Windows"
+        if os.name == "nt":
+            try:
+                buf = ctypes.create_unicode_buffer(260)
+                if ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buf, 260) > 0:
+                    sys_root = buf.value
+            except Exception:
+                pass
         exp_exe = os.path.join(sys_root, "explorer.exe")
         if not os.path.isfile(exp_exe):
-            exp_exe = "explorer.exe"
+            return
         # Do NOT pass DETACHED_PROCESS for Explorer GUI shell startup; break away from Job Object if possible.
         for flags in (0x01000000 | 0x00000200, 0x00000200):
             try:

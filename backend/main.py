@@ -61,7 +61,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import polyglot_sandbox as sandbox
@@ -72,6 +72,8 @@ from config import (
     CLIENT_AGENT_DIR,
     CORS_ORIGINS,
     DATA_DIR,
+    ENABLE_API_DOCS,
+    FACULTY_IDLE_TIMEOUT_MINUTES,
     FACULTY_TOKEN_HOURS,
     HEARTBEAT_TIMEOUT_SECONDS,
     LOG_FORMAT,
@@ -141,6 +143,7 @@ from security import (
     is_allowed_chrome_browser,
     is_mobile_user_agent,
     is_native_examproctor_runtime,
+    needs_rehash,
     sign_token,
     verify_password,
     verify_token,
@@ -231,6 +234,9 @@ app = FastAPI(
     title="Online Examination System API",
     description="Secure multi-slot examination platform with real-time proctoring and polyglot execution.",
     version=APP_VERSION,
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
 app.include_router(platform_router)
 
@@ -584,16 +590,19 @@ async def security_headers(request: Request, call_next):
         connect_endpoints = "'self' blob:"
     # Preserve specific sandbox CSP (e.g. from artifact download endpoints)
     if "Content-Security-Policy" not in response.headers:
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob: https:; font-src 'self' data:; "
-            "worker-src 'self' blob:; "
-            f"connect-src {connect_endpoints}; "
-            "frame-src 'self' blob: data:; frame-ancestors 'none'; "
-            "object-src 'self' blob:; base-uri 'self'; form-action 'self'"
-        )
+        if request.url.path.startswith("/api/") and "text/html" not in (response.headers.get("content-type") or "").lower():
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        else:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob: https:; font-src 'self' data:; "
+                "worker-src 'self' blob:; "
+                f"connect-src {connect_endpoints}; "
+                "frame-src 'self' blob: data:; frame-ancestors 'none'; "
+                "object-src 'self' blob:; base-uri 'self'; form-action 'self'"
+            )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = (
         "SAMEORIGIN"
@@ -603,7 +612,6 @@ async def security_headers(request: Request, call_next):
         )
         else "DENY"
     )
-    response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = (
         "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
@@ -876,6 +884,7 @@ def student_auth(request: Request) -> StudentCtx:
 
 
 _faculty_cache: Dict[str, Any] = {}
+_faculty_idle_seen: Dict[str, float] = {}
 _faculty_cache_gen: Dict[str, int] = {}
 _faculty_avatar_cache: Dict[str, Tuple[float, str]] = {}
 _faculty_cache_lock = threading.Lock()
@@ -1074,6 +1083,19 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
         raise HTTPException(
             401, "Faculty account disabled or password changed. Sign in again."
         )
+    if FACULTY_IDLE_TIMEOUT_MINUTES > 0:
+        now_ts = time.time()
+        idle_key = f"{tok_tid or 'plat'}|{email}|{int(body.get('tv', 1))}"
+        with _faculty_cache_lock:
+            last_act = _faculty_idle_seen.get(idle_key)
+            if last_act is not None and (now_ts - last_act) > (FACULTY_IDLE_TIMEOUT_MINUTES * 60):
+                _faculty_idle_seen.pop(idle_key, None)
+                raise HTTPException(401, "Faculty session timed out due to inactivity. Please sign in again.")
+            if len(_faculty_idle_seen) > 2000:
+                cutoff = now_ts - (FACULTY_IDLE_TIMEOUT_MINUTES * 60)
+                for _ik in [k for k, ts in _faculty_idle_seen.items() if ts < cutoff]:
+                    _faculty_idle_seen.pop(_ik, None)
+            _faculty_idle_seen[idle_key] = now_ts
     sv_tid = current_support_tenant_id() if (on_platform and user.get("role") == "SUPER_ADMIN" and not user.get("tenant_id")) else ""
     if sv_tid and not get_tenant_by_id(sv_tid):
         raise HTTPException(404, "Support View target tenant not found.")
@@ -5452,17 +5474,18 @@ def faculty_login(req: FacultyLogin, request: Request):
         raise HTTPException(401, "Invalid faculty email or password.")
     uid = user.get("id")
     if uid:
-        repo.update(
-            "faculty_users",
-            {"last_login_at": utcnow(), "updated_at": utcnow()},
-            {"id": uid},
-        )
+        upd_fields = {"last_login_at": utcnow(), "updated_at": utcnow()}
+        if needs_rehash(pw_hash):
+            upd_fields["password_hash"] = hash_password(req.password, validate_strength=False)
+        repo.update("faculty_users", upd_fields, {"id": uid})
     else:
-        repo.update(
-            "faculty_users",
-            {"last_login_at": utcnow(), "updated_at": utcnow()},
-            {"email": email, "tenant_id": req_tid},
-        )
+        upd_fields = {"last_login_at": utcnow(), "updated_at": utcnow()}
+        if needs_rehash(pw_hash):
+            upd_fields["password_hash"] = hash_password(req.password, validate_strength=False)
+        repo.update("faculty_users", upd_fields, {"email": email, "tenant_id": req_tid})
+    if FACULTY_IDLE_TIMEOUT_MINUTES > 0:
+        with _faculty_cache_lock:
+            _faculty_idle_seen[f"{(user.get('tenant_id') or 'plat')}|{email}|{int(user.get('token_version') or 1)}"] = time.time()
     login_limiter.reset(f"fac|{rate_scope}|{ip}|{email}")
     token_tid = None if on_platform else req_tid
     token = sign_token(
@@ -5838,11 +5861,15 @@ def faculty_print_invoice(invoice_id: str, user=Depends(super_admin)):
     eff_tid = effective_tenant_id()
     if not eff_tid:
         raise HTTPException(400, "No active institution selected.")
-    from invoice_service import get_invoice, render_invoice_html
+    from invoice_service import get_invoice, invoice_print_headers, render_invoice_html
     inv = get_invoice(invoice_id)
     if not inv or str(inv.get("tenant_id") or "") != eff_tid:
         raise HTTPException(404, "Invoice not found.")
-    return Response(content=render_invoice_html(inv), media_type="text/html; charset=utf-8")
+    return Response(
+        content=render_invoice_html(inv),
+        media_type="text/html; charset=utf-8",
+        headers=invoice_print_headers(),
+    )
 
 
 @app.get("/api/faculty/institution")
@@ -8761,6 +8788,62 @@ def delete_student(roll: str, user=Depends(college_admin)):
     service.audit(user["email"], user["role"], action, target=clean_roll, details={"archived": archived})
     hub.publish_faculty("directory_changed", tenant_id=eff_tid, roll_number=clean_roll)
     return {"success": True, "archived": archived}
+
+
+class DpdpAnonymizeReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = ""
+
+
+class DpdpSettingsReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dpdp_notice_version: str = "1.0"
+    retention_days: int = 365
+
+
+@app.get("/api/student/portal/my-data")
+def student_portal_my_data(roll: str = Depends(student_portal_auth)):
+    eff_tid = effective_tenant_id()
+    return service.export_student_dpdp_data(eff_tid, roll)
+
+
+@app.get("/api/faculty/students/{roll}/dpdp-export")
+def admin_student_dpdp_export(roll: str, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
+    return service.export_student_dpdp_data(eff_tid, roll)
+
+
+@app.post("/api/faculty/students/{roll}/dpdp-anonymize")
+def admin_student_dpdp_anonymize(roll: str, req: DpdpAnonymizeReq, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
+    return service.anonymize_student_dpdp(eff_tid, roll, user["email"], user["role"], reason=req.reason)
+
+
+@app.get("/api/faculty/settings/dpdp")
+def get_dpdp_settings(user=Depends(super_admin)):
+    eff_tid = effective_tenant_id()
+    rows = repo.select("tenant_settings", {"tenant_id": eff_tid, "key": "dpdp_config"}, limit=1)
+    if rows and rows[0].get("value"):
+        try:
+            return json.loads(rows[0]["value"])
+        except Exception:
+            pass
+    return {"dpdp_notice_version": "1.0", "retention_days": 365}
+
+
+@app.put("/api/faculty/settings/dpdp")
+def put_dpdp_settings(req: DpdpSettingsReq, user=Depends(college_admin)):
+    eff_tid = user["tenant_id"]
+    days = max(30, min(3650, int(req.retention_days or 365)))
+    ver = (req.dpdp_notice_version or "1.0").strip()[:32]
+    payload = {"dpdp_notice_version": ver, "retention_days": days}
+    repo.upsert(
+        "tenant_settings",
+        {"tenant_id": eff_tid, "key": "dpdp_config", "value": json.dumps(payload), "updated_at": utcnow()},
+        on_conflict="tenant_id,key",
+    )
+    service.audit(user["email"], user["role"], "DPDP_SETTINGS_UPDATED", target=eff_tid, details=payload)
+    return payload
 
 
 @app.post("/api/faculty/students/{roll}/password")

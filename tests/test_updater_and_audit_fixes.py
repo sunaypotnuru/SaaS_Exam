@@ -354,10 +354,12 @@ def test_viva_pause_secs_banked_and_audit_rbac_and_csp_and_restore(client, fac):
     import main
     from datetime import datetime, timezone, timedelta
 
-    # 1. CSP connect-src allows blob: (PDF preview fetch)
+    # 1. JSON API uses strict default-src 'none' CSP; HTML shell allows blob: (PDF preview fetch)
     hr = client.get("/api/health")
     assert hr.status_code == 200
-    assert "blob:" in hr.headers.get("Content-Security-Policy", "")
+    assert "default-src 'none'" in hr.headers.get("Content-Security-Policy", "")
+    root_resp = client.get("/")
+    assert "blob:" in root_resp.headers.get("Content-Security-Policy", "")
 
     # 2. Delete nonexistent faculty returns 404
     assert client.delete("/api/faculty/users/doesnotexist@example.test", headers=fac).status_code == 404

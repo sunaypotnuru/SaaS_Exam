@@ -1020,6 +1020,8 @@ class InvoiceCreateReq(BaseModel):
     due_date: str = ""
     notes: str = ""
     financial_year: Optional[str] = None
+    sac_code: Optional[str] = None
+    reverse_charge: bool = False
 
 
 class InvoicePaidReq(BaseModel):
@@ -1030,6 +1032,55 @@ class InvoicePaidReq(BaseModel):
 class InvoiceVoidReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     void_reason: str
+    credit_note_ref: str = ""
+
+
+class InvoicePaymentCreateReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    utr_reference: str
+    payment_mode: str = "NEFT"
+    payment_date: str
+    amount_received_paise: int
+    tds_deducted_paise: int = 0
+    tds_section_note: str = ""
+    notes: str = ""
+
+
+class SupplierBankDetailsReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_name: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_no: Optional[str] = None
+    ifsc: Optional[str] = None
+    branch: Optional[str] = None
+    upi: Optional[str] = None
+    authorized_signatory: Optional[str] = None
+    sac_code: Optional[str] = None
+
+
+@router.get("/billing/bank-details")
+def get_platform_bank_details(user=Depends(_platform_guard)):
+    from invoice_service import get_supplier_bank_details
+    return {"bank_details": get_supplier_bank_details()}
+
+
+@router.put("/billing/bank-details")
+def put_platform_bank_details(req: SupplierBankDetailsReq, user=Depends(_platform_guard)):
+    from invoice_service import save_supplier_bank_details
+    try:
+        saved = save_supplier_bank_details(req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    from exam_service import service
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "SUPPLIER_BANK_UPDATED",
+        "",
+        "system_settings",
+        {"bank_name": saved.get("bank_name"), "ifsc": saved.get("ifsc"), "sac_code": saved.get("sac_code")},
+    )
+    return {"bank_details": saved}
 
 
 @router.get("/tenants/{tenant_id}/invoices")
@@ -1053,6 +1104,8 @@ def create_platform_tenant_invoice(
             due_date=req.due_date,
             notes=req.notes,
             financial_year=req.financial_year,
+            sac_code=req.sac_code,
+            reverse_charge=req.reverse_charge,
         )
     except ConflictError as exc:
         raise HTTPException(409, str(exc))
@@ -1110,13 +1163,69 @@ def mark_paid_platform_invoice(
     return {"invoice": inv}
 
 
+@router.get("/invoices/{invoice_id}/payments")
+def get_platform_invoice_payments(invoice_id: str, user=Depends(_platform_guard)):
+    from invoice_service import get_invoice, list_invoice_payments
+    inv = get_invoice(invoice_id)
+    if not inv:
+        raise HTTPException(404, "Invoice not found.")
+    return {"payments": list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])}
+
+
+@router.post("/invoices/{invoice_id}/payments", status_code=201)
+def record_platform_invoice_payment(
+    invoice_id: str, req: InvoicePaymentCreateReq, user=Depends(_platform_guard)
+):
+    from invoice_service import record_invoice_payment
+    try:
+        res = record_invoice_payment(
+            invoice_id,
+            utr_reference=req.utr_reference,
+            payment_mode=req.payment_mode,
+            payment_date=req.payment_date,
+            amount_received_paise=req.amount_received_paise,
+            tds_deducted_paise=req.tds_deducted_paise,
+            tds_section_note=req.tds_section_note,
+            notes=req.notes,
+            recorded_by=user["email"],
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ConflictError as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    from exam_service import service
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "INVOICE_PAYMENT_RECORDED",
+        "",
+        invoice_id,
+        {
+            "tenant_id": res["invoice"]["tenant_id"],
+            "invoice_number": res["invoice"]["invoice_number"],
+            "payment_mode": res["payment"]["payment_mode"],
+            "amount_received_paise": res["payment"]["amount_received_paise"],
+            "tds_deducted_paise": res["payment"]["tds_deducted_paise"],
+            "status": res["invoice"]["status"],
+        },
+    )
+    return res
+
+
 @router.post("/invoices/{invoice_id}/void")
 def void_platform_invoice(
     invoice_id: str, req: InvoiceVoidReq, user=Depends(_platform_guard)
 ):
     from invoice_service import transition_invoice
     try:
-        inv = transition_invoice(invoice_id, "VOID", void_reason=req.void_reason)
+        inv = transition_invoice(
+            invoice_id,
+            "VOID",
+            void_reason=req.void_reason,
+            credit_note_ref=req.credit_note_ref,
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc))
     except ConflictError as exc:
@@ -1126,21 +1235,21 @@ def void_platform_invoice(
     from exam_service import service
     service.audit(
         user["email"], "SUPER_ADMIN", "INVOICE_VOIDED", "", inv["id"],
-        {"tenant_id": inv["tenant_id"], "invoice_number": inv["invoice_number"], "void_reason": req.void_reason},
+        {"tenant_id": inv["tenant_id"], "invoice_number": inv["invoice_number"], "void_reason": req.void_reason, "credit_note_ref": inv.get("credit_note_ref") or ""},
     )
     return {"invoice": inv}
 
 
 @router.get("/invoices/{invoice_id}/print")
 def print_platform_invoice(invoice_id: str, user=Depends(_platform_guard)):
-    from invoice_service import get_invoice, render_invoice_html
+    from invoice_service import get_invoice, invoice_print_headers, render_invoice_html
     inv = get_invoice(invoice_id)
     if not inv:
         raise HTTPException(404, "Invoice not found.")
     return Response(
         content=render_invoice_html(inv),
         media_type="text/html; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers=invoice_print_headers(),
     )
 
 

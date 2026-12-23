@@ -246,7 +246,7 @@ def test_full_option_b_isolation_rbac_branding_billing_and_support_view(client: 
     def_brand_a = client.get("/api/public/branding", headers={"host": host_a})
     assert def_brand_a.status_code == 200
     assert def_brand_a.json()["login_bg_mode"] == "default"
-    assert "https:" in def_brand_a.headers.get("content-security-policy", "")
+    assert "default-src 'none'" in def_brand_a.headers.get("content-security-policy", "")
 
     # College ADMIN gets 403 trying to edit branding or login background
     r_b_deny = client.put(

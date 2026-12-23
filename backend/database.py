@@ -70,9 +70,11 @@ JSON_COLUMNS = {
 }
 BOOL_COLUMNS = {
     "is_active",
+    "is_anonymized",
     "is_sandbox",
     "billing_same_as_address",
     "auto_expire_to_read_only",
+    "reverse_charge",
     "is_test",
     "is_archived",
     "require_agent",
@@ -106,6 +108,7 @@ TENANT_SCOPED_TABLES = frozenset({
     "candidates",
     "semester_billing_ledger",
     "tenant_invoices",
+    "invoice_payments",
     "code_drafts",
     "code_snapshots",
     "security_telemetry",
@@ -253,13 +256,24 @@ class SupabaseBackend:
         "tenant_invoices": {
             "id", "tenant_id", "invoice_number", "financial_year", "semester_code",
             "status", "seller_legal_name", "seller_gstin", "seller_state_code",
-            "seller_address", "sac_code", "buyer_legal_name", "buyer_gstin",
+            "seller_address", "sac_code", "reverse_charge", "amount_in_words",
+            "authorized_signatory", "credit_note_ref",
+            "seller_bank_account_name", "seller_bank_name", "seller_bank_account_no",
+            "seller_bank_ifsc", "seller_bank_branch", "seller_bank_upi",
+            "buyer_legal_name", "buyer_gstin",
             "buyer_state_code", "buyer_billing_address", "billable_students",
             "unit_price_paise", "gst_rate_bps", "base_amount_paise",
             "cgst_paise", "sgst_paise", "igst_paise", "gst_amount_paise",
-            "total_amount_paise", "issued_at", "due_date", "paid_at",
+            "total_amount_paise", "amount_paid_paise", "tds_deducted_paise",
+            "issued_at", "due_date", "paid_at",
             "payment_reference", "voided_at", "void_reason", "notes",
             "created_by", "created_at", "updated_at",
+        },
+        "invoice_payments": {
+            "id", "tenant_id", "invoice_id", "utr_reference",
+            "payment_mode", "payment_date", "amount_received_paise",
+            "tds_deducted_paise", "tds_section_note", "notes",
+            "recorded_by", "created_at",
         },
         "faculty_users": {
             "id", "tenant_id", "email", "password_hash", "full_name",
@@ -274,7 +288,7 @@ class SupabaseBackend:
         "academic_students": {
             "id", "tenant_id", "roll_number", "full_name", "year",
             "department", "section", "email", "password_hash",
-            "profile_pic_b64", "is_active", "archived_at",
+            "profile_pic_b64", "is_active", "is_anonymized", "anonymized_at", "archived_at",
             "last_login_at", "last_login_ip", "login_count",
             "password_changed_at", "created_at", "updated_at",
         },
@@ -1893,12 +1907,22 @@ class SQLiteBackend:
                 financial_year TEXT NOT NULL,
                 semester_code TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'DRAFT'
-                    CHECK (status IN ('DRAFT','ISSUED','PAID','VOID')),
+                    CHECK (status IN ('DRAFT','ISSUED','PARTIALLY_PAID','PAID','VOID')),
                 seller_legal_name TEXT NOT NULL DEFAULT '',
                 seller_gstin TEXT NOT NULL DEFAULT '',
                 seller_state_code TEXT NOT NULL DEFAULT '',
                 seller_address TEXT NOT NULL DEFAULT '',
-                sac_code TEXT NOT NULL DEFAULT '998314',
+                sac_code TEXT NOT NULL DEFAULT '998315',
+                reverse_charge INTEGER NOT NULL DEFAULT 0,
+                amount_in_words TEXT NOT NULL DEFAULT '',
+                authorized_signatory TEXT NOT NULL DEFAULT '',
+                credit_note_ref TEXT NOT NULL DEFAULT '',
+                seller_bank_account_name TEXT NOT NULL DEFAULT '',
+                seller_bank_name TEXT NOT NULL DEFAULT '',
+                seller_bank_account_no TEXT NOT NULL DEFAULT '',
+                seller_bank_ifsc TEXT NOT NULL DEFAULT '',
+                seller_bank_branch TEXT NOT NULL DEFAULT '',
+                seller_bank_upi TEXT NOT NULL DEFAULT '',
                 buyer_legal_name TEXT NOT NULL DEFAULT '',
                 buyer_gstin TEXT NOT NULL DEFAULT '',
                 buyer_state_code TEXT NOT NULL DEFAULT '',
@@ -1912,6 +1936,8 @@ class SQLiteBackend:
                 igst_paise INTEGER NOT NULL DEFAULT 0 CHECK (igst_paise >= 0),
                 gst_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (gst_amount_paise >= 0),
                 total_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (total_amount_paise >= 0),
+                amount_paid_paise INTEGER NOT NULL DEFAULT 0 CHECK (amount_paid_paise >= 0),
+                tds_deducted_paise INTEGER NOT NULL DEFAULT 0 CHECK (tds_deducted_paise >= 0),
                 issued_at TEXT,
                 due_date TEXT NOT NULL DEFAULT '',
                 paid_at TEXT,
@@ -1925,6 +1951,44 @@ class SQLiteBackend:
                 CHECK (base_amount_paise + gst_amount_paise = total_amount_paise),
                 CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise)
             )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS invoice_payments (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+                invoice_id TEXT NOT NULL REFERENCES tenant_invoices(id) ON DELETE RESTRICT,
+                utr_reference TEXT NOT NULL UNIQUE,
+                payment_mode TEXT NOT NULL CHECK (payment_mode IN ('NEFT','RTGS','IMPS','CHEQUE','OTHER')),
+                payment_date TEXT NOT NULL,
+                amount_received_paise INTEGER NOT NULL CHECK (amount_received_paise > 0),
+                tds_deducted_paise INTEGER NOT NULL DEFAULT 0 CHECK (tds_deducted_paise >= 0),
+                tds_section_note TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                recorded_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+            )
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice
+            ON invoice_payments(invoice_id, created_at DESC)
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_invoice_payments_tenant
+            ON invoice_payments(tenant_id, created_at DESC)
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_invoice_payments_no_update
+            BEFORE UPDATE ON invoice_payments
+            BEGIN
+                SELECT RAISE(ABORT, 'invoice_payments is append-only; UPDATE is prohibited');
+            END
+        """)
+        cur.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_invoice_payments_no_delete
+            BEFORE DELETE ON invoice_payments
+            BEGIN
+                SELECT RAISE(ABORT, 'invoice_payments is append-only; DELETE is prohibited');
+            END
         """)
         cur.execute("""
             CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created
@@ -1945,10 +2009,11 @@ class SQLiteBackend:
                 SELECT RAISE(ABORT, 'VOID invoices are permanently immutable.');
             END
         """)
+        cur.execute("DROP TRIGGER IF EXISTS trg_tenant_invoices_protect_issued")
         cur.execute("""
-            CREATE TRIGGER IF NOT EXISTS trg_tenant_invoices_protect_issued
+            CREATE TRIGGER trg_tenant_invoices_protect_issued
             BEFORE UPDATE ON tenant_invoices
-            WHEN OLD.status IN ('ISSUED','PAID') AND (
+            WHEN OLD.status IN ('ISSUED','PARTIALLY_PAID','PAID') AND (
                 NEW.invoice_number != OLD.invoice_number OR
                 NEW.tenant_id != OLD.tenant_id OR
                 NEW.financial_year != OLD.financial_year OR
@@ -1971,11 +2036,24 @@ class SQLiteBackend:
                 NEW.igst_paise != OLD.igst_paise OR
                 NEW.gst_amount_paise != OLD.gst_amount_paise OR
                 NEW.total_amount_paise != OLD.total_amount_paise OR
+                NEW.reverse_charge != OLD.reverse_charge OR
+                NEW.amount_in_words != OLD.amount_in_words OR
+                NEW.authorized_signatory != OLD.authorized_signatory OR
+                NEW.seller_bank_account_name != OLD.seller_bank_account_name OR
+                NEW.seller_bank_name != OLD.seller_bank_name OR
+                NEW.seller_bank_account_no != OLD.seller_bank_account_no OR
+                NEW.seller_bank_ifsc != OLD.seller_bank_ifsc OR
+                NEW.seller_bank_branch != OLD.seller_bank_branch OR
+                NEW.seller_bank_upi != OLD.seller_bank_upi OR
+                NEW.issued_at IS NOT OLD.issued_at OR
+                NEW.created_at IS NOT OLD.created_at OR
+                NEW.created_by != OLD.created_by OR
                 (OLD.status = 'PAID' AND NEW.status NOT IN ('PAID','VOID')) OR
-                (OLD.status = 'ISSUED' AND NEW.status NOT IN ('ISSUED','PAID','VOID'))
+                (OLD.status = 'PARTIALLY_PAID' AND NEW.status NOT IN ('PARTIALLY_PAID','PAID','VOID')) OR
+                (OLD.status = 'ISSUED' AND NEW.status NOT IN ('ISSUED','PARTIALLY_PAID','PAID','VOID'))
             )
             BEGIN
-                SELECT RAISE(ABORT, 'Issued/paid invoice financial fields are immutable; void and reissue instead.');
+                SELECT RAISE(ABORT, 'Issued/paid invoice financial/metadata fields are immutable; void and reissue instead.');
             END
         """)
 
@@ -2418,6 +2496,30 @@ class SQLiteBackend:
                 "UPDATE audit_log SET tenant_id = ? WHERE (tenant_id IS NULL OR tenant_id = '') AND UPPER(actor_role) <> 'SUPER_ADMIN'",
                 (def_tid,),
             )
+        if _tbl_exists("academic_students"):
+            scols = _cols("academic_students")
+            if "is_anonymized" not in scols:
+                cur.execute("ALTER TABLE academic_students ADD COLUMN is_anonymized INTEGER NOT NULL DEFAULT 0")
+            if "anonymized_at" not in scols:
+                cur.execute("ALTER TABLE academic_students ADD COLUMN anonymized_at TEXT")
+        if _tbl_exists("tenant_invoices"):
+            icols = _cols("tenant_invoices")
+            for cname, cdef in (
+                ("reverse_charge", "INTEGER NOT NULL DEFAULT 0"),
+                ("amount_in_words", "TEXT NOT NULL DEFAULT ''"),
+                ("authorized_signatory", "TEXT NOT NULL DEFAULT ''"),
+                ("credit_note_ref", "TEXT NOT NULL DEFAULT ''"),
+                ("seller_bank_account_name", "TEXT NOT NULL DEFAULT ''"),
+                ("seller_bank_name", "TEXT NOT NULL DEFAULT ''"),
+                ("seller_bank_account_no", "TEXT NOT NULL DEFAULT ''"),
+                ("seller_bank_ifsc", "TEXT NOT NULL DEFAULT ''"),
+                ("seller_bank_branch", "TEXT NOT NULL DEFAULT ''"),
+                ("seller_bank_upi", "TEXT NOT NULL DEFAULT ''"),
+                ("amount_paid_paise", "INTEGER NOT NULL DEFAULT 0"),
+                ("tds_deducted_paise", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if cname not in icols:
+                    cur.execute(f"ALTER TABLE tenant_invoices ADD COLUMN {cname} {cdef}")
 
     # ---- type conversion ---------------------------------------------------
     @staticmethod

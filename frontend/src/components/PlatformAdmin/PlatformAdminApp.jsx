@@ -206,7 +206,12 @@ export default function PlatformAdminApp() {
   // Billing / Invoices
   const [billing, setBilling] = useState(null);
   const [invoices, setInvoices] = useState([]);
-  const [invAction, setInvAction] = useState({ id: '', mode: '', value: '' });
+  const [invAction, setInvAction] = useState({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: '', amount_inr: '', tds_inr: '', tds_section_note: '' });
+  const [invBusy, setInvBusy] = useState(false);
+  const [invSac, setInvSac] = useState('998315');
+  const [invReverseCharge, setInvReverseCharge] = useState(false);
+  const [bankForm, setBankForm] = useState({ account_name: '', bank_name: '', account_no: '', ifsc: '', branch: '', upi: '', authorized_signatory: 'Authorized Signatory', sac_code: '998315' });
+  const [bankSaving, setBankSaving] = useState(false);
 
   // Support View
   const [svData, setSvData] = useState({ dashboard: null, students: [], slots: [], billing: null, audit: [] });
@@ -317,6 +322,7 @@ export default function PlatformAdminApp() {
       }).catch((e) => { if (!cancelled) flash(e.message, 'err'); });
     } else if (page === 'billing') {
       platformApi.billingSummary().then((r) => { if (!cancelled) setBilling(r); }).catch((e) => { if (!cancelled) flash(e.message, 'err'); });
+      platformApi.getBankDetails().then((r) => { if (!cancelled && r?.bank_details) { setBankForm((prev) => ({ ...prev, ...r.bank_details })); if (r.bank_details.sac_code) setInvSac(r.bank_details.sac_code); } }).catch(() => {});
       if (selectedTid) platformApi.listInvoices(selectedTid).then((r) => { if (!cancelled) setInvoices(r?.invoices || []); }).catch(() => { if (!cancelled) setInvoices([]); });
     } else if (page === 'health') {
       platformApi.metrics().then((r) => { if (!cancelled) setMetrics(r); }).catch(() => { if (!cancelled) setMetrics(null); });
@@ -1140,26 +1146,38 @@ export default function PlatformAdminApp() {
 
                   {activeTenant && (
                     <section className="f-card">
-                      <div className="f-card-head">
+                      <div className="f-card-head" style={{ flexWrap: 'wrap', gap: 8 }}>
                         <h3>GST Invoices — {activeTenant.display_name || activeTenant.slug}</h3>
-                        <button
-                          type="button"
-                          className="f-btn sm f-btn-primary"
-                          onClick={async () => {
-                            try {
-                              await platformApi.createInvoice(selectedTid, { semester_code: activeTenant.active_semester_code });
-                              setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
-                              flash('Draft GST invoice generated.');
-                            } catch (ex) { flash(ex.message, 'err'); }
-                          }}
-                        >
-                          <Plus size={13} /> Generate Draft Invoice
-                        </button>
+                        <div className="f-btn-row" style={{ alignItems: 'center' }}>
+                          <select className="f-input sm" aria-label="SAC Code" value={invSac} onChange={(e) => setInvSac(e.target.value)}>
+                            <option value="998315">SAC 998315 (SaaS)</option>
+                            <option value="998314">SAC 998314 (IT Design/Dev)</option>
+                          </select>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                            <input type="checkbox" checked={invReverseCharge} onChange={(e) => setInvReverseCharge(e.target.checked)} />
+                            Reverse Charge
+                          </label>
+                          <button
+                            type="button"
+                            className="f-btn sm f-btn-primary"
+                            disabled={invBusy}
+                            onClick={async () => {
+                              setInvBusy(true);
+                              try {
+                                await platformApi.createInvoice(selectedTid, { semester_code: activeTenant.active_semester_code, sac_code: invSac, reverse_charge: invReverseCharge });
+                                setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
+                                flash('Draft GST invoice generated.');
+                              } catch (ex) { flash(ex.message, 'err'); } finally { setInvBusy(false); }
+                            }}
+                          >
+                            <Plus size={13} /> Generate Draft Invoice
+                          </button>
+                        </div>
                       </div>
                       {invoices.length === 0 ? <Empty text="No invoices generated for this college yet." /> : (
                         <div className="f-table-wrap">
                           <table className="f-table">
-                            <thead><tr><th>Invoice #</th><th>Sem / FY</th><th>Status</th><th>Split</th><th>Total (₹)</th><th>Actions</th></tr></thead>
+                            <thead><tr><th>Invoice #</th><th>Sem / FY</th><th>Status</th><th>Split</th><th>Total / Due (₹)</th><th>Actions</th></tr></thead>
                             <tbody>
                               {invoices.map((inv) => (
                                 <tr key={inv.id}>
@@ -1167,26 +1185,68 @@ export default function PlatformAdminApp() {
                                   <td>{inv.semester_code} · {inv.financial_year}</td>
                                   <td><span className="f-tag">{inv.status}</span></td>
                                   <td>{Number(inv.cgst_paise || 0) > 0 ? 'CGST+SGST' : 'IGST'}</td>
-                                  <td><b>₹{Number(inv.total_amount_inr || 0).toFixed(2)}</b></td>
+                                  <td>
+                                    <b>₹{Number(inv.total_amount_inr || 0).toFixed(2)}</b>
+                                    <div className="f-sub">Paid ₹{Number(inv.amount_paid_inr || 0).toFixed(2)} · TDS ₹{Number(inv.tds_deducted_inr || 0).toFixed(2)} · Due ₹{Number(inv.balance_due_inr || 0).toFixed(2)}</div>
+                                  </td>
                                   <td>
                                     <div className="f-btn-row">
                                       <button type="button" className="f-btn sm" onClick={() => platformApi.openInvoicePrint(inv.id).catch((e) => flash(e.message, 'err'))}>Print</button>
-                                      {inv.status === 'DRAFT' && <button type="button" className="f-btn sm f-btn-success" onClick={async () => { try { await platformApi.issueInvoice(inv.id); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice issued.'); } catch (ex) { flash(ex.message, 'err'); } }}>Issue</button>}
-                                      {inv.status === 'ISSUED' && <button type="button" className="f-btn sm" onClick={() => setInvAction({ id: inv.id, mode: 'paid', value: '' })}>Mark Paid</button>}
-                                      {inv.status !== 'VOID' && <button type="button" className="f-btn sm f-btn-ghost-danger" onClick={() => setInvAction({ id: inv.id, mode: 'void', value: '' })}>Void</button>}
+                                      {inv.status === 'DRAFT' && <button type="button" className="f-btn sm f-btn-success" disabled={invBusy} onClick={async () => { setInvBusy(true); try { await platformApi.issueInvoice(inv.id); setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []); flash('Invoice issued.'); } catch (ex) { flash(ex.message, 'err'); } finally { setInvBusy(false); } }}>Issue</button>}
+                                      {(inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID') && <button type="button" className="f-btn sm" disabled={invBusy} onClick={() => setInvAction({ id: inv.id, mode: 'payment', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: String(Number(inv.balance_due_inr || 0).toFixed(2)), tds_inr: '0', tds_section_note: '' })}>Record Bank Transfer</button>}
+                                      {inv.status !== 'VOID' && <button type="button" className="f-btn sm f-btn-ghost-danger" disabled={invBusy} onClick={() => setInvAction({ id: inv.id, mode: 'void', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' })}>Void / CN</button>}
                                     </div>
-                                    {invAction.id === inv.id && (
-                                      <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                                        <input className="f-input sm" style={{ width: 180 }} placeholder={invAction.mode === 'paid' ? 'UTR / Payment ref' : 'Void reason (required)'} value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
-                                        <button type="button" className="f-btn sm f-btn-primary" onClick={async () => {
+                                    {invAction.id === inv.id && invAction.mode === 'payment' && (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                                        <input className="f-input sm" style={{ width: 150 }} placeholder="Unique UTR / Ref" value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
+                                        <select className="f-input sm" style={{ width: 96 }} value={invAction.payment_mode} onChange={(e) => setInvAction((p) => ({ ...p, payment_mode: e.target.value }))}>
+                                          <option value="NEFT">NEFT</option>
+                                          <option value="RTGS">RTGS</option>
+                                          <option value="IMPS">IMPS</option>
+                                          <option value="CHEQUE">CHEQUE</option>
+                                          <option value="OTHER">OTHER</option>
+                                        </select>
+                                        <input type="date" className="f-input sm" style={{ width: 132 }} value={invAction.payment_date} onChange={(e) => setInvAction((p) => ({ ...p, payment_date: e.target.value }))} />
+                                        <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 100 }} placeholder="Received ₹" value={invAction.amount_inr} onChange={(e) => setInvAction((p) => ({ ...p, amount_inr: e.target.value }))} />
+                                        <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 88 }} placeholder="TDS ₹" value={invAction.tds_inr} onChange={(e) => setInvAction((p) => ({ ...p, tds_inr: e.target.value }))} />
+                                        <input className="f-input sm" style={{ width: 140 }} placeholder="TDS note (e.g. Sec 393)" value={invAction.tds_section_note} onChange={(e) => setInvAction((p) => ({ ...p, tds_section_note: e.target.value }))} />
+                                        <button type="button" className="f-btn sm f-btn-primary" disabled={invBusy} onClick={async () => {
+                                          if (!invAction.value.trim()) { flash('UTR reference is required.', 'err'); return; }
+                                          const recvPaise = Math.round(Number(invAction.amount_inr || 0) * 100);
+                                          const tdsPaise = Math.round(Number(invAction.tds_inr || 0) * 100);
+                                          setInvBusy(true);
                                           try {
-                                            if (invAction.mode === 'paid') { await platformApi.markInvoicePaid(inv.id, { payment_reference: invAction.value.trim() }); flash('Marked paid.'); }
-                                            else { if (!invAction.value.trim()) { flash('Void reason is required.', 'err'); return; } await platformApi.voidInvoice(inv.id, { void_reason: invAction.value.trim() }); flash('Invoice voided.'); }
-                                            setInvAction({ id: '', mode: '', value: '' });
+                                            await platformApi.recordInvoicePayment(inv.id, {
+                                              utr_reference: invAction.value.trim(),
+                                              payment_mode: invAction.payment_mode,
+                                              payment_date: invAction.payment_date,
+                                              amount_received_paise: recvPaise,
+                                              tds_deducted_paise: tdsPaise,
+                                              tds_section_note: invAction.tds_section_note.trim(),
+                                            });
+                                            flash('Bank transfer recorded.');
+                                            setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' });
                                             setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
-                                          } catch (ex) { flash(ex.message, 'err'); }
+                                          } catch (ex) { flash(ex.message, 'err'); } finally { setInvBusy(false); }
+                                        }}>Save Payment</button>
+                                        <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' })}>Cancel</button>
+                                      </div>
+                                    )}
+                                    {invAction.id === inv.id && invAction.mode === 'void' && (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                                        <input className="f-input sm" style={{ width: 170 }} placeholder="Void reason (required)" value={invAction.value} onChange={(e) => setInvAction((p) => ({ ...p, value: e.target.value }))} />
+                                        <input className="f-input sm" style={{ width: 140 }} placeholder="Credit Note # (opt)" value={invAction.credit_note_ref} onChange={(e) => setInvAction((p) => ({ ...p, credit_note_ref: e.target.value }))} />
+                                        <button type="button" className="f-btn sm f-btn-primary" disabled={invBusy} onClick={async () => {
+                                          if (!invAction.value.trim()) { flash('Void reason is required.', 'err'); return; }
+                                          setInvBusy(true);
+                                          try {
+                                            await platformApi.voidInvoice(inv.id, { void_reason: invAction.value.trim(), credit_note_ref: invAction.credit_note_ref.trim() });
+                                            flash('Invoice voided.');
+                                            setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' });
+                                            setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
+                                          } catch (ex) { flash(ex.message, 'err'); } finally { setInvBusy(false); }
                                         }}>Confirm</button>
-                                        <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setInvAction({ id: '', mode: '', value: '' })}>Cancel</button>
+                                        <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' })}>Cancel</button>
                                       </div>
                                     )}
                                   </td>
@@ -1198,6 +1258,40 @@ export default function PlatformAdminApp() {
                       )}
                     </section>
                   )}
+
+                  <section className="f-card">
+                    <div className="f-card-head">
+                      <h3>Supplier Bank Details (NEFT / RTGS / IMPS)</h3>
+                      <button
+                        type="button"
+                        className="f-btn sm f-btn-primary"
+                        disabled={bankSaving}
+                        onClick={async () => {
+                          setBankSaving(true);
+                          try {
+                            const r = await platformApi.updateBankDetails(bankForm);
+                            if (r?.bank_details) setBankForm((prev) => ({ ...prev, ...r.bank_details }));
+                            flash('Supplier bank details saved.');
+                          } catch (ex) { flash(ex.message, 'err'); } finally { setBankSaving(false); }
+                        }}
+                      >
+                        Save Bank Details
+                      </button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, padding: 14 }}>
+                      <input className="f-input sm" placeholder="Account Name" value={bankForm.account_name} onChange={(e) => setBankForm((p) => ({ ...p, account_name: e.target.value }))} />
+                      <input className="f-input sm" placeholder="Bank Name" value={bankForm.bank_name} onChange={(e) => setBankForm((p) => ({ ...p, bank_name: e.target.value }))} />
+                      <input className="f-input sm" placeholder="Account Number" value={bankForm.account_no} onChange={(e) => setBankForm((p) => ({ ...p, account_no: e.target.value }))} />
+                      <input className="f-input sm" placeholder="IFSC (e.g. HDFC0001234)" value={bankForm.ifsc} onChange={(e) => setBankForm((p) => ({ ...p, ifsc: e.target.value.toUpperCase() }))} />
+                      <input className="f-input sm" placeholder="Branch" value={bankForm.branch} onChange={(e) => setBankForm((p) => ({ ...p, branch: e.target.value }))} />
+                      <input className="f-input sm" placeholder="UPI ID (optional)" value={bankForm.upi} onChange={(e) => setBankForm((p) => ({ ...p, upi: e.target.value }))} />
+                      <input className="f-input sm" placeholder="Authorized Signatory" value={bankForm.authorized_signatory} onChange={(e) => setBankForm((p) => ({ ...p, authorized_signatory: e.target.value }))} />
+                      <select className="f-input sm" aria-label="Default SAC Code" value={bankForm.sac_code} onChange={(e) => setBankForm((p) => ({ ...p, sac_code: e.target.value }))}>
+                        <option value="998315">SAC 998315 (SaaS)</option>
+                        <option value="998314">SAC 998314 (IT Dev)</option>
+                      </select>
+                    </div>
+                  </section>
                 </>
               )}
 

@@ -282,8 +282,19 @@ SELLER_GSTIN = env_str("SELLER_GSTIN", "").upper()
 SELLER_STATE_CODE = env_str("SELLER_STATE_CODE", "27").strip().upper() or "27"
 SELLER_ADDRESS = env_str("SELLER_ADDRESS", "")
 # Placeholder SAC code for IT/SaaS services — verify with CA before issuing live tax invoices
-SELLER_SAC_CODE = env_str("SELLER_SAC_CODE", "998314").strip() or "998314"
+SELLER_SAC_CODE = env_str("SELLER_SAC_CODE", "998315").strip() or "998315"
 INVOICE_PREFIX = env_str("INVOICE_PREFIX", "EP").strip().upper() or "EP"
+SELLER_AUTHORIZED_SIGNATORY = env_str("SELLER_AUTHORIZED_SIGNATORY", "Authorized Signatory").strip() or "Authorized Signatory"
+SELLER_BANK_ACCOUNT_NAME = env_str("SELLER_BANK_ACCOUNT_NAME", "").strip()
+SELLER_BANK_NAME = env_str("SELLER_BANK_NAME", "").strip()
+SELLER_BANK_ACCOUNT_NO = env_str("SELLER_BANK_ACCOUNT_NO", "").strip()
+SELLER_BANK_IFSC = env_str("SELLER_BANK_IFSC", "").strip().upper()
+SELLER_BANK_BRANCH = env_str("SELLER_BANK_BRANCH", "").strip()
+SELLER_BANK_UPI = env_str("SELLER_BANK_UPI", "").strip()
+ENABLE_API_DOCS = env_bool("ENABLE_API_DOCS", not MULTI_TENANT_STRICT)
+FACULTY_IDLE_TIMEOUT_MINUTES = max(0, env_int("FACULTY_IDLE_TIMEOUT_MINUTES", 120))
+MAX_CONCURRENT_PASSWORD_HASHES = max(1, min(32, env_int("MAX_CONCURRENT_PASSWORD_HASHES", 6)))
+REDIS_URL = env_str("REDIS_URL", "").strip()
 
 # ---- Observability -------------------------------------------------------------
 LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower() or "text"  # "text" | "json"

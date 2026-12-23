@@ -1,18 +1,9 @@
-"""
-===============================================================================
-EXAMPROCTOR — GST INVOICE SERVICE (EXACT INTEGER PAISE MATH)
-===============================================================================
-Creates, transitions, and renders FY-scoped sequential GST invoices for B2B
-college SaaS billing. All arithmetic uses integer paise (zero float drift).
-`sac_code` defaults to env `SELLER_SAC_CODE` (`998314` placeholder — verify
-with a Chartered Accountant before issuing live tax invoices).
-===============================================================================
-"""
-
 from __future__ import annotations
 
 import datetime as _dt
 import html
+import json
+import re
 import threading
 import uuid
 from typing import Any, Dict, List, Optional
@@ -23,6 +14,13 @@ from config import (
     GST_RATE_BPS,
     INVOICE_PREFIX,
     SELLER_ADDRESS,
+    SELLER_AUTHORIZED_SIGNATORY,
+    SELLER_BANK_ACCOUNT_NAME,
+    SELLER_BANK_ACCOUNT_NO,
+    SELLER_BANK_BRANCH,
+    SELLER_BANK_IFSC,
+    SELLER_BANK_NAME,
+    SELLER_BANK_UPI,
     SELLER_GSTIN,
     SELLER_LEGAL_NAME,
     SELLER_SAC_CODE,
@@ -32,19 +30,175 @@ from database import ConflictError, repo, utcnow
 from tenant_context import compute_billing_summary, get_tenant_by_id
 
 _seq_lock = threading.Lock()
+_INVOICE_SERIAL_RE = re.compile(r"^[A-Z0-9/-]{1,16}$")
+_IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+_GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+_ALLOWED_PAYMENT_MODES = frozenset({"NEFT", "RTGS", "IMPS", "CHEQUE", "OTHER"})
+_ALLOWED_SAC_CODES = frozenset({"998315", "998314", "998313", "998316", "998319"})
+_BANK_SETTINGS_KEY = "seller_bank_details"
+_INVOICE_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+
+_ONES = (
+    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+    "Seventeen", "Eighteen", "Nineteen",
+)
+_TENS = (
+    "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety",
+)
+
+
+def invoice_print_headers() -> Dict[str, str]:
+    return {
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": _INVOICE_CSP,
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+    }
+
+
+def _two_digit_words(n: int) -> str:
+    if n < 20:
+        return _ONES[n]
+    return (_TENS[n // 10] + (" " + _ONES[n % 10] if n % 10 else "")).strip()
+
+
+def _three_digit_words(n: int) -> str:
+    if n < 100:
+        return _two_digit_words(n)
+    rem = n % 100
+    return f"{_ONES[n // 100]} Hundred" + (f" {_two_digit_words(rem)}" if rem else "")
+
+
+def indian_amount_in_words(paise: int) -> str:
+    total = max(0, int(paise or 0))
+    rupees, p = divmod(total, 100)
+    if rupees == 0 and p == 0:
+        return "Zero Rupees Only"
+    parts: List[str] = []
+    if rupees > 0:
+        crore, rem = divmod(rupees, 10_000_000)
+        lakh, rem = divmod(rem, 100_000)
+        thousand, rem = divmod(rem, 1_000)
+        if crore:
+            parts.append(f"{indian_int_words(crore)} Crore")
+        if lakh:
+            parts.append(f"{_two_digit_words(lakh)} Lakh")
+        if thousand:
+            parts.append(f"{_two_digit_words(thousand)} Thousand")
+        if rem:
+            parts.append(_three_digit_words(rem))
+        parts.append("Rupee" if rupees == 1 else "Rupees")
+    if p > 0:
+        if rupees > 0:
+            parts.append("and")
+        parts.append(f"{_two_digit_words(p)} Paise")
+    return " ".join(parts) + " Only"
+
+
+def indian_int_words(n: int) -> str:
+    if n < 1000:
+        return _three_digit_words(n)
+    crore, rem = divmod(n, 10_000_000)
+    lakh, rem = divmod(rem, 100_000)
+    thousand, rem = divmod(rem, 1_000)
+    out: List[str] = []
+    if crore:
+        out.append(f"{indian_int_words(crore)} Crore")
+    if lakh:
+        out.append(f"{_two_digit_words(lakh)} Lakh")
+    if thousand:
+        out.append(f"{_two_digit_words(thousand)} Thousand")
+    if rem:
+        out.append(_three_digit_words(rem))
+    return " ".join(out)
+
+
+def validate_ifsc(ifsc: str) -> str:
+    clean = (ifsc or "").strip().upper()
+    if clean and not _IFSC_RE.match(clean):
+        raise ValueError("Invalid IFSC format (expected 11 chars like HDFC0001234).")
+    return clean
+
+
+def validate_gstin(gstin: str) -> str:
+    clean = (gstin or "").strip().upper()
+    if clean and not _GSTIN_RE.match(clean):
+        raise ValueError("Invalid GSTIN format (expected 15 alphanumeric characters).")
+    return clean
+
+
+def validate_invoice_serial(inv_no: str) -> str:
+    clean = (inv_no or "").strip().upper()
+    if not _INVOICE_SERIAL_RE.match(clean):
+        raise ValueError(f"Generated invoice number '{clean}' violates GST Rule 46 serial rules (<=16 chars, A-Z/0-9/-).")
+    return clean
+
+
+def get_supplier_bank_details() -> Dict[str, str]:
+    defaults = {
+        "account_name": SELLER_BANK_ACCOUNT_NAME,
+        "bank_name": SELLER_BANK_NAME,
+        "account_no": SELLER_BANK_ACCOUNT_NO,
+        "ifsc": SELLER_BANK_IFSC,
+        "branch": SELLER_BANK_BRANCH,
+        "upi": SELLER_BANK_UPI,
+        "authorized_signatory": SELLER_AUTHORIZED_SIGNATORY,
+        "sac_code": SELLER_SAC_CODE,
+    }
+    rows = repo.select("system_settings", {"key": _BANK_SETTINGS_KEY}, limit=1)
+    if rows and rows[0].get("value"):
+        try:
+            saved = json.loads(rows[0]["value"])
+            if isinstance(saved, dict):
+                for k in defaults:
+                    if k in saved and saved[k] is not None:
+                        defaults[k] = str(saved[k]).strip()
+        except Exception:
+            pass
+    return defaults
+
+
+def save_supplier_bank_details(payload: Dict[str, Any]) -> Dict[str, str]:
+    cur = get_supplier_bank_details()
+    for k in ("account_name", "bank_name", "account_no", "branch", "upi", "authorized_signatory"):
+        if k in payload and payload[k] is not None:
+            cur[k] = str(payload[k]).strip()[:120]
+    if "ifsc" in payload and payload["ifsc"] is not None:
+        cur["ifsc"] = validate_ifsc(str(payload["ifsc"]))
+    if "sac_code" in payload and payload["sac_code"] is not None:
+        sac = str(payload["sac_code"]).strip()
+        if sac and sac not in _ALLOWED_SAC_CODES:
+            raise ValueError(f"Unsupported SAC code '{sac}'.")
+        cur["sac_code"] = sac or "998315"
+    repo.upsert(
+        "system_settings",
+        {"key": _BANK_SETTINGS_KEY, "value": json.dumps(cur), "updated_at": utcnow()},
+        on_conflict="key",
+    )
+    return cur
 
 
 def current_financial_year(dt: Optional[_dt.datetime] = None) -> str:
-    """Return Indian Financial Year string (Apr–Mar), e.g., '2026-27'."""
     d = dt or _dt.datetime.now(_dt.timezone.utc)
     start_year = d.year if d.month >= 4 else d.year - 1
     return f"{start_year}-{str(start_year + 1)[-2:]}"
 
 
+def _format_serial(fy: str, num: int) -> str:
+    safe_prefix = re.sub(r"[^A-Z0-9]", "", (INVOICE_PREFIX or "EP").strip().upper())[:4] or "EP"
+    fy_clean = fy.strip()
+    candidate = f"{safe_prefix}/{fy_clean}/{num:04d}"
+    if len(candidate) > 16 and re.match(r"^\d{4}-\d{2}$", fy_clean):
+        candidate = f"{safe_prefix}/{fy_clean[2:]}/{num:04d}"
+    return validate_invoice_serial(candidate)
+
+
 def next_invoice_number(financial_year: Optional[str] = None) -> str:
-    """Atomically allocate the next sequential invoice number for the given FY (GST Rule 46 <= 16 chars)."""
     fy = (financial_year or current_financial_year()).strip()
-    safe_prefix = (INVOICE_PREFIX or "EP").strip().upper()[:4] or "EP"
     with _seq_lock:
         for _attempt in range(8):
             rows = repo.select("invoice_sequences", {"financial_year": fy}, limit=1)
@@ -57,10 +211,7 @@ def next_invoice_number(financial_year: Optional[str] = None) -> str:
                     {"financial_year": fy, "last_number": cur_n},
                 )
                 if updated:
-                    inv_no = f"{safe_prefix}/{fy}/{nxt:04d}"
-                    if len(inv_no) > 16:
-                        raise ValueError(f"Generated invoice number '{inv_no}' exceeds GST Rule 46 16-character limit.")
-                    return inv_no
+                    return _format_serial(fy, nxt)
                 continue
             nxt = 1
             try:
@@ -68,10 +219,7 @@ def next_invoice_number(financial_year: Optional[str] = None) -> str:
                     "invoice_sequences",
                     {"financial_year": fy, "last_number": nxt, "updated_at": utcnow()},
                 )
-                inv_no = f"{safe_prefix}/{fy}/{nxt:04d}"
-                if len(inv_no) > 16:
-                    raise ValueError(f"Generated invoice number '{inv_no}' exceeds GST Rule 46 16-character limit.")
-                return inv_no
+                return _format_serial(fy, nxt)
             except ConflictError:
                 continue
         raise RuntimeError(f"Failed to allocate sequential invoice number for FY {fy} after retries.")
@@ -83,7 +231,6 @@ def compute_gst_split(
     seller_state_code: str,
     buyer_state_code: str,
 ) -> Dict[str, int]:
-    """Compute exact integer-paise CGST+SGST (intra-state) or IGST (inter-state)."""
     base = max(0, int(base_paise or 0))
     rate = max(0, int(gst_rate_bps or 0))
     gst_total = (base * rate + 5000) // 10000
@@ -131,12 +278,27 @@ def format_invoice_dict(inv: Dict[str, Any]) -> Dict[str, Any]:
         "igst_paise",
         "gst_amount_paise",
         "total_amount_paise",
+        "amount_paid_paise",
+        "tds_deducted_paise",
         "unit_price_paise",
     ):
         val = int(out.get(k) or 0)
         out[k] = val
         out[k.replace("_paise", "_inr")] = round(val / 100.0, 2)
+    settled = out["amount_paid_paise"] + out["tds_deducted_paise"]
+    out["balance_due_paise"] = max(0, out["total_amount_paise"] - settled)
+    out["balance_due_inr"] = round(out["balance_due_paise"] / 100.0, 2)
+    if not out.get("amount_in_words"):
+        out["amount_in_words"] = indian_amount_in_words(out["total_amount_paise"])
     return out
+
+
+def list_invoice_payments(invoice_id: str, tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    where: Dict[str, Any] = {"invoice_id": invoice_id}
+    if tenant_id:
+        where["tenant_id"] = tenant_id
+    rows = repo.select("invoice_payments", where, order=[("created_at", True)])
+    return [dict(r) for r in rows]
 
 
 def list_tenant_invoices(tenant_id: str) -> List[Dict[str, Any]]:
@@ -145,7 +307,12 @@ def list_tenant_invoices(tenant_id: str) -> List[Dict[str, Any]]:
         {"tenant_id": tenant_id},
         order=[("created_at", True)],
     )
-    return [format_invoice_dict(r) for r in rows]
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        item = format_invoice_dict(r)
+        item["payments"] = list_invoice_payments(item["id"], tenant_id=tenant_id)
+        out.append(item)
+    return out
 
 
 def get_invoice(invoice_id: str) -> Optional[Dict[str, Any]]:
@@ -161,6 +328,8 @@ def generate_draft_invoice(
     due_date: str = "",
     notes: str = "",
     financial_year: Optional[str] = None,
+    sac_code: Optional[str] = None,
+    reverse_charge: bool = False,
 ) -> Dict[str, Any]:
     tenant = get_tenant_by_id(tenant_id)
     if not tenant:
@@ -168,7 +337,7 @@ def generate_draft_invoice(
     sem = (semester_code or tenant.get("active_semester_code") or DEFAULT_SEMESTER_CODE).strip().upper()
     existing_invs = repo.select("tenant_invoices", {"tenant_id": tenant_id, "semester_code": sem})
     active_dup = next(
-        (r for r in existing_invs if str(r.get("status") or "").upper() in ("DRAFT", "ISSUED", "PAID")),
+        (r for r in existing_invs if str(r.get("status") or "").upper() in ("DRAFT", "ISSUED", "PARTIALLY_PAID", "PAID")),
         None,
     )
     if active_dup:
@@ -182,7 +351,12 @@ def generate_draft_invoice(
     unit_paise = int(tenant.get("unit_price_paise") if tenant.get("unit_price_paise") is not None else BILLING_UNIT_PAISE)
     seller_sc = SELLER_STATE_CODE
     buyer_sc = str(tenant.get("state_code") or "").strip().upper()
-    # Sum actual GST from immutable semester ledger rows to preserve mixed-rate accuracy
+    seller_gstin = validate_gstin(SELLER_GSTIN)
+    buyer_gstin = validate_gstin(str(tenant.get("gstin") or ""))
+    bank = get_supplier_bank_details()
+    eff_sac = (sac_code or bank.get("sac_code") or SELLER_SAC_CODE).strip()
+    if eff_sac not in _ALLOWED_SAC_CODES:
+        raise ValueError(f"Unsupported SAC code '{eff_sac}'.")
     ledger_rows = repo.select(
         "semester_billing_ledger",
         {"tenant_id": tenant_id, "semester_code": sem},
@@ -223,18 +397,30 @@ def generate_draft_invoice(
         "semester_code": sem,
         "status": "DRAFT",
         "seller_legal_name": SELLER_LEGAL_NAME or "ExamProctor Platform (Configure SELLER_LEGAL_NAME)",
-        "seller_gstin": SELLER_GSTIN,
+        "seller_gstin": seller_gstin,
         "seller_state_code": seller_sc,
         "seller_address": SELLER_ADDRESS,
-        "sac_code": SELLER_SAC_CODE,
+        "sac_code": eff_sac,
+        "reverse_charge": bool(reverse_charge),
+        "amount_in_words": indian_amount_in_words(split["total_amount_paise"]),
+        "authorized_signatory": bank.get("authorized_signatory") or SELLER_AUTHORIZED_SIGNATORY,
+        "credit_note_ref": "",
+        "seller_bank_account_name": bank.get("account_name") or "",
+        "seller_bank_name": bank.get("bank_name") or "",
+        "seller_bank_account_no": bank.get("account_no") or "",
+        "seller_bank_ifsc": validate_ifsc(bank.get("ifsc") or ""),
+        "seller_bank_branch": bank.get("branch") or "",
+        "seller_bank_upi": bank.get("upi") or "",
         "buyer_legal_name": str(tenant.get("legal_name") or tenant.get("display_name") or "").strip(),
-        "buyer_gstin": str(tenant.get("gstin") or "").strip().upper(),
+        "buyer_gstin": buyer_gstin,
         "buyer_state_code": buyer_sc,
         "buyer_billing_address": _format_buyer_address(tenant),
         "billable_students": int(summary["billable_students"]),
         "unit_price_paise": unit_paise,
         "gst_rate_bps": gst_bps,
         **split,
+        "amount_paid_paise": 0,
+        "tds_deducted_paise": 0,
         "issued_at": None,
         "due_date": (due_date or "").strip()[:32],
         "paid_at": None,
@@ -250,12 +436,97 @@ def generate_draft_invoice(
     return format_invoice_dict(row)
 
 
+def record_invoice_payment(
+    invoice_id: str,
+    *,
+    utr_reference: str,
+    payment_mode: str,
+    payment_date: str,
+    amount_received_paise: int,
+    tds_deducted_paise: int = 0,
+    tds_section_note: str = "",
+    notes: str = "",
+    recorded_by: str = "",
+) -> Dict[str, Any]:
+    inv = get_invoice(invoice_id)
+    if not inv:
+        raise LookupError("Invoice not found.")
+    cur = str(inv.get("status") or "DRAFT").upper()
+    if cur not in ("ISSUED", "PARTIALLY_PAID"):
+        raise ValueError(f"Payments can only be recorded against ISSUED or PARTIALLY_PAID invoices (current: {cur}).")
+    utr = (utr_reference or "").strip().upper()
+    if not utr or len(utr) > 100:
+        raise ValueError("A unique UTR/bank reference number (1–100 chars) is required.")
+    mode = (payment_mode or "").strip().upper()
+    if mode not in _ALLOWED_PAYMENT_MODES:
+        raise ValueError(f"Invalid payment_mode '{mode}'. Allowed: {', '.join(sorted(_ALLOWED_PAYMENT_MODES))}.")
+    pdate = (payment_date or "").strip()[:32]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", pdate):
+        raise ValueError("payment_date must be YYYY-MM-DD.")
+    amt = int(amount_received_paise)
+    tds = int(tds_deducted_paise or 0)
+    if amt <= 0:
+        raise ValueError("amount_received_paise must be greater than zero.")
+    if tds < 0:
+        raise ValueError("tds_deducted_paise cannot be negative.")
+    existing_payments = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
+    if any(str(p.get("utr_reference") or "").upper() == utr for p in existing_payments):
+        raise ConflictError(f"UTR/reference '{utr}' has already been recorded.")
+    total_due = int(inv.get("total_amount_paise") or 0)
+    prev_paid = sum(int(p.get("amount_received_paise") or 0) for p in existing_payments)
+    prev_tds = sum(int(p.get("tds_deducted_paise") or 0) for p in existing_payments)
+    new_paid = prev_paid + amt
+    new_tds = prev_tds + tds
+    if new_paid + new_tds > total_due:
+        remaining = max(0, total_due - (prev_paid + prev_tds))
+        raise ValueError(
+            f"Payment + TDS exceeds balance due ({remaining} paise remaining on invoice total {total_due} paise)."
+        )
+    now = utcnow()
+    payment_row = {
+        "id": f"pay-{uuid.uuid4().hex[:16]}",
+        "tenant_id": inv["tenant_id"],
+        "invoice_id": invoice_id,
+        "utr_reference": utr,
+        "payment_mode": mode,
+        "payment_date": pdate,
+        "amount_received_paise": amt,
+        "tds_deducted_paise": tds,
+        "tds_section_note": (tds_section_note or "").strip()[:200],
+        "notes": (notes or "").strip()[:500],
+        "recorded_by": (recorded_by or "").strip().lower(),
+        "created_at": now,
+    }
+    repo.insert("invoice_payments", payment_row)
+    new_status = "PAID" if (new_paid + new_tds == total_due) else "PARTIALLY_PAID"
+    patch: Dict[str, Any] = {
+        "status": new_status,
+        "amount_paid_paise": new_paid,
+        "tds_deducted_paise": new_tds,
+        "payment_reference": utr,
+        "updated_at": now,
+    }
+    if new_status == "PAID":
+        patch["paid_at"] = now
+    updated = repo.update(
+        "tenant_invoices",
+        patch,
+        {"id": invoice_id, "tenant_id": inv["tenant_id"], "status": cur},
+    )
+    if not updated:
+        raise ConflictError(f"Invoice status changed concurrently (expected {cur}).")
+    out = format_invoice_dict({**inv, **patch})
+    out["payments"] = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
+    return {"invoice": out, "payment": payment_row}
+
+
 def transition_invoice(
     invoice_id: str,
     target_status: str,
     *,
     payment_reference: str = "",
     void_reason: str = "",
+    credit_note_ref: str = "",
 ) -> Dict[str, Any]:
     inv = get_invoice(invoice_id)
     if not inv:
@@ -271,15 +542,29 @@ def transition_invoice(
             raise ValueError(f"Only DRAFT invoices can be issued (current: {cur}).")
         patch["issued_at"] = now
     elif tgt == "PAID":
-        if cur != "ISSUED":
-            raise ValueError(f"Only ISSUED invoices can be marked paid (current: {cur}).")
+        if cur not in ("ISSUED", "PARTIALLY_PAID"):
+            raise ValueError(f"Only ISSUED or PARTIALLY_PAID invoices can be marked paid (current: {cur}).")
+        rem = int(inv.get("total_amount_paise") or 0) - (int(inv.get("amount_paid_paise") or 0) + int(inv.get("tds_deducted_paise") or 0))
+        if rem > 0 and (payment_reference or "").strip():
+            res = record_invoice_payment(
+                invoice_id,
+                utr_reference=payment_reference.strip(),
+                payment_mode="NEFT",
+                payment_date=now[:10],
+                amount_received_paise=rem,
+            )
+            return res["invoice"]
+        if rem > 0:
+            raise ValueError("Provide a unique UTR/bank reference or record bank transfer payment(s) covering the balance due.")
         patch["paid_at"] = now
-        patch["payment_reference"] = (payment_reference or "").strip()[:200]
+        patch["payment_reference"] = (payment_reference or inv.get("payment_reference") or "").strip()[:200]
     elif tgt == "VOID":
         if not (void_reason or "").strip():
             raise ValueError("void_reason is required when voiding an invoice.")
         patch["voided_at"] = now
         patch["void_reason"] = void_reason.strip()[:500]
+        if (credit_note_ref or "").strip():
+            patch["credit_note_ref"] = credit_note_ref.strip().upper()[:40]
     else:
         raise ValueError(f"Unsupported invoice target status: {tgt}")
     updated = repo.update(
@@ -298,9 +583,9 @@ def _inr(paise: int) -> str:
     return f"INR {paise // 100:,}.{paise % 100:02d}"
 
 
-def render_invoice_html(inv: Dict[str, Any]) -> str:
-    """Render an XSS-safe printable GST tax invoice HTML document."""
+def render_invoice_html(inv: Dict[str, Any], payments: Optional[List[Dict[str, Any]]] = None) -> str:
     e = lambda v: html.escape(str(v or ""))
+    inv = format_invoice_dict(inv)
     status = str(inv.get("status") or "DRAFT").upper()
     gst_pct = (int(inv.get("gst_rate_bps") or 0)) / 100.0
     is_intra = int(inv.get("cgst_paise") or 0) > 0 or int(inv.get("sgst_paise") or 0) > 0
@@ -310,25 +595,56 @@ def render_invoice_html(inv: Dict[str, Any]) -> str:
         if is_intra
         else f"<tr><td>IGST ({gst_pct:.2f}%)</td><td class='num'>{_inr(int(inv.get('igst_paise') or 0))}</td></tr>"
     )
-    watermark = f"<div class='wm'>{e(status)}</div>" if status in ("DRAFT", "VOID") else ""
+    watermark = f"<div class='wm'>{e(status)}</div>" if status in ("DRAFT", "VOID", "PARTIALLY_PAID") else ""
+    bank_lines = []
+    if inv.get("seller_bank_account_name"):
+        bank_lines.append(f"<div><strong>Account Name:</strong> {e(inv.get('seller_bank_account_name'))}</div>")
+    if inv.get("seller_bank_name"):
+        bank_lines.append(f"<div><strong>Bank:</strong> {e(inv.get('seller_bank_name'))}{(' · ' + e(inv.get('seller_bank_branch'))) if inv.get('seller_bank_branch') else ''}</div>")
+    if inv.get("seller_bank_account_no"):
+        bank_lines.append(f"<div><strong>Account No.:</strong> {e(inv.get('seller_bank_account_no'))}</div>")
+    if inv.get("seller_bank_ifsc"):
+        bank_lines.append(f"<div><strong>IFSC:</strong> {e(inv.get('seller_bank_ifsc'))}</div>")
+    if inv.get("seller_bank_upi"):
+        bank_lines.append(f"<div><strong>UPI:</strong> {e(inv.get('seller_bank_upi'))}</div>")
+    bank_html = "".join(bank_lines) or "<div class='muted'>Configure supplier bank details in Platform Billing Settings (NEFT / RTGS / IMPS).</div>"
+    pay_list = payments if payments is not None else list_invoice_payments(str(inv.get("id") or ""), tenant_id=str(inv.get("tenant_id") or ""))
+    pay_html = ""
+    if pay_list:
+        prows = "".join(
+            f"<tr><td>{e(p.get('payment_date'))}</td><td>{e(p.get('payment_mode'))}</td><td>{e(p.get('utr_reference'))}</td>"
+            f"<td class='num'>{_inr(int(p.get('amount_received_paise') or 0))}</td>"
+            f"<td class='num'>{_inr(int(p.get('tds_deducted_paise') or 0))}</td>"
+            f"<td>{e(p.get('tds_section_note') or p.get('notes') or '')}</td></tr>"
+            for p in pay_list
+        )
+        pay_html = (
+            "<h3>Recorded Bank-Transfer Payments</h3>"
+            "<table><thead><tr><th>Date</th><th>Mode</th><th>UTR / Ref</th><th class='num'>Received</th><th class='num'>TDS</th><th>Note / Sec.</th></tr></thead>"
+            f"<tbody>{prows}</tbody></table>"
+        )
+    rc_label = "Yes" if inv.get("reverse_charge") else "No"
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="robots" content="noindex, nofollow" />
 <title>Invoice {e(inv.get('invoice_number'))}</title>
 <style>
   body {{ font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #111827; margin: 32px; }}
-  .card {{ max-width: 780px; margin: 0 auto; border: 1px solid #d1d5db; padding: 28px; position: relative; }}
-  .wm {{ position: absolute; top: 40%; left: 30%; font-size: 72px; color: rgba(220,38,38,.12); transform: rotate(-22deg); font-weight: 800; pointer-events: none; }}
-  .row {{ display: flex; justify-content: space-between; gap: 24px; margin-bottom: 20px; }}
-  table {{ width: 100%; border-collapse: collapse; margin-top: 16px; }}
-  th, td {{ border: 1px solid #e5e7eb; padding: 10px 12px; text-align: left; font-size: 13px; }}
+  .card {{ max-width: 820px; margin: 0 auto; border: 1px solid #d1d5db; padding: 28px; position: relative; }}
+  .wm {{ position: absolute; top: 38%; left: 22%; font-size: 62px; color: rgba(220,38,38,.10); transform: rotate(-22deg); font-weight: 800; pointer-events: none; }}
+  .row {{ display: flex; justify-content: space-between; gap: 24px; margin-bottom: 18px; }}
+  .box {{ border: 1px solid #e5e7eb; background: #f9fafb; padding: 12px 14px; border-radius: 6px; font-size: 13px; margin-top: 14px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 14px; }}
+  th, td {{ border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; font-size: 12.5px; }}
   th {{ background: #f3f4f6; }}
   .num {{ text-align: right; font-variant-numeric: tabular-nums; }}
-  .total td {{ font-weight: 700; background: #f9fafb; font-size: 14px; }}
+  .total td {{ font-weight: 700; background: #f9fafb; font-size: 13.5px; }}
   .muted {{ color: #6b7280; font-size: 12px; }}
   .badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid #d1d5db; }}
-  @media print {{ body {{ margin: 0; }} .card {{ border: none; }} .no-print {{ display: none; }} }}
+  h3 {{ font-size: 13px; margin: 18px 0 4px; }}
+  @media print {{ body {{ margin: 0; }} .card {{ border: none; }} }}
 </style>
 </head>
 <body>
@@ -337,7 +653,7 @@ def render_invoice_html(inv: Dict[str, Any]) -> str:
   <div class="row">
     <div>
       <h1 style="margin:0;font-size:22px;">TAX INVOICE</h1>
-      <div class="muted">SAC: {e(inv.get('sac_code'))} (placeholder — verify with CA)</div>
+      <div class="muted">SAC: {e(inv.get('sac_code'))} · Reverse Charge: {rc_label}</div>
     </div>
     <div style="text-align:right;">
       <div><strong>{e(inv.get('invoice_number'))}</strong></div>
@@ -353,7 +669,7 @@ def render_invoice_html(inv: Dict[str, Any]) -> str:
       <div class="muted">GSTIN: {e(inv.get('seller_gstin') or 'Not configured')} · State Code: {e(inv.get('seller_state_code'))}</div>
     </div>
     <div style="text-align:right;">
-      <div class="muted">BILLED TO</div>
+      <div class="muted">BILLED TO / PLACE OF SUPPLY</div>
       <div><strong>{e(inv.get('buyer_legal_name'))}</strong></div>
       <div>{e(inv.get('buyer_billing_address'))}</div>
       <div class="muted">GSTIN: {e(inv.get('buyer_gstin') or 'Unregistered / Not supplied')} · State Code: {e(inv.get('buyer_state_code') or '-')}</div>
@@ -372,20 +688,36 @@ def render_invoice_html(inv: Dict[str, Any]) -> str:
       </tr>
     </tbody>
   </table>
-  <table style="max-width:340px;margin-left:auto;">
+  <table style="max-width:380px;margin-left:auto;">
     <tbody>
       <tr><td>Taxable Subtotal</td><td class="num">{_inr(int(inv.get('base_amount_paise') or 0))}</td></tr>
       {tax_rows}
       <tr class="total"><td>Total Payable</td><td class="num">{_inr(int(inv.get('total_amount_paise') or 0))}</td></tr>
+      <tr><td>Paid (Bank Transfer)</td><td class="num">{_inr(int(inv.get('amount_paid_paise') or 0))}</td></tr>
+      <tr><td>TDS Deducted</td><td class="num">{_inr(int(inv.get('tds_deducted_paise') or 0))}</td></tr>
+      <tr class="total"><td>Balance Due</td><td class="num">{_inr(int(inv.get('balance_due_paise') or 0))}</td></tr>
     </tbody>
   </table>
-  <p class="muted" style="margin-top:20px;">
+  <div class="box"><strong>Amount in Words:</strong> {e(inv.get('amount_in_words'))}</div>
+  <div class="box">
+    <div class="muted" style="margin-bottom:4px;">SUPPLIER BANK DETAILS (NEFT / RTGS / IMPS)</div>
+    {bank_html}
+  </div>
+  {pay_html}
+  <p class="muted" style="margin-top:16px;">
     Issued: {e(inv.get('issued_at') or 'Draft')} · Due: {e(inv.get('due_date') or 'On Receipt')}
-    {(' · Paid Ref: ' + e(inv.get('payment_reference'))) if inv.get('payment_reference') else ''}
+    {(' · Last Ref: ' + e(inv.get('payment_reference'))) if inv.get('payment_reference') else ''}
+    {(' · Credit Note: ' + e(inv.get('credit_note_ref'))) if inv.get('credit_note_ref') else ''}
     {(' · Void Reason: ' + e(inv.get('void_reason'))) if inv.get('void_reason') else ''}
   </p>
   {f"<p class='muted'>Notes: {e(inv.get('notes'))}</p>" if inv.get('notes') else ''}
-  <button class="no-print" onclick="window.print()">Print / Save PDF</button>
+  <div class="row" style="margin-top:30px;margin-bottom:0;">
+    <div class="muted">Computer-generated tax invoice. Use browser Print / Save as PDF.</div>
+    <div style="text-align:right;font-size:12.5px;">
+      <div><strong>For {e(inv.get('seller_legal_name'))}</strong></div>
+      <div class="muted" style="margin-top:26px;">{e(inv.get('authorized_signatory') or SELLER_AUTHORIZED_SIGNATORY)}</div>
+    </div>
+  </div>
 </div>
 </body>
 </html>"""

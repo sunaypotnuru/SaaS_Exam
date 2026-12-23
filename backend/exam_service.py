@@ -59,7 +59,7 @@ from events import hub
 from evidence_packager import package_draft_files
 from grading import output_matches, public_view, sanitize_test_cases, similarity_report
 from polyglot_sandbox import LANGUAGES, detect_language, safe_rel_path
-from security import agent_key, hash_password, hmac_hex, verify_password
+from security import agent_key, hash_password, hmac_hex, needs_rehash, verify_password
 from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
 from tenant_context import (
     _REQ_TENANT_ID as _REQ_TENANT_CTX,
@@ -4561,6 +4561,15 @@ class ExamService:
                 raise ServiceError(
                     401, "Invalid Exam Lab ID, entry password, roll number or password."
                 )
+            if needs_rehash(cand.get("password_hash")):
+                try:
+                    repo.update(
+                        "candidates",
+                        {"password_hash": hash_password(password or "", validate_strength=False), "updated_at": utcnow()},
+                        {"id": cand["id"], "tenant_id": slot.get("tenant_id") or current_tenant_id()},
+                    )
+                except Exception:
+                    pass
             return self._complete_student_login(
                 slot, cand, clean_roll, ip, user_agent, fingerprint, vm_hint
             )
@@ -4867,6 +4876,15 @@ class ExamService:
                 raise ServiceError(403, "Student account is archived. Contact your college administrator.")
             if not verify_password(pwd, matched.get("password_hash") or ""):
                 raise ServiceError(401, "Invalid roll number / email or password.")
+            if needs_rehash(matched.get("password_hash")):
+                try:
+                    repo.update(
+                        "academic_students",
+                        {"password_hash": hash_password(pwd, validate_strength=False), "updated_at": utcnow()},
+                        {"id": matched["id"], "tenant_id": eff_tid},
+                    )
+                except Exception:
+                    pass
             roll = matched["roll_number"]
             login_meta = self._record_student_portal_login(roll, ip=ip)
             return {
@@ -9545,6 +9563,171 @@ th{{background:#f1f5f9;}}
             ip,
         )
         return formatted
+
+    def export_student_dpdp_data(self, tenant_id: str, roll_number: str) -> Dict[str, Any]:
+        eff_tid = (tenant_id or "").strip()
+        clean_roll = (roll_number or "").strip().upper()
+        stu_rows = repo.select(
+            "academic_students",
+            {"tenant_id": eff_tid, "roll_number": clean_roll},
+            limit=1,
+        )
+        cands = repo.select(
+            "candidates",
+            {"tenant_id": eff_tid, "roll_number": clean_roll},
+            limit=200,
+        )
+        if not stu_rows and not cands:
+            raise ServiceError(404, "Student record not found.")
+        stu_pub: Dict[str, Any] = {}
+        if stu_rows:
+            s = stu_rows[0]
+            stu_pub = {
+                "id": s.get("id"),
+                "roll_number": s.get("roll_number"),
+                "full_name": s.get("full_name"),
+                "year": s.get("year"),
+                "department": s.get("department"),
+                "section": s.get("section"),
+                "email": s.get("email"),
+                "is_active": bool(s.get("is_active", True)),
+                "is_anonymized": bool(s.get("is_anonymized", False)),
+                "anonymized_at": s.get("anonymized_at"),
+                "has_profile_pic": bool(s.get("profile_pic_b64")),
+                "created_at": s.get("created_at"),
+            }
+        exams_out: List[Dict[str, Any]] = []
+        for c in cands:
+            sid = c.get("slot_id")
+            subs = repo.select(
+                "final_submissions",
+                {"tenant_id": eff_tid, "slot_id": sid, "roll_number": clean_roll},
+                limit=1,
+            )
+            tel_count = repo.count(
+                "security_telemetry",
+                {"tenant_id": eff_tid, "slot_id": sid, "roll_number": clean_roll},
+            )
+            exams_out.append(
+                {
+                    "slot_id": sid,
+                    "assigned_set": c.get("assigned_set"),
+                    "status": c.get("status"),
+                    "violation_points": int(c.get("violation_points") or 0),
+                    "has_first_snapshot": bool(c.get("first_snapshot_b64")),
+                    "has_latest_snapshot": bool(c.get("latest_snapshot_b64")),
+                    "telemetry_event_count": tel_count,
+                    "submission": {
+                        "submitted_at": subs[0].get("submitted_at"),
+                        "submit_mode": subs[0].get("submit_mode"),
+                        "score": subs[0].get("score"),
+                        "max_score": subs[0].get("max_score"),
+                        "faculty_marks": subs[0].get("faculty_marks"),
+                    }
+                    if subs
+                    else None,
+                }
+            )
+        return {
+            "exported_at": utcnow(),
+            "tenant_id": eff_tid,
+            "profile": stu_pub,
+            "exams": exams_out,
+        }
+
+    def anonymize_student_dpdp(
+        self, tenant_id: str, roll_number: str, actor_email: str, actor_role: str, reason: str = ""
+    ) -> Dict[str, Any]:
+        import shutil
+        from snapshot_manager import snapshot_manager
+
+        eff_tid = (tenant_id or "").strip()
+        clean_roll = (roll_number or "").strip().upper()
+        stu_rows = repo.select(
+            "academic_students",
+            {"tenant_id": eff_tid, "roll_number": clean_roll},
+            limit=1,
+        )
+        cands = repo.select(
+            "candidates",
+            {"tenant_id": eff_tid, "roll_number": clean_roll},
+            limit=200,
+        )
+        if not stu_rows and not cands:
+            raise ServiceError(404, "Student record not found.")
+        now = utcnow()
+        anon_hash = hash_password(f"ANON-{secrets.token_hex(24)}!", validate_strength=False)
+        token_tag = hashlib.sha256(f"{eff_tid}|{clean_roll}|dpdp".encode("utf-8")).hexdigest()[:10].upper()
+        anon_label = f"Anonymized Student {token_tag}"
+        if stu_rows:
+            repo.update(
+                "academic_students",
+                {
+                    "full_name": anon_label,
+                    "email": "",
+                    "section": "",
+                    "profile_pic_b64": "",
+                    "password_hash": anon_hash,
+                    "is_active": False,
+                    "is_anonymized": True,
+                    "anonymized_at": now,
+                    "archived_at": stu_rows[0].get("archived_at") or now,
+                    "last_login_ip": "",
+                    "updated_at": now,
+                },
+                {"id": stu_rows[0]["id"], "tenant_id": eff_tid},
+            )
+        disk_removed = 0
+        for c in cands:
+            sid = str(c.get("slot_id") or "")
+            repo.update(
+                "candidates",
+                {
+                    "full_name": anon_label,
+                    "password_hash": anon_hash,
+                    "first_snapshot_b64": "",
+                    "latest_snapshot_b64": "",
+                    "last_ip": "",
+                    "mac_address": "",
+                    "last_user_agent": "",
+                    "client_fingerprint": "",
+                    "active_session_id": "",
+                    "updated_at": now,
+                },
+                {"id": c["id"], "tenant_id": eff_tid},
+            )
+            if sid:
+                try:
+                    snap_dir = snapshot_manager.get_snapshot_dir(sid, clean_roll, create=False, tenant_id=eff_tid)
+                    if snap_dir.is_dir():
+                        shutil.rmtree(snap_dir, ignore_errors=False)
+                        disk_removed += 1
+                except Exception:
+                    pass
+                with self._cache_lock:
+                    self._summary_cache.pop(sid, None)
+        self.invalidate_student_pic_cache([clean_roll])
+        self.audit(
+            actor_email,
+            actor_role,
+            "STUDENT_DATA_ANONYMIZED",
+            "",
+            f"anon:{token_tag}",
+            {
+                "candidates_scrubbed": len(cands),
+                "snapshot_dirs_removed": disk_removed,
+                "ledger_invoices_retained": True,
+                "audit_log_retained": True,
+                "reason_provided": bool((reason or "").strip()),
+            },
+        )
+        return {
+            "success": True,
+            "anonymized_ref": f"anon:{token_tag}",
+            "candidates_scrubbed": len(cands),
+            "snapshot_dirs_removed": disk_removed,
+            "anonymized_at": now,
+        }
 
 
 service = ExamService()

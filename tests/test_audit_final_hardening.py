@@ -769,15 +769,24 @@ def test_docker_secrets_convention_env_str():
 
 
 def test_pbkdf2_iterations_configurable():
-    """Verify PBKDF2 iterations are configurable via env (LOW-002)."""
+    import hashlib
     import security
 
     assert security._PBKDF2_ITERATIONS >= 100_000
     pw = "TestSecurePassword2026"
     hashed = security.hash_password(pw)
-    assert hashed.startswith(f"pbkdf2_sha256${security._PBKDF2_ITERATIONS}$")
+    if security._ARGON2_HASHER is not None:
+        assert hashed.startswith("$argon2id$v=19$m=19456,t=2,p=1$")
+        assert security.needs_rehash(hashed) is False
+    else:
+        assert hashed.startswith(f"pbkdf2_sha256${security._PBKDF2_ITERATIONS}$")
     assert security.verify_password(pw, hashed) is True
     assert security.verify_password("wrong", hashed) is False
+    legacy_salt = "0011223344556677"
+    legacy_digest = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), legacy_salt.encode("ascii"), 120000).hex()
+    legacy_hash = f"pbkdf2_sha256$120000${legacy_salt}${legacy_digest}"
+    assert security.verify_password(pw, legacy_hash) is True
+    assert security.needs_rehash(legacy_hash) is True
 
 
 def test_log_sanitization_removes_sensitive_data():

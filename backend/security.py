@@ -25,7 +25,7 @@ import time
 from collections import defaultdict, deque
 from typing import Any, Dict, Optional, Tuple
 
-from config import APP_SECRET_KEY
+from config import APP_SECRET_KEY, MAX_CONCURRENT_PASSWORD_HASHES, REDIS_URL
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,21 @@ try:
     _PBKDF2_ITERATIONS = int(os.environ.get("PBKDF2_ITERATIONS", "120000"))
 except (TypeError, ValueError):
     _PBKDF2_ITERATIONS = 120_000
+
+try:
+    from argon2 import PasswordHasher as _Argon2Hasher
+    from argon2.exceptions import InvalidHashError as _Argon2InvalidHash
+    from argon2.exceptions import VerifyMismatchError as _Argon2Mismatch
+
+    _ARGON2_HASHER = _Argon2Hasher(
+        time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16
+    )
+except ImportError:
+    _ARGON2_HASHER = None
+    _Argon2InvalidHash = ValueError
+    _Argon2Mismatch = ValueError
+
+_PW_HASH_SEM = threading.Semaphore(MAX_CONCURRENT_PASSWORD_HASHES)
 
 
 # Common weak passwords (HIGH-001 fix - sourced from Have I Been Pwned)
@@ -239,60 +254,83 @@ def validate_upload_file(
 
 
 def hash_password(password: str, validate_strength: bool = True) -> str:
-    """
-    Hash password with PBKDF2-SHA256.
-
-    Args:
-        password: Password to hash
-        validate_strength: If True, validate password strength before hashing (default True)
-
-    Raises:
-        ValueError: If validate_strength=True and password doesn't meet requirements
-
-    Returns:
-        Hashed password string in format: pbkdf2_sha256$iterations$salt$digest
-    """
     if validate_strength:
         is_valid, error_msg = validate_password_strength(password)
         if not is_valid:
             raise ValueError(error_msg)
 
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt.encode("ascii"), _PBKDF2_ITERATIONS
-    ).hex()
-    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt}${digest}"
+    with _PW_HASH_SEM:
+        if _ARGON2_HASHER is not None:
+            return _ARGON2_HASHER.hash(password)
+        salt = secrets.token_hex(16)
+        iters = max(600_000, _PBKDF2_ITERATIONS)
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("ascii"), iters
+        ).hex()
+        return f"pbkdf2_sha256${iters}${salt}${digest}"
+
+
+def needs_rehash(stored: Optional[str]) -> bool:
+    if not stored or not isinstance(stored, str):
+        return False
+    if _ARGON2_HASHER is not None:
+        if not stored.startswith("$argon2id$"):
+            return True
+        try:
+            return bool(_ARGON2_HASHER.check_needs_rehash(stored))
+        except Exception:
+            return True
+    if stored.startswith("pbkdf2_sha256$"):
+        try:
+            _, iters, _, _ = stored.split("$", 3)
+            return int(iters) < 600_000
+        except Exception:
+            return True
+    return False
 
 
 def verify_password(password: str, stored: str) -> bool:
-    """
-    Verify password using PBKDF2-SHA256 with constant-time comparison.
+    with _PW_HASH_SEM:
+        if not stored or password is None:
+            if _ARGON2_HASHER is not None:
+                _ARGON2_HASHER.hash("dummy-timing-guard")
+            else:
+                _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+            return False
 
-    HIGH-003 FIX: No early returns to prevent timing attacks.
-    All code paths take approximately same time.
-    """
-    # HIGH-003 FIX: Don't early-return; compute dummy hash to maintain constant time
-    if not stored or password is None:
-        # Perform dummy computation to prevent timing oracle
-        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
-        return False
+        if stored.startswith("$argon2"):
+            if _ARGON2_HASHER is None:
+                return False
+            try:
+                return bool(_ARGON2_HASHER.verify(stored, password))
+            except (_Argon2Mismatch, _Argon2InvalidHash, ValueError, TypeError):
+                return False
 
-    try:
-        algo, iters, salt, digest = stored.split("$", 3)
-        if algo != "pbkdf2_sha256":
-            # Perform dummy computation to maintain constant time
+        try:
+            algo, iters, salt, digest = stored.split("$", 3)
+            if algo != "pbkdf2_sha256":
+                _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+                return False
+
+            calc = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
+            ).hex()
+            return hmac.compare_digest(calc, digest)
+        except (ValueError, UnicodeDecodeError, UnicodeEncodeError):
             _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
             return False
 
-        calc = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
-        ).hex()
-        # HIGH-003 FIX: Use constant-time comparison for all cases
-        return hmac.compare_digest(calc, digest)
-    except (ValueError, UnicodeDecodeError, UnicodeEncodeError):
-        # Perform dummy computation even on error
-        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
-        return False
+
+async def hash_password_async(password: str, validate_strength: bool = True) -> str:
+    import anyio
+
+    return await anyio.to_thread.run_sync(hash_password, password, validate_strength)
+
+
+async def verify_password_async(password: str, stored: str) -> bool:
+    import anyio
+
+    return await anyio.to_thread.run_sync(verify_password, password, stored)
 
 
 def _b64e(raw: bytes) -> str:
@@ -420,6 +458,14 @@ class RateLimiter:
         self._hits: Dict[str, deque] = {}
         self._lock = threading.Lock()
         self._calls = 0
+        self._redis: Any = None
+        if REDIS_URL:
+            try:
+                import redis
+
+                self._redis = redis.from_url(REDIS_URL, decode_responses=True, socket_timeout=1.5)
+            except Exception:
+                self._redis = None
 
     def _sweep(self, now: float) -> None:
         for k in [
@@ -432,6 +478,15 @@ class RateLimiter:
             self._hits.pop(next(iter(self._hits)))
 
     def hit(self, key: str) -> bool:
+        if self._redis is not None:
+            try:
+                rkey = f"ep:rl:{int(self.window)}:{key}"
+                cnt = self._redis.incr(rkey)
+                if cnt == 1:
+                    self._redis.expire(rkey, max(1, int(self.window)))
+                return int(cnt) <= self.limit
+            except Exception:
+                pass
         now = time.time()
         with self._lock:
             self._calls += 1
