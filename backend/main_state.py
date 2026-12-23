@@ -240,12 +240,25 @@ presence = Presence()
 # -----------------------------------------------------------------------------
 # Aggregate in-process HTTP metrics (zero PII / tokens / emails)
 # -----------------------------------------------------------------------------
+from collections import deque
+
 _http_metrics_lock = threading.Lock()
 _http_requests_total = 0
 _http_errors_4xx = 0
 _http_errors_5xx = 0
 _http_latency_ms_sum = 0.0
 _http_latency_ms_max = 0.0
+_http_latency_samples: deque = deque(maxlen=2048)
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    idx = (len(sorted_vals) - 1) * pct
+    lo = int(idx)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = idx - lo
+    return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac, 2)
 
 
 def record_http_metric(status_code: int, duration_ms: float) -> None:
@@ -260,15 +273,21 @@ def record_http_metric(status_code: int, duration_ms: float) -> None:
         _http_latency_ms_sum += duration_ms
         if duration_ms > _http_latency_ms_max:
             _http_latency_ms_max = duration_ms
+        _http_latency_samples.append(float(duration_ms))
 
 
 def get_http_metrics_snapshot() -> Dict[str, Any]:
     with _http_metrics_lock:
         total = _http_requests_total
+        samples = sorted(_http_latency_samples)
         return {
             "requests_total": total,
             "errors_4xx": _http_errors_4xx,
             "errors_5xx": _http_errors_5xx,
             "latency_ms_avg": round(_http_latency_ms_sum / total, 2) if total else 0.0,
             "latency_ms_max": round(_http_latency_ms_max, 2),
+            "latency_ms_p50": _percentile(samples, 0.50),
+            "latency_ms_p95": _percentile(samples, 0.95),
+            "latency_ms_p99": _percentile(samples, 0.99),
+            "latency_sample_count": len(samples),
         }

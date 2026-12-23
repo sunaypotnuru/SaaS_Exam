@@ -323,12 +323,34 @@ def platform_metrics(user=Depends(_platform_guard)):
     }
 
 
+def _paginate_list(
+    items: List[Any],
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    max_limit: int = 500,
+    default_limit: Optional[int] = None,
+) -> List[Any]:
+    total = len(items)
+    response.headers["X-Total-Count"] = str(total)
+    safe_off = max(0, int(offset or 0))
+    eff_lim = int(default_limit if default_limit is not None else max_limit) if limit is None else int(limit)
+    eff_lim = max(1, min(eff_lim, max_limit))
+    return items[safe_off : safe_off + eff_lim]
+
+
 @router.get("/admins")
-def list_platform_admins(user=Depends(_platform_guard)):
+def list_platform_admins(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(_platform_guard),
+):
     rows = [
         r for r in repo.select("faculty_users", {"role": "SUPER_ADMIN"})
         if not r.get("tenant_id")
     ]
+    rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")))
     safe = [
         {
             "id": r.get("id"),
@@ -341,7 +363,7 @@ def list_platform_admins(user=Depends(_platform_guard)):
         }
         for r in rows
     ]
-    return {"admins": safe}
+    return {"admins": _paginate_list(safe, response, limit=limit, offset=offset, max_limit=200)}
 
 
 @router.post("/admins")
@@ -453,10 +475,20 @@ def update_platform_admin(
 
 
 @router.get("/tenants")
-def list_tenants(user=Depends(_platform_guard)):
-    tenants = repo.select("tenants", order=[("created_at", True)])
+def list_tenants(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(_platform_guard),
+):
+    tenants = repo.select("tenants", order=[("created_at", True), ("id", True)])
+    total = len(tenants)
+    response.headers["X-Total-Count"] = str(total)
+    safe_off = max(0, int(offset or 0))
+    eff_lim = max(1, min(int(limit) if limit is not None else 200, 200))
+    page_tenants = tenants[safe_off : safe_off + eff_lim]
     out = []
-    for t in tenants:
+    for t in page_tenants:
         item = _enrich_tenant(t)
         item["student_count"] = repo.count("academic_students", {"tenant_id": t["id"], "is_active": True})
         item["faculty_count"] = repo.count("faculty_users", {"tenant_id": t["id"], "is_active": True})
@@ -935,11 +967,20 @@ def update_tenant_admin(
 
 @router.get("/tenants/{tenant_id}/billing")
 def get_tenant_billing(
-    tenant_id: str, semester_code: Optional[str] = None, user=Depends(_platform_guard)
+    tenant_id: str,
+    response: Response,
+    semester_code: Optional[str] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(_platform_guard),
 ):
     if not get_tenant_by_id(tenant_id):
         raise HTTPException(404, "Tenant not found.")
-    return compute_billing_summary(tenant_id, semester_code=semester_code)
+    summary = compute_billing_summary(tenant_id, semester_code=semester_code)
+    entries = list(summary.get("entries") or [])
+    entries.sort(key=lambda r: (str(r.get("billable_at") or ""), str(r.get("id") or "")), reverse=True)
+    summary["entries"] = _paginate_list(entries, response, limit=limit, offset=offset, max_limit=1000)
+    return summary
 
 
 @router.get("/tenants/{tenant_id}/billing.csv")
@@ -1084,11 +1125,19 @@ def put_platform_bank_details(req: SupplierBankDetailsReq, user=Depends(_platfor
 
 
 @router.get("/tenants/{tenant_id}/invoices")
-def list_platform_tenant_invoices(tenant_id: str, user=Depends(_platform_guard)):
+def list_platform_tenant_invoices(
+    tenant_id: str,
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(_platform_guard),
+):
     if not get_tenant_by_id(tenant_id):
         raise HTTPException(404, "Tenant not found.")
     from invoice_service import list_tenant_invoices
-    return {"invoices": list_tenant_invoices(tenant_id)}
+    invs = list_tenant_invoices(tenant_id)
+    invs.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+    return {"invoices": _paginate_list(invs, response, limit=limit, offset=offset, max_limit=500)}
 
 
 @router.post("/tenants/{tenant_id}/invoices", status_code=201)
@@ -1255,16 +1304,19 @@ def print_platform_invoice(invoice_id: str, user=Depends(_platform_guard)):
 
 @router.get("/audit")
 def platform_audit(
+    response: Response,
     limit: int = 300,
+    offset: int = 0,
     tenant_id: Optional[str] = None,
     user=Depends(_platform_guard),
 ):
     lim = max(1, min(limit, 1000))
+    off = max(0, int(offset or 0))
     if tenant_id:
         tid = tenant_id.strip()
-        direct = repo.select("audit_log", where={"tenant_id": tid}, order=[("created_at", True)], limit=lim)
-        sv = repo.select("audit_log", where={"support_view_tenant_id": tid}, order=[("created_at", True)], limit=lim)
-        tgt = repo.select("audit_log", where={"target": tid}, order=[("created_at", True)], limit=lim)
+        direct = repo.select("audit_log", where={"tenant_id": tid}, order=[("created_at", True), ("id", True)], limit=lim + off)
+        sv = repo.select("audit_log", where={"support_view_tenant_id": tid}, order=[("created_at", True), ("id", True)], limit=lim + off)
+        tgt = repo.select("audit_log", where={"target": tid}, order=[("created_at", True), ("id", True)], limit=lim + off)
         seen = set()
         merged: List[Dict[str, Any]] = []
         for r in direct + sv + tgt:
@@ -1273,11 +1325,14 @@ def platform_audit(
                 continue
             seen.add(rid)
             merged.append(r)
-        merged.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
-        return {"audit": merged[:lim]}
+        merged.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+        return {"audit": _paginate_list(merged, response, limit=lim, offset=off, max_limit=1000)}
+    total = repo.count("audit_log", {})
+    response.headers["X-Total-Count"] = str(total)
     rows = repo.select(
         "audit_log",
-        order=[("created_at", True)],
+        order=[("created_at", True), ("id", True)],
         limit=lim,
+        offset=off,
     )
     return {"audit": rows}

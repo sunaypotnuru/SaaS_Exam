@@ -14,6 +14,20 @@ import ErrorBoundary from './components/Common/ErrorBoundary.jsx';
 
 // Polyfill crypto.randomUUID for insecure HTTP environments (e.g. LAN access http://<IP>:8000)
 if (typeof window !== 'undefined') {
+  const _redactErr = (raw) => String(raw || '')
+    .replace(/(token|password|secret|key|utr|account_no|ifsc)=[^\s&]+/gi, '$1=***')
+    .replace(/[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+/g, '***')
+    .slice(0, 240);
+  window.addEventListener('error', (ev) => {
+    if (ev?.message) console.error('[UI_ERROR]', _redactErr(ev.message));
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const msg = ev?.reason?.message || String(ev?.reason || '');
+    if (msg && msg !== 'AbortError') console.error('[UI_REJECTION]', _redactErr(msg));
+  });
+}
+
+if (typeof window !== 'undefined') {
   if (!window.crypto) {
     window.crypto = {};
   }

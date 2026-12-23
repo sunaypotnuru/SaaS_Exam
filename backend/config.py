@@ -297,7 +297,9 @@ MAX_CONCURRENT_PASSWORD_HASHES = max(1, min(32, env_int("MAX_CONCURRENT_PASSWORD
 REDIS_URL = env_str("REDIS_URL", "").strip()
 
 # ---- Observability -------------------------------------------------------------
-LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower() or "text"  # "text" | "json"
+LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower() or "text"
+LOG_ACCESS_LEVEL = env_str("LOG_ACCESS_LEVEL", "INFO").strip().upper() or "INFO"
+SLOW_QUERY_THRESHOLD_MS = max(0, env_int("SLOW_QUERY_THRESHOLD_MS", 250))
 
 # ---- Server -----------------------------------------------------------------------
 SERVER_HOST = env_str("HOST", "0.0.0.0")

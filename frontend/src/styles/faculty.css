@@ -344,7 +344,7 @@ button:disabled, button[disabled], button.banned {
 .f-stat { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 1px solid var(--l-border); border-radius: 12px; padding: 14px 16px; min-width: 0; overflow: hidden; }
 .f-stat > div:not(.f-stat-icon) { min-width: 0; flex: 1; overflow-wrap: anywhere; word-break: break-word; }
 .f-stat-icon { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.f-stat-val { font-size: 1.4rem; font-weight: 850; line-height: 1.15; } .f-stat-label { font-size: .74rem; color: var(--l-muted); font-weight: 600; margin-top: 4px; line-height: 1.3; } .f-stat-hint { font-size: .68rem; color: #94a3b8; }
+.f-stat-val { font-size: 1.4rem; font-weight: 850; line-height: 1.15; } .f-stat-label { font-size: .74rem; color: var(--l-muted); font-weight: 600; margin-top: 4px; line-height: 1.3; } .f-stat-hint { font-size: .68rem; color: var(--l-muted); }
 .tone-blue .f-stat-icon { background: #dbeafe; color: #1d4ed8; } .tone-green .f-stat-icon { background: #dcfce7; color: #15803d; } .tone-cyan .f-stat-icon { background: #cffafe; color: #0e7490; }
 .tone-violet .f-stat-icon { background: #ede9fe; color: #6d28d9; } .tone-red .f-stat-icon { background: #fee2e2; color: #b91c1c; } .tone-amber .f-stat-icon { background: #fef3c7; color: #b45309; } .tone-slate .f-stat-icon { background: #f1f5f9; color: #475569; }
 .f-table-wrap { overflow: auto; border: 1px solid var(--l-border); border-radius: 10px; max-height: 70vh; }
@@ -355,7 +355,7 @@ button:disabled, button[disabled], button.banned {
 .f-table .f-detail { max-width: 380px; color: #334155; font-size: .78rem; overflow-wrap: anywhere; word-break: break-word; }
 .f-audit-table th, .f-audit-table td { white-space: nowrap; }
 .sev-row-CRITICAL td:first-child { box-shadow: inset 3px 0 0 var(--sev-critical); } .sev-row-HIGH td:first-child { box-shadow: inset 3px 0 0 var(--sev-high); }
-.f-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 46px 20px; color: #94a3b8; text-align: center; } .f-empty p { font-size: .9rem; }
+.f-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 46px 20px; color: var(--l-muted); text-align: center; } .f-empty p { font-size: .9rem; }
 .f-feed { display: flex; flex-direction: column; gap: 2px; max-height: 480px; overflow-y: auto; }
 .f-feed-item { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 9px 8px; border-radius: 8px; cursor: pointer; font-size: .82rem; }
 .f-feed-item:hover { background: #f8fafc; } .f-feed-item.static { grid-template-columns: 1fr; cursor: default; }

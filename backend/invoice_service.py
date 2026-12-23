@@ -644,7 +644,8 @@ def render_invoice_html(inv: Dict[str, Any], payments: Optional[List[Dict[str, A
   .muted {{ color: #6b7280; font-size: 12px; }}
   .badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid #d1d5db; }}
   h3 {{ font-size: 13px; margin: 18px 0 4px; }}
-  @media print {{ body {{ margin: 0; }} .card {{ border: none; }} }}
+  @page {{ size: A4; margin: 14mm; }}
+  @media print {{ body {{ margin: 0; }} .card {{ border: none; padding: 0; max-width: none; }} .box, table {{ break-inside: avoid; }} }}
 </style>
 </head>
 <body>

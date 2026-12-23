@@ -42,6 +42,7 @@ from config import (
     PROJECT_ROOT,
     BASE_DIR,
     DATA_DIR,
+    SLOW_QUERY_THRESHOLD_MS,
     SQLITE_PATH,
     SUPABASE_KEY,
     SUPABASE_REST_URL,
@@ -49,6 +50,20 @@ from config import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _log_slow_query(backend: str, op: str, target: str, duration_ms: float) -> None:
+    if SLOW_QUERY_THRESHOLD_MS > 0 and duration_ms >= SLOW_QUERY_THRESHOLD_MS:
+        logger.warning(
+            json.dumps({
+                "event": "slow_query",
+                "backend": backend,
+                "op": op,
+                "target": str(target)[:80],
+                "duration_ms": round(duration_ms, 2),
+                "threshold_ms": SLOW_QUERY_THRESHOLD_MS,
+            })
+        )
 
 Filter = Tuple[str, str, Any]  # (column, op, value)
 Where = Union[None, Dict[str, Any], Sequence[Filter]]
@@ -688,9 +703,11 @@ class SupabaseBackend:
         if "json" in kw and kw["json"] is not None:
             kw["json"] = _strip_null_bytes(kw["json"])
         last_exc: Optional[Exception] = None
+        t0 = time.monotonic()
         for attempt in range(4):
             try:
                 resp = self.client.request(method, f"{self.base}/{path}", **kw)
+                _log_slow_query("supabase", method.upper(), path, (time.monotonic() - t0) * 1000.0)
                 if resp.status_code in (429, 503) and attempt < 3:
                     time.sleep(0.25 * (attempt + 1) ** 2 * random.uniform(0.7, 1.3))
                     continue
@@ -1995,6 +2012,14 @@ class SQLiteBackend:
             ON tenant_invoices(tenant_id, created_at DESC)
         """)
         cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created_id
+            ON tenant_invoices(tenant_id, created_at DESC, id DESC)
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_slot_created
+            ON audit_log(tenant_id, slot_id, created_at DESC, id DESC)
+        """)
+        cur.execute("""
             CREATE TRIGGER IF NOT EXISTS trg_tenant_invoices_no_delete
             BEFORE DELETE ON tenant_invoices
             BEGIN
@@ -2603,6 +2628,7 @@ class SQLiteBackend:
                 sql += f" OFFSET {int(offset)}"
         elif offset:
             sql += f" LIMIT -1 OFFSET {int(offset)}"
+        t0 = time.monotonic()
         if self._use_thread_local:
             try:
                 rows = self._get_read_conn().execute(sql, params).fetchall()
@@ -2614,20 +2640,24 @@ class SQLiteBackend:
                     rows = self.conn.execute(sql, params).fetchall()
                 except sqlite3.Error as exc:
                     raise DatabaseError(f"SQLite select error: {exc}") from exc
+        _log_slow_query("sqlite", "SELECT", table, (time.monotonic() - t0) * 1000.0)
         return [self._decode_row(r) for r in rows]
 
     def count(self, table, where=None) -> int:
         w, params = self._where_sql(where)
         sql = f"SELECT COUNT(*) FROM {_check_ident(table)}{w}"
+        t0 = time.monotonic()
         if self._use_thread_local:
             try:
                 row = self._get_read_conn().execute(sql, params).fetchone()
+                _log_slow_query("sqlite", "COUNT", table, (time.monotonic() - t0) * 1000.0)
                 return int(row[0]) if row else 0
             except sqlite3.Error as exc:
                 raise DatabaseError(f"SQLite count error: {exc}") from exc
         with self._lock:
             try:
                 row = self.conn.execute(sql, params).fetchone()
+                _log_slow_query("sqlite", "COUNT", table, (time.monotonic() - t0) * 1000.0)
                 return int(row[0]) if row else 0
             except sqlite3.Error as exc:
                 raise DatabaseError(f"SQLite count error: {exc}") from exc
@@ -2638,6 +2668,7 @@ class SQLiteBackend:
             return []
         data = _uniform(data)
         out = []
+        t0 = time.monotonic()
         with self._lock:
             cur = self.conn.cursor()
             try:
@@ -2656,6 +2687,7 @@ class SQLiteBackend:
                     if fetched is not None:
                         out.append(self._decode_row(fetched))
                 self.conn.commit()
+                _log_slow_query("sqlite", "WRITE", table, (time.monotonic() - t0) * 1000.0)
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
                 msg = str(exc)
@@ -2685,6 +2717,7 @@ class SQLiteBackend:
         sets = ",".join(f"{_check_ident(c)} = ?" for c in values.keys())
         vals = [self._encode(c, v) for c, v in values.items()]
         w, params = self._where_sql(where)
+        t0 = time.monotonic()
         with self._lock:
             try:
                 cur = self.conn.execute(
@@ -2693,6 +2726,7 @@ class SQLiteBackend:
                 )
                 rows = [self._decode_row(r) for r in cur.fetchall()]
                 self.conn.commit()
+                _log_slow_query("sqlite", "UPDATE", table, (time.monotonic() - t0) * 1000.0)
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
                 msg = str(exc)
@@ -2711,10 +2745,12 @@ class SQLiteBackend:
         if not where:
             raise ValueError("delete() requires a filter")
         w, params = self._where_sql(where)
+        t0 = time.monotonic()
         with self._lock:
             try:
                 cur = self.conn.execute(f"DELETE FROM {_check_ident(table)}{w}", params)
                 self.conn.commit()
+                _log_slow_query("sqlite", "DELETE", table, (time.monotonic() - t0) * 1000.0)
                 return cur.rowcount
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()

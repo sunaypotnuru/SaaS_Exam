@@ -79,7 +79,7 @@ function fmtTime(iso) {
   return String(iso).slice(0, 19).replace('T', ' ');
 }
 
-function PlatformLogin({ onLogin }) {
+function PlatformLogin({ onLogin, notice = '' }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -138,7 +138,7 @@ function PlatformLogin({ onLogin }) {
           <span className="ep-sa-pill-badge">Platform HQ</span>
         </div>
         <p className="f-muted">ExamProctor — Super Admin &amp; Founder Portal</p>
-        {err && <div className="f-alert"><AlertCircle size={16} /> <span>{err}</span></div>}
+        {(err || notice) && <div className="f-alert"><AlertCircle size={16} /> <span>{err || notice}</span></div>}
         <label className="f-field">
           <span>Super Admin Email</span>
           <div className="f-input-icon">
@@ -169,6 +169,7 @@ function PlatformLogin({ onLogin }) {
 
 export default function PlatformAdminApp() {
   const [user, setUser] = useState(null);
+  const [authNotice, setAuthNotice] = useState('');
   const [booting, setBooting] = useState(() => Boolean(tokens.faculty()));
   const [page, setPage] = useState('overview');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -238,6 +239,16 @@ export default function PlatformAdminApp() {
 
   useEffect(() => {
     document.title = 'ExamProctor — Super Admin Console';
+  }, []);
+
+  useEffect(() => {
+    const onUnauth = (ev) => {
+      tokens.setFaculty(null);
+      setUser(null);
+      setAuthNotice(ev?.detail ? String(ev.detail) : 'Session expired due to inactivity. Please sign in again.');
+    };
+    window.addEventListener('uai:faculty-unauthorized', onUnauth);
+    return () => window.removeEventListener('uai:faculty-unauthorized', onUnauth);
   }, []);
 
   const flash = useCallback((text, type = 'ok') => {
@@ -419,7 +430,7 @@ export default function PlatformAdminApp() {
     return <div className="f-center"><div className="spinner" /></div>;
   }
   if (!user) {
-    return <PlatformLogin onLogin={(u) => setUser(u)} />;
+    return <PlatformLogin notice={authNotice} onLogin={(u) => { setAuthNotice(''); setUser(u); }} />;
   }
 
   const navGo = (k) => { setPage(k); setMobileOpen(false); };
@@ -1267,25 +1278,35 @@ export default function PlatformAdminApp() {
                         className="f-btn sm f-btn-primary"
                         disabled={bankSaving}
                         onClick={async () => {
+                          const ifscClean = (bankForm.ifsc || '').trim().toUpperCase();
+                          if (ifscClean && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscClean)) {
+                            flash('Invalid IFSC format (expected 11 chars, e.g. HDFC0001234).', 'err');
+                            return;
+                          }
                           setBankSaving(true);
                           try {
-                            const r = await platformApi.updateBankDetails(bankForm);
+                            const r = await platformApi.updateBankDetails({ ...bankForm, ifsc: ifscClean });
                             if (r?.bank_details) setBankForm((prev) => ({ ...prev, ...r.bank_details }));
                             flash('Supplier bank details saved.');
                           } catch (ex) { flash(ex.message, 'err'); } finally { setBankSaving(false); }
                         }}
                       >
-                        Save Bank Details
+                        {bankSaving ? 'Saving...' : 'Save Bank Details'}
                       </button>
                     </div>
+                    {(!bankForm.account_no || !bankForm.ifsc) && (
+                      <div style={{ margin: '10px 14px 0', padding: '8px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', fontSize: '0.82rem', color: '#92400e' }}>
+                        Configure supplier bank details below so issued invoices display NEFT/RTGS/IMPS transfer instructions.
+                      </div>
+                    )}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, padding: 14 }}>
-                      <input className="f-input sm" placeholder="Account Name" value={bankForm.account_name} onChange={(e) => setBankForm((p) => ({ ...p, account_name: e.target.value }))} />
-                      <input className="f-input sm" placeholder="Bank Name" value={bankForm.bank_name} onChange={(e) => setBankForm((p) => ({ ...p, bank_name: e.target.value }))} />
-                      <input className="f-input sm" placeholder="Account Number" value={bankForm.account_no} onChange={(e) => setBankForm((p) => ({ ...p, account_no: e.target.value }))} />
-                      <input className="f-input sm" placeholder="IFSC (e.g. HDFC0001234)" value={bankForm.ifsc} onChange={(e) => setBankForm((p) => ({ ...p, ifsc: e.target.value.toUpperCase() }))} />
-                      <input className="f-input sm" placeholder="Branch" value={bankForm.branch} onChange={(e) => setBankForm((p) => ({ ...p, branch: e.target.value }))} />
-                      <input className="f-input sm" placeholder="UPI ID (optional)" value={bankForm.upi} onChange={(e) => setBankForm((p) => ({ ...p, upi: e.target.value }))} />
-                      <input className="f-input sm" placeholder="Authorized Signatory" value={bankForm.authorized_signatory} onChange={(e) => setBankForm((p) => ({ ...p, authorized_signatory: e.target.value }))} />
+                      <input className="f-input sm" aria-label="Account Name" placeholder="Account Name" value={bankForm.account_name} onChange={(e) => setBankForm((p) => ({ ...p, account_name: e.target.value }))} />
+                      <input className="f-input sm" aria-label="Bank Name" placeholder="Bank Name" value={bankForm.bank_name} onChange={(e) => setBankForm((p) => ({ ...p, bank_name: e.target.value }))} />
+                      <input className="f-input sm" aria-label="Account Number" placeholder="Account Number" value={bankForm.account_no} onChange={(e) => setBankForm((p) => ({ ...p, account_no: e.target.value }))} />
+                      <input className="f-input sm" aria-label="IFSC Code" placeholder="IFSC (e.g. HDFC0001234)" value={bankForm.ifsc} onChange={(e) => setBankForm((p) => ({ ...p, ifsc: e.target.value.toUpperCase() }))} />
+                      <input className="f-input sm" aria-label="Bank Branch" placeholder="Branch" value={bankForm.branch} onChange={(e) => setBankForm((p) => ({ ...p, branch: e.target.value }))} />
+                      <input className="f-input sm" aria-label="UPI ID" placeholder="UPI ID (optional)" value={bankForm.upi} onChange={(e) => setBankForm((p) => ({ ...p, upi: e.target.value }))} />
+                      <input className="f-input sm" aria-label="Authorized Signatory" placeholder="Authorized Signatory" value={bankForm.authorized_signatory} onChange={(e) => setBankForm((p) => ({ ...p, authorized_signatory: e.target.value }))} />
                       <select className="f-input sm" aria-label="Default SAC Code" value={bankForm.sac_code} onChange={(e) => setBankForm((p) => ({ ...p, sac_code: e.target.value }))}>
                         <option value="998315">SAC 998315 (SaaS)</option>
                         <option value="998314">SAC 998314 (IT Dev)</option>

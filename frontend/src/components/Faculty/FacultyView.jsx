@@ -447,10 +447,10 @@ export default function FacultyView() {
   }, []);
 
   useEffect(() => {
-    const on = () => {
+    const on = (ev) => {
       tokens.setFaculty(null);
       setUser(null);
-      setBootError('');
+      setBootError(ev?.detail ? String(ev.detail) : '');
       window.location.hash = '';
     };
     window.addEventListener('uai:faculty-unauthorized', on);

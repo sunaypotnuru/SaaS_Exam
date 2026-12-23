@@ -246,9 +246,9 @@ class EventHub:
         eff_tid = str(tenant_id or data.get("tenant_id") or "").strip()
         if not eff_tid:
             try:
-                from exam_service import _REQ_TENANT_CTX
+                from tenant_context import _REQ_TENANT_ID
 
-                eff_tid = str(_REQ_TENANT_CTX.get("") or "").strip()
+                eff_tid = str(_REQ_TENANT_ID.get("") or "").strip()
             except Exception:
                 pass
         msg = {**data, "event": event, "slot_id": slot_id, "tenant_id": eff_tid, "at": utcnow()}

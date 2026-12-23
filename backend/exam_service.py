@@ -62,7 +62,6 @@ from polyglot_sandbox import LANGUAGES, detect_language, safe_rel_path
 from security import agent_key, hash_password, hmac_hex, needs_rehash, verify_password
 from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
 from tenant_context import (
-    _REQ_TENANT_ID as _REQ_TENANT_CTX,
     check_concurrent_candidate_quota,
     check_entitlement,
     check_seat_quota_available,
@@ -9267,10 +9266,7 @@ th{{background:#f1f5f9;}}
         self, slot_id: str, roll: str, force: bool = False
     ) -> Dict[str, Any]:
         import asyncio as _aio
-        import base64
-        import io
         import os
-        import zipfile
 
         clean_roll = (roll or "").strip().upper()
         cur_loop = _aio.get_running_loop()

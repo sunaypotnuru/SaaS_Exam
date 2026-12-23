@@ -1,16 +1,25 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldCheck, LogOut, Bell, X, ShieldAlert } from 'lucide-react';
-import StudentPortalDashboard from './StudentPortalDashboard';
-import PreExamBriefing from './PreExamBriefing';
-import StudentView from './StudentView';
-import StudentMCQView from './StudentMCQView';
 import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
+import { lazyRetry } from '../../utils/lazyRetry';
 import { studentApi, tokens, syncDesktopChrome, detectPlatform, detectBrowser, deviceFingerprint, detectVirtualMachine } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
+
+const StudentPortalDashboard = lazyRetry(() => import('./StudentPortalDashboard'));
+const PreExamBriefing = lazyRetry(() => import('./PreExamBriefing'));
+const StudentView = lazyRetry(() => import('./StudentView'));
+const StudentMCQView = lazyRetry(() => import('./StudentMCQView'));
+
+const _STU_LAZY_FALLBACK = (
+  <div className="stu-center" style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+    <div className="spinner" style={{ width: 28, height: 28 }} />
+    <div style={{ fontSize: '0.86rem', color: '#64748b', fontWeight: 600 }}>Loading exam workspace...</div>
+  </div>
+);
 
 /**
  * Student kiosk state machine: login → briefing → exam IDE → sealed.
@@ -1156,7 +1165,9 @@ export default function StudentApp() {
   if (!state) {
     return (
       <ErrorBoundary>
-        <StudentPortalDashboard />
+        <Suspense fallback={_STU_LAZY_FALLBACK}>
+          <StudentPortalDashboard />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -1164,7 +1175,9 @@ export default function StudentApp() {
   if (state.status === 'REGISTERED') {
     return (
       <ErrorBoundary>
-        <PreExamBriefing state={state} agentOnline={agentOnline} agentSanitized={agentSanitized} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />
+        <Suspense fallback={_STU_LAZY_FALLBACK}>
+          <PreExamBriefing state={state} agentOnline={agentOnline} agentSanitized={agentSanitized} connected={connected} onStarted={(st) => setState(withAnchor(st))} onLogout={logout} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -1398,31 +1411,33 @@ export default function StudentApp() {
           paused={!!state?.is_paused || !!state?.is_locked}
         />
       )}
-      {isMCQ ? (
-        <StudentMCQView
-          state={state}
-          setState={setState}
-          connected={connected}
-          agentOnline={agentOnline}
-          messages={messages}
-          setMessages={setMessages}
-          anomalyHistory={mergedAnomalyHistory}
-          onRefreshAnomalies={refreshAnomalies}
-          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
-        />
-      ) : (
-        <StudentView
-          state={state}
-          setState={setState}
-          connected={connected}
-          agentOnline={agentOnline}
-          messages={messages}
-          setMessages={setMessages}
-          anomalyHistory={mergedAnomalyHistory}
-          onRefreshAnomalies={refreshAnomalies}
-          onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
-        />
-      )}
+      <Suspense fallback={_STU_LAZY_FALLBACK}>
+        {isMCQ ? (
+          <StudentMCQView
+            state={state}
+            setState={setState}
+            connected={connected}
+            agentOnline={agentOnline}
+            messages={messages}
+            setMessages={setMessages}
+            anomalyHistory={mergedAnomalyHistory}
+            onRefreshAnomalies={refreshAnomalies}
+            onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
+          />
+        ) : (
+          <StudentView
+            state={state}
+            setState={setState}
+            connected={connected}
+            agentOnline={agentOnline}
+            messages={messages}
+            setMessages={setMessages}
+            anomalyHistory={mergedAnomalyHistory}
+            onRefreshAnomalies={refreshAnomalies}
+            onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
+          />
+        )}
+      </Suspense>
     </>
   );
 }

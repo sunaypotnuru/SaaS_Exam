@@ -35,7 +35,7 @@
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #64748b;
+  color: #94a3b8;
   padding: 12px 12px 4px;
 }
 
@@ -163,7 +163,7 @@
   font-weight: 500;
 }
 .csel-chev {
-  color: #64748b;
+  color: #475569;
   flex-shrink: 0;
   transition: transform 0.16s ease;
 }
@@ -270,7 +270,7 @@
   gap: 7px;
   padding: 8px 10px;
   border-bottom: 1px solid #eef2f7;
-  color: #64748b;
+  color: #475569;
   background: #f8fafc;
 }
 .csel-search input {
@@ -337,7 +337,7 @@
 .csel-opt-sub {
   font-size: 0.71rem;
   font-weight: 500;
-  color: #64748b;
+  color: #475569;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -383,7 +383,7 @@
   border-radius: 9px;
   border: 1px solid #e2e8f0;
   background: #ffffff;
-  color: #64748b;
+  color: #475569;
   font-size: 0.79rem;
   font-weight: 700;
   cursor: pointer;
@@ -440,7 +440,7 @@
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #64748b;
+  color: #475569;
 }
 
 .ep-wiz-brand-grid {
@@ -671,7 +671,7 @@
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #64748b;
+  color: #475569;
   margin-bottom: 8px;
 }
 .ep-mod-row {

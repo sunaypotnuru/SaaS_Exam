@@ -104,7 +104,7 @@ def test_platform_api_gst_400_default_storage_quota_and_invoice_headers(client: 
 
     r_pr = client.get(f"/api/platform/invoices/{inv_id}/print", headers=ph)
     assert r_pr.status_code == 200
-    assert r_pr.headers.get("cache-control") == "no-store"
+    assert "no-store" in r_pr.headers.get("cache-control", "") and "private" in r_pr.headers.get("cache-control", "")
 
     # 404 on unknown tenant / invoice
     assert client.get("/api/platform/tenants/no-such-tid", headers=ph).status_code == 404

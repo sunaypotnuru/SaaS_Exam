@@ -3,9 +3,9 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, sans-serif;
   /* clean daylight (default white theme) */
   --d-bg: #f8fafc; --d-panel: #ffffff; --d-panel-2: #f1f5f9; --d-border: #e2e8f0; --d-text: #0f172a;
-  --d-muted: #64748b; --d-accent: #0284c7;
+  --d-muted: #475569; --d-accent: #0284c7;
   /* light (faculty / student light theme) */
-  --l-bg: #f4f6fb; --l-card: #ffffff; --l-border: #e2e8f0; --l-text: #0f172a; --l-muted: #64748b;
+  --l-bg: #f4f6fb; --l-card: #ffffff; --l-border: #e2e8f0; --l-text: #0f172a; --l-muted: #475569;
   --primary: #2563eb; --primary-600: #1d4ed8; --success: #059669; --danger: #dc2626; --warning: #d97706; --info: #0284c7;
   --sev-critical: #b91c1c; --sev-high: #ea580c; --sev-medium: #d97706; --sev-low: #0284c7; --sev-info: #64748b;
 }
@@ -16,13 +16,13 @@ body.theme-light {
   --d-panel-2: #f1f5f9;
   --d-border: #e2e8f0;
   --d-text: #0f172a;
-  --d-muted: #64748b;
+  --d-muted: #475569;
   --d-accent: #0284c7;
   --l-bg: #f4f6fb;
   --l-card: #ffffff;
   --l-border: #e2e8f0;
   --l-text: #0f172a;
-  --l-muted: #64748b;
+  --l-muted: #475569;
 }
 
 body.theme-dark {
@@ -169,3 +169,28 @@ body.theme-contrast .error-lens-msg-error { color: #ff8080 !important; font-weig
 body.theme-contrast .error-lens-msg-warning,
 body.theme-contrast .error-lens-msg-warn { color: #fde047 !important; font-weight: 600; }
 body.theme-contrast .error-lens-msg-info { color: #7dd3fc !important; font-weight: 600; }
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .f-modal, .f-drawer { max-width: 100vw !important; width: 100% !important; }
+  .f-card-head { flex-wrap: wrap; gap: 8px; }
+}

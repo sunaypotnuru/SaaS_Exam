@@ -902,8 +902,8 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert "favicon.svg" not in branding_ctx
     for idx_file in (root / "frontend" / "index.html", root / "frontend" / "dist" / "index.html"):
         if idx_file.exists():
-            assert "/favicon.svg" not in idx_file.read_text(encoding="utf-8")
-    assert not (root / "frontend" / "public" / "favicon.svg").exists()
+            assert "/favicon.svg" in idx_file.read_text(encoding="utf-8")
+    assert (root / "frontend" / "public" / "favicon.svg").exists()
 
     # 9. Slot audio_proctoring toggle in SlotFormModal, SlotDetailPage, StudentApp
     slot_modal = (root / "frontend" / "src" / "components" / "Faculty" / "SlotFormModal.jsx").read_text(encoding="utf-8")

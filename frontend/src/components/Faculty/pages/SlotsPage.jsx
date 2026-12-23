@@ -138,7 +138,7 @@ export default function SlotsPage({ go, user }) {
           {FILTERS.map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l} <i>{counts[k]}</i></button>)}
         </div>
         <div className="f-toolbar-right">
-          <select value={year} onChange={(e) => setYear(e.target.value)}><option value="ALL">All years</option>{years.map((y) => <option key={y}>{y}</option>)}</select>
+          <select aria-label="Filter by academic year" value={year} onChange={(e) => setYear(e.target.value)}><option value="ALL">All years</option>{years.map((y) => <option key={y}>{y}</option>)}</select>
           <div className="f-search"><Search size={15} /><input placeholder="Search subject, faculty, lab ID…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         </div>
       </div>

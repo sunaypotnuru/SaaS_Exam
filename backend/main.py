@@ -59,7 +59,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -68,7 +68,6 @@ import polyglot_sandbox as sandbox
 from config import (
     AGENT_TIMEOUT_SECONDS,
     ALLOWED_BASE_DOMAINS,
-    BASE_DIR,
     CLIENT_AGENT_DIR,
     CORS_ORIGINS,
     DATA_DIR,
@@ -76,6 +75,7 @@ from config import (
     FACULTY_IDLE_TIMEOUT_MINUTES,
     FACULTY_TOKEN_HOURS,
     HEARTBEAT_TIMEOUT_SECONDS,
+    LOG_ACCESS_LEVEL,
     LOG_FORMAT,
     MAX_CSV_ROWS_PER_UPLOAD,
     MAX_CSV_UPLOAD_BYTES,
@@ -121,14 +121,12 @@ from events import hub
 from evidence_packager import verify_and_unpack
 from exam_service import (
     EVENT_RULES,
-    YEARS,
     ServiceError,
     directory_where,
     get_academic_years,
     set_academic_years,
     get_departments,
     set_departments,
-    DEFAULT_DEPARTMENTS,
     service,
     set_codes,
     validate_profile_pic_b64,
@@ -367,13 +365,14 @@ async def request_timing_middleware(request: Request, call_next):
 
     # Resolve Host -> platform plane (`admin.<base>`) or tenant (`<slug>.<base>`)
     is_health_path = path in ("/api/health", "/api/health/live", "/api/health/ready")
+    is_crawler_static = path in ("/robots.txt", "/favicon.svg", "/favicon.ico")
     is_static_path = (
         not path.startswith("/api/")
         and not path.startswith("/ws/")
     )
     host_header = request.headers.get("host", "")
     mode, tenant_row, host_err = resolve_host(host_header)
-    if mode == "not_found" and not is_health_path:
+    if mode == "not_found" and not is_health_path and not is_crawler_static:
         _REQ_IP_CTX.reset(_ip_tok)
         _REQ_MAC_CTX.reset(_mac_tok)
         _REQ_ID_CTX.reset(_rid_tok)
@@ -428,10 +427,22 @@ async def request_timing_middleware(request: Request, call_next):
         duration_ms = round(duration * 1000.0, 2)
         record_http_metric(response.status_code, duration_ms)
 
+        _req_slot_id = (
+            getattr(request.state, "slot_id", None)
+            or request.path_params.get("slot_id")
+            or request.query_params.get("slot_id")
+            or None
+        )
+        if not _req_slot_id:
+            _m_slot = re.search(r"/slots/([^/]+)", path)
+            if _m_slot:
+                _req_slot_id = _m_slot.group(1)
+
         if LOG_FORMAT == "json":
+            _base_lvl = "ERROR" if response.status_code >= 500 else ("WARNING" if (duration > 5.0 or response.status_code >= 400) else ("DEBUG" if is_health_path else LOG_ACCESS_LEVEL))
             _log_payload = {
                 "ts": utcnow(),
-                "level": "ERROR" if response.status_code >= 500 else ("WARNING" if (duration > 5.0 or response.status_code >= 400) else "INFO"),
+                "level": _base_lvl,
                 "event": "http_request",
                 "request_id": request_id,
                 "method": method,
@@ -439,6 +450,7 @@ async def request_timing_middleware(request: Request, call_next):
                 "status_code": response.status_code,
                 "duration_ms": duration_ms,
                 "tenant_id": res_tid or None,
+                "slot_id": _req_slot_id,
                 "is_platform": res_is_platform,
                 "actor_role": getattr(request.state, "actor_role", None),
             }
@@ -446,8 +458,14 @@ async def request_timing_middleware(request: Request, call_next):
                 logger.error(json.dumps(_log_payload))
             elif duration > 5.0 or response.status_code >= 400:
                 logger.warning(json.dumps(_log_payload))
-            else:
+            elif is_health_path:
                 logger.debug(json.dumps(_log_payload))
+            elif LOG_ACCESS_LEVEL == "DEBUG":
+                logger.debug(json.dumps(_log_payload))
+            elif LOG_ACCESS_LEVEL == "WARNING":
+                logger.warning(json.dumps(_log_payload))
+            else:
+                logger.info(json.dumps(_log_payload))
         elif duration > 5.0:
             logger.warning(
                 f"[REQ {request_id}] SLOW: {method} {path} - {response.status_code} in {duration:.3f}s"
@@ -469,8 +487,8 @@ async def request_timing_middleware(request: Request, call_next):
                 f"[REQ {request_id}] SUCCESS: {method} {path} - {response.status_code} in {duration:.3f}s"
             )
 
-        # Add timing header for debugging
         response.headers["X-Request-Time"] = f"{duration:.3f}s"
+        response.headers["X-Process-Time-Ms"] = f"{duration_ms:.2f}"
         response.headers["X-Request-ID"] = request_id
 
         return response
@@ -518,23 +536,42 @@ def _sanitize_log_message(msg: Any) -> str:
     if msg is None:
         return ""
     text = str(msg)
-    # Redact key-value secrets (e.g. password=..., secret: ..., token = ...)
     text = re.sub(
-        r'(?i)(password|secret|key|token|bearer|service_role|auth|hash)["\']?\s*[:=]\s*["\']?[^\s,"\'\}]+',
+        r'(?i)(password|secret|key|token|bearer|service_role|auth|hash|utr_reference|utr|account_no|account_number|ifsc|upi)["\']?\s*[:=]\s*["\']?[^\s,"\'\}]+',
         r"\1=***REDACTED***",
         text,
     )
-    # Redact JWT tokens
+    text = re.sub(
+        r"\$argon2[a-z0-9]+\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+",
+        "***ARGON2_REDACTED***",
+        text,
+    )
     text = re.sub(
         r"eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]+",
         "***JWT_REDACTED***",
         text,
     )
-    # Redact email addresses if present
     text = re.sub(
         r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", "***EMAIL_REDACTED***", text
     )
     return text
+
+
+def _log_ws_event(event: str, channel: str, slot_id: Optional[str] = None, role: Optional[str] = None, code: Optional[int] = None) -> None:
+    if LOG_FORMAT == "json":
+        logger.info(
+            json.dumps({
+                "ts": utcnow(),
+                "level": "INFO",
+                "event": event,
+                "channel": channel,
+                "slot_id": slot_id or None,
+                "actor_role": role or None,
+                "code": code,
+            })
+        )
+    else:
+        logger.debug(f"[WS {channel}] {event} slot={slot_id or '-'} role={role or '-'} code={code or '-'}")
 
 
 @app.exception_handler(ServiceError)
@@ -613,11 +650,29 @@ async def security_headers(request: Request, call_next):
         else "DENY"
     )
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     response.headers["Permissions-Policy"] = (
         "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
     )
-    if request.url.path.startswith("/api"):
-        response.headers["Cache-Control"] = "no-store"
+    req_path = request.url.path
+    if req_path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif req_path == "/robots.txt":
+        response.headers["Cache-Control"] = "no-cache"
+    elif req_path.startswith("/api"):
+        if "Cache-Control" not in response.headers or "no-store" in (response.headers.get("Cache-Control") or ""):
+            response.headers["Cache-Control"] = "no-store, private"
+        existing_vary = [v.strip() for v in (response.headers.get("Vary") or "").split(",") if v.strip()]
+        for hv in ("Host", "Authorization"):
+            if hv.lower() not in {x.lower() for x in existing_vary}:
+                existing_vary.append(hv)
+        response.headers["Vary"] = ", ".join(existing_vary)
+    elif not req_path.startswith("/vendor/"):
+        existing_vary = [v.strip() for v in (response.headers.get("Vary") or "").split(",") if v.strip()]
+        for hv in ("Host", "Authorization"):
+            if hv.lower() not in {x.lower() for x in existing_vary}:
+                existing_vary.append(hv)
+        response.headers["Vary"] = ", ".join(existing_vary)
     from config import FORCE_HTTPS
 
     if FORCE_HTTPS or request.url.scheme == "https":
@@ -911,12 +966,16 @@ def _invalidate_faculty_cache(email: str, tenant_id: Optional[str] = None) -> No
             for k in set(keys):
                 _faculty_cache.pop(k, None)
                 _faculty_avatar_cache.pop(k, None)
+                if len(_faculty_cache_gen) > 5000:
+                    _faculty_cache_gen.clear()
                 _faculty_cache_gen[k] = _faculty_cache_gen.get(k, 0) + 1
         return
     with _faculty_cache_lock:
         for k in keys:
             _faculty_cache.pop(k, None)
             _faculty_avatar_cache.pop(k, None)
+            if len(_faculty_cache_gen) > 5000:
+                _faculty_cache_gen.clear()
             _faculty_cache_gen[k] = _faculty_cache_gen.get(k, 0) + 1
 
 
@@ -1284,7 +1343,11 @@ def kiosk_auth(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 # =============================================================================
 # Models
 # =============================================================================
-class StudentLogin(BaseModel):
+class _StrictReqModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class StudentLogin(_StrictReqModel):
     exam_lab_id: str
     entry_password: str
     roll_number: str
@@ -1293,91 +1356,91 @@ class StudentLogin(BaseModel):
     vm_hint: Optional[str] = ""
 
 
-class StudentStartReq(BaseModel):
+class StudentStartReq(_StrictReqModel):
     vm_hint: Optional[str] = ""
 
 
-class UnlockVerifyReq(BaseModel):
+class UnlockVerifyReq(_StrictReqModel):
     uuid: str
     email: str
     password: str
 
 
-class FileItem(BaseModel):
+class FileItem(_StrictReqModel):
     file_path: str
     file_content: str = ""
     is_directory: bool = False
 
 
-class SaveFiles(BaseModel):
+class SaveFiles(_StrictReqModel):
     files: List[FileItem]
     keystrokes: int = 0
 
 
-class PathReq(BaseModel):
+class PathReq(_StrictReqModel):
     file_path: str
 
 
-class RenameReq(BaseModel):
+class RenameReq(_StrictReqModel):
     old_path: str
     new_path: str
 
 
-class RunReq(BaseModel):
+class RunReq(_StrictReqModel):
     entry_file: str
     stdin: str = ""
     files: Optional[List[FileItem]] = None
 
 
-class TestRunReq(BaseModel):
+class TestRunReq(_StrictReqModel):
     test_id: Optional[str] = None
     files: Optional[List[FileItem]] = None
 
 
-class TelemetryReq(BaseModel):
+class TelemetryReq(_StrictReqModel):
     event_type: str
     details: Any = Field(default_factory=dict)
 
 
-class AssistantReq(BaseModel):
+class AssistantReq(_StrictReqModel):
     password: str
     action: str = "PAUSE"
 
 
-class SubmitReq(BaseModel):
+class SubmitReq(_StrictReqModel):
     password: str
     files: Optional[List[FileItem]] = None
 
 
-class StudentUnlockReq(BaseModel):
+class StudentUnlockReq(_StrictReqModel):
     password: str
 
 
-class MCQResponseReq(BaseModel):
+class MCQResponseReq(_StrictReqModel):
     question_id: str
     selected_option: Optional[Union[str, List[str]]] = None
     selected_options: Optional[List[str]] = None
     marked_review: Optional[bool] = None
 
 
-class MCQSubmitReq(BaseModel):
+class MCQSubmitReq(_StrictReqModel):
     password: Optional[str] = ""
 
 
-class AcademicYearsReq(BaseModel):
+class AcademicYearsReq(_StrictReqModel):
     years: List[str]
 
 
-class DepartmentsReq(BaseModel):
+class DepartmentsReq(_StrictReqModel):
     departments: List[str]
 
 
-class FacultyLogin(BaseModel):
+class FacultyLogin(_StrictReqModel):
     email: str
     password: str
 
 
-class PasswordChange(BaseModel):
+class PasswordChange(_StrictReqModel):
     current_password: str
     new_password: str
 
@@ -1423,7 +1486,7 @@ class SlotIn(BaseModel):
     negative_factor: Optional[float] = 0.25
 
 
-class CloneReq(BaseModel):
+class CloneReq(_StrictReqModel):
     exam_lab_id: str
     entry_password: Optional[str] = None
 
@@ -1441,15 +1504,15 @@ class EnrollReq(BaseModel):
     roll_numbers: Optional[List[str]] = None
 
 
-class SetReq(BaseModel):
+class SetReq(_StrictReqModel):
     assigned_set: str
 
 
-class ReasonReq(BaseModel):
+class ReasonReq(_StrictReqModel):
     reason: Optional[str] = ""
 
 
-class MinutesReq(BaseModel):
+class MinutesReq(_StrictReqModel):
     minutes: int
 
 
@@ -1458,7 +1521,7 @@ class MessageReq(BaseModel):
     announce_audio: bool = False
 
 
-class ShuffleReq(BaseModel):
+class ShuffleReq(_StrictReqModel):
     mode: str = "random"
 
 
@@ -1480,23 +1543,23 @@ class MarksReq(BaseModel):
     faculty_remarks: Optional[str] = ""
 
 
-class PublishResultsReq(BaseModel):
+class PublishResultsReq(_StrictReqModel):
     published: Optional[bool] = True
     mode: Optional[str] = None
 
 
-class PublishTranscriptReq(BaseModel):
+class PublishTranscriptReq(_StrictReqModel):
     published: bool = True
 
 
-class SubjectIn(BaseModel):
+class SubjectIn(_StrictReqModel):
     id: Optional[str] = None
     subject_code: str
     subject_name: str
     department: str = "Computer Science & AI"
 
 
-class StudentIn(BaseModel):
+class StudentIn(_StrictReqModel):
     roll_number: str
     full_name: str
     year: str
@@ -1507,15 +1570,15 @@ class StudentIn(BaseModel):
     profile_pic_b64: Optional[str] = None
 
 
-class BulkStudents(BaseModel):
+class BulkStudents(_StrictReqModel):
     students: List[Dict[str, Any]]
 
 
-class ResetPw(BaseModel):
+class ResetPw(_StrictReqModel):
     password: str
 
 
-class FacultyUserIn(BaseModel):
+class FacultyUserIn(_StrictReqModel):
     email: str
     password: str
     full_name: str
@@ -1525,7 +1588,7 @@ class FacultyUserIn(BaseModel):
     can_publish_transcripts: Optional[bool] = False
 
 
-class FacultyUserUpdate(BaseModel):
+class FacultyUserUpdate(_StrictReqModel):
     full_name: Optional[str] = None
     role: Optional[str] = None
     designation: Optional[str] = None
@@ -1534,22 +1597,22 @@ class FacultyUserUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
-class UserActive(BaseModel):
+class UserActive(_StrictReqModel):
     is_active: bool
 
 
-class WarningIn(BaseModel):
+class WarningIn(_StrictReqModel):
     message: str
     announce_audio: bool = False
 
 
-class IncidentIn(BaseModel):
+class IncidentIn(_StrictReqModel):
     remarks: str
     severity: Optional[str] = "HIGH"
     category: Optional[str] = "UNAUTHORIZED_MATERIALS"
 
 
-class BrandingReq(BaseModel):
+class BrandingReq(_StrictReqModel):
     display_name: Optional[str] = None
     institution_name: Optional[str] = None
     portal_title: Optional[str] = None
@@ -1577,31 +1640,31 @@ class AgentBeat(BaseModel):
     events: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class PortalLoginReq(BaseModel):
+class PortalLoginReq(_StrictReqModel):
     identifier: str
     password: str
 
 
-class PortalLaunchReq(BaseModel):
+class PortalLaunchReq(_StrictReqModel):
     slot_id: str
     entry_password: str
 
 
-class PortalChangePasswordReq(BaseModel):
+class PortalChangePasswordReq(_StrictReqModel):
     current_password: str
     new_password: str
 
 
-class PortalProfileUpdateReq(BaseModel):
+class PortalProfileUpdateReq(_StrictReqModel):
     profile_pic_b64: str = ""
 
 
-class ExchangeTicketReq(BaseModel):
+class ExchangeTicketReq(_StrictReqModel):
     ticket: str
     vm_hint: Optional[str] = ""
 
 
-class BootstrapLoginReq(BaseModel):
+class BootstrapLoginReq(_StrictReqModel):
     bootstrap_token: str
     fingerprint: Optional[str] = ""
     vm_hint: Optional[str] = ""
@@ -2012,19 +2075,44 @@ def student_state(ctx: StudentCtx = Depends(student_auth)):
     return _student_payload(fresh_slot, fresh_cand)
 
 
+def _paginate_list(
+    items: List[Any],
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    max_limit: int = 500,
+    default_limit: Optional[int] = None,
+) -> List[Any]:
+    total = len(items)
+    response.headers["X-Total-Count"] = str(total)
+    safe_off = max(0, int(offset or 0))
+    eff_lim = int(default_limit if default_limit is not None else max_limit) if limit is None else int(limit)
+    eff_lim = max(1, min(eff_lim, max_limit))
+    return items[safe_off : safe_off + eff_lim]
+
+
 @app.get("/api/student/anomalies")
-def student_anomalies(limit: int = 100, ctx: StudentCtx = Depends(student_auth)):
+def student_anomalies(
+    response: Response,
+    limit: int = 100,
+    offset: int = 0,
+    ctx: StudentCtx = Depends(student_auth),
+):
     fresh_slot = service.get_slot(ctx.slot["id"], use_cache=True) or ctx.slot
     fresh_cand = (
         service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True)
         or ctx.cand
     )
+    safe_lim = max(1, min(int(limit or 100), 500))
+    safe_off = max(0, int(offset or 0))
+    rows = service.get_student_anomalies(
+        fresh_slot["id"], fresh_cand["roll_number"], limit=safe_lim + safe_off
+    )
+    rows.sort(key=lambda r: (str(r.get("timestamp") or ""), str(r.get("id") or "")), reverse=True)
     return {
         "violation_points": int(fresh_cand.get("violation_points") or 0),
         "max_violations": int(fresh_slot.get("max_violations") or 10),
-        "anomalies": service.get_student_anomalies(
-            fresh_slot["id"], fresh_cand["roll_number"], limit=limit
-        ),
+        "anomalies": _paginate_list(rows, response, limit=safe_lim, offset=safe_off, max_limit=500),
     }
 
 
@@ -2909,8 +2997,15 @@ def student_mcq_submit(
 
 
 @app.get("/api/student/messages")
-def student_messages(ctx: StudentCtx = Depends(student_auth)):
-    return {"messages": service.messages_for(ctx.slot["id"], ctx.cand["roll_number"])}
+def student_messages(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    ctx: StudentCtx = Depends(student_auth),
+):
+    msgs = list(service.messages_for(ctx.slot["id"], ctx.cand["roll_number"]))
+    msgs.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+    return {"messages": _paginate_list(msgs, response, limit=limit, offset=offset, max_limit=200)}
 
 
 @app.get("/api/student/sql-info")
@@ -3763,6 +3858,8 @@ def _installer_sha256(fp: Path) -> Tuple[int, str]:
             h.update(chunk)
     digest = h.hexdigest().lower()
     with _INSTALLER_SHA_LOCK:
+        if len(_INSTALLER_SHA_CACHE) >= 64:
+            _INSTALLER_SHA_CACHE.pop(next(iter(_INSTALLER_SHA_CACHE)), None)
         _INSTALLER_SHA_CACHE[key] = (st.st_mtime_ns, st.st_size, digest)
     return st.st_size, digest
 
@@ -5840,20 +5937,37 @@ def faculty_billing(semester_code: Optional[str] = None, user=Depends(super_admi
 
 
 @app.get("/api/faculty/billing/ledger")
-def faculty_billing_ledger(semester_code: Optional[str] = None, user=Depends(super_admin)):
+def faculty_billing_ledger(
+    response: Response,
+    semester_code: Optional[str] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(super_admin),
+):
     eff_tid = effective_tenant_id()
     if not eff_tid:
         raise HTTPException(400, "No active institution selected.")
-    return compute_billing_summary(eff_tid, semester_code=semester_code)
+    summary = compute_billing_summary(eff_tid, semester_code=semester_code)
+    entries = list(summary.get("entries") or [])
+    entries.sort(key=lambda r: (str(r.get("billable_at") or ""), str(r.get("id") or "")), reverse=True)
+    summary["entries"] = _paginate_list(entries, response, limit=limit, offset=offset, max_limit=1000)
+    return summary
 
 
 @app.get("/api/faculty/billing/invoices")
-def faculty_billing_invoices(user=Depends(super_admin)):
+def faculty_billing_invoices(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(super_admin),
+):
     eff_tid = effective_tenant_id()
     if not eff_tid:
         raise HTTPException(400, "No active institution selected.")
     from invoice_service import list_tenant_invoices
-    return {"invoices": list_tenant_invoices(eff_tid)}
+    invs = list_tenant_invoices(eff_tid)
+    invs.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+    return {"invoices": _paginate_list(invs, response, limit=limit, offset=offset, max_limit=500)}
 
 
 @app.get("/api/faculty/billing/invoices/{invoice_id}/print")
@@ -5990,8 +6104,15 @@ def _slot_detail(slot_id: str, include_papers: bool = True) -> Dict[str, Any]:
 
 
 @app.get("/api/faculty/slots")
-def list_slots(user=Depends(faculty_auth)):
-    return {"slots": service.list_slots(user=user)}
+def list_slots(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(faculty_auth),
+):
+    slots = list(service.list_slots(user=user))
+    slots.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+    return {"slots": _paginate_list(slots, response, limit=limit, offset=offset, max_limit=500)}
 
 
 @app.post("/api/faculty/slots")
@@ -6125,13 +6246,20 @@ def delete_slot(slot_id: str, user=Depends(faculty_editor)):
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates")
-def slot_candidates(slot_id: str, sort: str = "roll", user=Depends(faculty_auth)):
+def slot_candidates(
+    slot_id: str,
+    response: Response,
+    sort: str = "roll",
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(faculty_auth),
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     cands = service.candidate_summaries(slot["id"], sort_by=sort)
     for c in cands:
         c.pop("password_plain", None)
-    return {"candidates": cands}
+    return {"candidates": _paginate_list(cands, response, limit=limit, offset=offset, max_limit=1000)}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates")
@@ -7053,7 +7181,7 @@ def slot_paper_update(
     }
 
 
-class MCQPropagateReq(BaseModel):
+class MCQPropagateReq(_StrictReqModel):
     master_code: str = "SET_A"
 
 
@@ -7127,31 +7255,41 @@ async def slot_paper_test(slot_id: str, set_code: str, request: Request):
 @app.get("/api/faculty/slots/{slot_id}/telemetry")
 def slot_telemetry(
     slot_id: str,
+    response: Response,
     since: Optional[str] = None,
     min_severity: Optional[str] = None,
     limit: int = 1000,
+    offset: int = 0,
     user=Depends(faculty_auth),
 ):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
+    safe_lim = max(1, min(int(limit or 500), 1000))
+    safe_off = max(0, int(offset or 0))
+    rows = service.telemetry(
+        slot["id"], since=since, min_severity=min_severity, limit=safe_lim + safe_off
+    )
+    rows.sort(key=lambda r: (str(r.get("timestamp") or ""), str(r.get("id") or "")), reverse=True)
     return {
-        "telemetry": service.telemetry(
-            slot["id"], since=since, min_severity=min_severity, limit=limit
-        )
+        "telemetry": _paginate_list(rows, response, limit=safe_lim, offset=safe_off, max_limit=1000)
     }
 
 
 @app.get("/api/faculty/telemetry")
 def all_telemetry(
+    response: Response,
     since: Optional[str] = None,
     min_severity: Optional[str] = None,
     limit: int = 500,
+    offset: int = 0,
     user=Depends(faculty_auth),
 ):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(
             403, "Invigilators do not have access to global system telemetry."
         )
+    safe_lim = max(1, min(int(limit or 500), 1000))
+    safe_off = max(0, int(offset or 0))
     if user.get("role") in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT"):
         import concurrent.futures
         import contextvars
@@ -7160,7 +7298,7 @@ def all_telemetry(
         eff_tid_tel = effective_tenant_id()
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             f_slots = pool.submit(ctx_slots.run, service.list_slots, user)
-            f_rows = pool.submit(ctx_rows.run, service.telemetry, None, None, limit, since, min_severity, None)
+            f_rows = pool.submit(ctx_rows.run, service.telemetry, None, None, safe_lim + safe_off, since, min_severity, None)
             slots = {s["id"]: s for s in f_slots.result()}
             rows = [
                 r for r in f_rows.result()
@@ -7172,7 +7310,7 @@ def all_telemetry(
             None,
             since=since,
             min_severity=min_severity,
-            limit=limit,
+            limit=safe_lim + safe_off,
             filter_slot_ids=list(slots.keys()),
         )
         rows = [r for r in rows if r.get("slot_id") in slots]
@@ -7181,14 +7319,23 @@ def all_telemetry(
         r["exam_lab_id"] = s.get("exam_lab_id", "")
         r["subject_name"] = s.get("subject_name", "")
         r["slot_status"] = s.get("status", "")
-    return {"telemetry": rows}
+    rows.sort(key=lambda r: (str(r.get("timestamp") or ""), str(r.get("id") or "")), reverse=True)
+    return {"telemetry": _paginate_list(rows, response, limit=safe_lim, offset=safe_off, max_limit=1000)}
 
 
 @app.get("/api/faculty/slots/{slot_id}/submissions")
-def slot_submissions(slot_id: str, user=Depends(faculty_auth)):
+def slot_submissions(
+    slot_id: str,
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(faculty_auth),
+):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
-    return {"submissions": service.submissions(slot["id"])}
+    subs = list(service.submissions(slot["id"]))
+    subs.sort(key=lambda r: (str(r.get("submitted_at") or ""), str(r.get("roll_number") or "")), reverse=True)
+    return {"submissions": _paginate_list(subs, response, limit=limit, offset=offset, max_limit=1000)}
 
 
 _eval_jobs: Dict[str, Dict[str, Any]] = {}
@@ -7213,6 +7360,11 @@ async def slot_evaluate_all(
         job_id = secrets.token_hex(8)
         total = len(subs)
         with _eval_jobs_lock:
+            now_ev = time.time()
+            for _ok in [k for k, v in _eval_jobs.items() if (now_ev - float(v.get("created_ts") or 0)) > 1800 and v.get("status") != "PROCESSING"]:
+                _eval_jobs.pop(_ok, None)
+            while len(_eval_jobs) >= 100:
+                _eval_jobs.pop(next(iter(_eval_jobs)), None)
             _eval_jobs[job_id] = {
                 "job_id": job_id,
                 "tenant_id": slot.get("tenant_id") or current_tenant_id(),
@@ -7362,31 +7514,53 @@ def slot_similarity(slot_id: str, threshold: float = 0.45, user=Depends(faculty_
 
 
 @app.get("/api/faculty/slots/{slot_id}/audit")
-def slot_audit(slot_id: str, user=Depends(faculty_auth)):
+def slot_audit(
+    slot_id: str,
+    response: Response,
+    limit: int = 500,
+    offset: int = 0,
+    user=Depends(faculty_auth),
+):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to audit logs.")
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user)
     if not (user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None):
         _require_module(slot.get("tenant_id") or current_tenant_id(), "api_audit_viewer")
+    safe_lim = max(1, min(int(limit or 500), 1000))
+    safe_off = max(0, int(offset or 0))
+    response.headers["X-Total-Count"] = str(repo.count("audit_log", {"slot_id": slot["id"]}))
     return {
         "audit": repo.select(
-            "audit_log", {"slot_id": slot["id"]}, order=[("created_at", True)], limit=1000
+            "audit_log",
+            {"slot_id": slot["id"]},
+            order=[("created_at", True), ("id", True)],
+            limit=safe_lim,
+            offset=safe_off,
         )
     }
 
 
 @app.get("/api/faculty/audit")
-def audit_log(limit: int = 300, user=Depends(super_admin)):
+def audit_log(
+    response: Response,
+    limit: int = 300,
+    offset: int = 0,
+    user=Depends(super_admin),
+):
     eff_tid = effective_tenant_id()
     if not (user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None):
         _require_module(eff_tid, "api_audit_viewer")
+    safe_lim = max(1, min(int(limit or 300), 1000))
+    safe_off = max(0, int(offset or 0))
+    response.headers["X-Total-Count"] = str(repo.count("audit_log", {"tenant_id": eff_tid}))
     return {
         "audit": repo.select(
             "audit_log",
             {"tenant_id": eff_tid},
-            order=[("created_at", True)],
-            limit=min(limit, 3000),
+            order=[("created_at", True), ("id", True)],
+            limit=safe_lim,
+            offset=safe_off,
         )
     }
 
@@ -7942,6 +8116,11 @@ async def create_export_job(slot_id: str, request: Request):
                 f"Your institution already has {active_for_tenant} active archive export(s) building "
                 f"(cap: {MAX_EXPORT_JOBS_PER_TENANT}). Please wait for one to complete.",
             )
+        now_ex = time.time()
+        for _ek in [k for k, v in _export_jobs.items() if (now_ex - float(v.get("created_ts") or 0)) > 1800 and v.get("status") != "BUILDING"]:
+            _export_jobs.pop(_ek, None)
+        while len(_export_jobs) >= 100:
+            _export_jobs.pop(next(iter(_export_jobs)), None)
         _export_jobs[job_id] = {
             "job_id": job_id,
             "tenant_id": eff_tid_exp,
@@ -8150,15 +8329,19 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
 # Faculty API — directory, subjects, users
 # =============================================================================
 @app.get("/api/faculty/subjects")
-def subjects(user=Depends(faculty_auth)):
+def subjects(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(faculty_auth),
+):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to subjects.")
     eff_tid = effective_tenant_id()
-    return {
-        "subjects": repo.select(
-            "academic_subjects", {"tenant_id": eff_tid}, order=[("subject_code", False)]
-        )
-    }
+    rows = repo.select(
+        "academic_subjects", {"tenant_id": eff_tid}, order=[("subject_code", False), ("id", False)]
+    )
+    return {"subjects": _paginate_list(rows, response, limit=limit, offset=offset, max_limit=500)}
 
 
 @app.post("/api/faculty/subjects")
@@ -8257,8 +8440,11 @@ def _faculty_directory_student(s: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.get("/api/faculty/students")
 def students(
+    response: Response,
     year: Optional[str] = None,
     include_archived: bool = False,
+    limit: Optional[int] = None,
+    offset: int = 0,
     user=Depends(faculty_auth),
 ):
     if user.get("role") == "INVIGILATOR":
@@ -8269,11 +8455,19 @@ def students(
     where: Dict[str, Any] = {"tenant_id": eff_tid}
     if year and year != "ALL":
         where["year"] = year
-    rows = repo.select(
-        "academic_students", where, order=[("roll_number", False)], limit=10000
-    )
     if not include_archived:
-        rows = [s for s in rows if s.get("is_active") is not False]
+        where["is_active"] = True
+    total = repo.count("academic_students", where)
+    response.headers["X-Total-Count"] = str(total)
+    safe_off = max(0, int(offset or 0))
+    eff_lim = max(1, min(int(limit) if limit is not None else 1000, 1000))
+    rows = repo.select(
+        "academic_students",
+        where,
+        order=[("roll_number", False), ("id", False)],
+        limit=eff_lim,
+        offset=safe_off,
+    )
     role_up = str(user.get("role") or "").upper()
     if role_up in ("ADMIN", "SUPER_ADMIN"):
         return {"students": [_public_student(s) for s in rows]}
@@ -8546,7 +8740,6 @@ async def upload_students(
     data = await file.read(MAX_ROSTER_SIZE + 1)
     if len(data) > MAX_ROSTER_SIZE:
         raise HTTPException(413, f"Uploaded student roster exceeds the {MAX_ROSTER_SIZE // (1024 * 1024)} MB limit.")
-    records: List[Dict[str, Any]] = []
     aliases = {
         "roll_number": [
             "roll",
@@ -8909,14 +9102,20 @@ def student_password(roll: str, req: ResetPw, user=Depends(college_admin)):
 
 
 @app.get("/api/faculty/users")
-def faculty_users(user=Depends(faculty_auth)):
+def faculty_users(
+    response: Response,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    user=Depends(faculty_auth),
+):
     if user.get("role") == "INVIGILATOR":
         raise HTTPException(403, "Invigilators do not have access to user management.")
     eff_tid = effective_tenant_id()
-    rows = repo.select("faculty_users", {"tenant_id": eff_tid}, order=[("created_at", False)])
-    avatar_map = _get_faculty_avatars_bulk([r.get("email") or "" for r in rows], tenant_id=eff_tid)
+    rows = repo.select("faculty_users", {"tenant_id": eff_tid}, order=[("created_at", False), ("id", False)])
+    page_rows = _paginate_list(rows, response, limit=limit, offset=offset, max_limit=500)
+    avatar_map = _get_faculty_avatars_bulk([r.get("email") or "" for r in page_rows], tenant_id=eff_tid)
     out = []
-    for r in rows:
+    for r in page_rows:
         item = {k: v for k, v in r.items() if k != "password_hash"}
         em = str(item.get("email") or "").strip().lower()
         item["profile_pic_b64"] = avatar_map[em] if em in avatar_map else (item.get("profile_pic_b64") or "")
@@ -8925,7 +9124,7 @@ def faculty_users(user=Depends(faculty_auth)):
 
 
 @app.post("/api/faculty/users")
-def add_faculty_user(req: FacultyUserIn, user=Depends(college_admin)):
+def add_faculty_user(req: FacultyUserIn, response: Response, user=Depends(college_admin)):
     """Create or update a college staff user strictly within the ADMIN's tenant."""
     from security import validate_password_strength
 
@@ -8996,11 +9195,11 @@ def add_faculty_user(req: FacultyUserIn, user=Depends(college_admin)):
         details={"role": clean_role, "can_publish_transcripts": can_pub_tr},
     )
     hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
-    return faculty_users(user)
+    return faculty_users(response=response, user=user)
 
 
 @app.put("/api/faculty/users/{email}")
-def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(college_admin)):
+def update_faculty_user(email: str, req: FacultyUserUpdate, response: Response, user=Depends(college_admin)):
     eff_tid = user["tenant_id"]
     email = email.strip().lower()
     rows = repo.select("faculty_users", {"tenant_id": eff_tid, "email": email}, limit=1)
@@ -9083,11 +9282,11 @@ def update_faculty_user(email: str, req: FacultyUserUpdate, user=Depends(college
     )
     hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
     hub.publish_faculty("faculty_profile_changed", tenant_id=eff_tid, email=email)
-    return faculty_users(user)
+    return faculty_users(response=response, user=user)
 
 
 @app.patch("/api/faculty/users/{email}")
-def set_faculty_active(email: str, req: UserActive, user=Depends(college_admin)):
+def set_faculty_active(email: str, req: UserActive, response: Response, user=Depends(college_admin)):
     eff_tid = user["tenant_id"]
     email = email.lower()
     if email == user["email"]:
@@ -9112,11 +9311,11 @@ def set_faculty_active(email: str, req: UserActive, user=Depends(college_admin))
         target=email,
     )
     hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
-    return faculty_users(user)
+    return faculty_users(response=response, user=user)
 
 
 @app.delete("/api/faculty/users/{email}")
-def delete_faculty_user(email: str, user=Depends(college_admin)):
+def delete_faculty_user(email: str, response: Response, user=Depends(college_admin)):
     eff_tid = user["tenant_id"]
     email = email.lower()
     if email == user["email"]:
@@ -9129,7 +9328,7 @@ def delete_faculty_user(email: str, user=Depends(college_admin)):
     _invalidate_faculty_cache(email, tenant_id=eff_tid)
     service.audit(user["email"], user["role"], "FACULTY_USER_DELETED", target=email)
     hub.publish_faculty("faculty_users_changed", tenant_id=eff_tid, email=email)
-    return faculty_users(user)
+    return faculty_users(response=response, user=user)
 
 
 @app.post("/api/faculty/users/{email}/reset-password")
@@ -9829,7 +10028,14 @@ def spa(full_path: str = ""):
             and candidate.is_file()
             and candidate.is_relative_to(REACT_DIST_DIR.resolve())
         ):
-            return FileResponse(str(candidate))
+            hdrs = {}
+            if full_path == "robots.txt":
+                hdrs["Cache-Control"] = "no-cache"
+            elif full_path in ("favicon.svg", "favicon.ico"):
+                hdrs["Cache-Control"] = "public, max-age=86400"
+            elif full_path.startswith("assets/"):
+                hdrs["Cache-Control"] = "public, max-age=31536000, immutable"
+            return FileResponse(str(candidate), headers=hdrs)
     except (ValueError, Exception):
         pass
     index = REACT_DIST_DIR / "index.html"

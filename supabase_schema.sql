@@ -823,4 +823,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 -- CREATE POLICY tenant_iso_exam_slots ON public.exam_slots
 --   USING (tenant_id = current_setting('app.current_tenant_id', true));
 
+CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_slot_created
+    ON public.audit_log (tenant_id, slot_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created_id
+    ON public.tenant_invoices (tenant_id, created_at DESC, id DESC);
+
 NOTIFY pgrst, 'reload schema';
