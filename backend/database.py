@@ -1527,6 +1527,8 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
             (
                 "CREATE EXTENSION",
                 "ALTER TABLE",
+                "ALTER FUNCTION",
+                "ALTER DEFAULT PRIVILEGES",
                 "REVOKE",
                 "GRANT",
                 "NOTIFY",

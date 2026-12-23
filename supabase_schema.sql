@@ -718,6 +718,25 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
+-- Pin trigger function search_path and revoke EXECUTE from PUBLIC/anon/authenticated
+REVOKE EXECUTE ON FUNCTION public.prevent_billing_ledger_mutation() FROM PUBLIC, anon, authenticated;
+ALTER FUNCTION public.prevent_billing_ledger_mutation() SET search_path = public, pg_temp;
+
+REVOKE EXECUTE ON FUNCTION public.trg_fn_tenant_invoices_no_delete() FROM PUBLIC, anon, authenticated;
+ALTER FUNCTION public.trg_fn_tenant_invoices_no_delete() SET search_path = public, pg_temp;
+
+REVOKE EXECUTE ON FUNCTION public.trg_fn_tenant_invoices_protect_issued() FROM PUBLIC, anon, authenticated;
+ALTER FUNCTION public.trg_fn_tenant_invoices_protect_issued() SET search_path = public, pg_temp;
+
+-- Default privileges for role `postgres` in `public` (objects created by `supabase_admin`
+-- still require explicit ENABLE ROW LEVEL SECURITY & REVOKE in every future migration).
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+    REVOKE ALL ON TABLES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+    REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+    REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+
 -- Optional defense-in-depth policy template if ever connecting via a non-BYPASSRLS role:
 -- ALTER TABLE public.exam_slots FORCE ROW LEVEL SECURITY;
 -- CREATE POLICY tenant_iso_exam_slots ON public.exam_slots
