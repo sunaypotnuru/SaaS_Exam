@@ -395,26 +395,78 @@ class _LocalhostTcpBridge:
                 new_lines.append(b"Origin: " + tgt_origin)
             elif low.startswith(b"referer:") and local_origin in line:
                 new_lines.append(line.replace(local_origin, tgt_origin, 1))
-            else:
-                if low.startswith(b"upgrade:") and b"websocket" in low:
-                    ws_upgrade = True
+            elif low.startswith(b"upgrade:") and b"websocket" in low:
+                ws_upgrade = True
                 new_lines.append(line)
+            else:
+                new_lines.append(line)
+        if not ws_upgrade:
+            new_lines = [ln for ln in new_lines if not ln.lower().startswith(b"connection:")]
+            new_lines.append(b"Connection: close")
         return b"\r\n".join(new_lines) + body, ws_upgrade
 
-    def _pipe(self, src: Any, dst: Any, *, rewrite_host: bool = False) -> None:
+    def _rewrite_response_headers(self, raw: bytes) -> bytes:
+        """Rewrite upstream Location redirects back to loopback bridge so navigation stays inside origin."""
+        sep = raw.find(b"\r\n\r\n")
+        if sep == -1:
+            return raw
+        head = raw[:sep]
+        body = raw[sep:]
+        if not head.startswith(b"HTTP/"):
+            return raw
+        tgt_authority = self._target_host if self._target_port == 80 else f"{self._target_host}:{self._target_port}"
+        tgt_origin = f"http://{tgt_authority}".encode("ascii", errors="ignore")
+        local_origin = f"http://127.0.0.1:{self.port}".encode("ascii")
+        new_lines = []
+        changed = False
+        for idx, line in enumerate(head.split(b"\r\n")):
+            if idx == 0:
+                new_lines.append(line)
+                continue
+            low = line.lower()
+            if low.startswith(b"location:") and tgt_origin.lower() in low:
+                # Replace case-insensitively at the origin prefix inside Location header
+                pos = low.find(tgt_origin.lower())
+                new_lines.append(line[:pos] + local_origin + line[pos + len(tgt_origin):])
+                changed = True
+            else:
+                new_lines.append(line)
+        return (b"\r\n".join(new_lines) + body) if changed else raw
+
+    def _pipe(self, src: Any, dst: Any, *, rewrite_host: bool = False, rewrite_response: bool = False) -> None:
         import socket
 
         upgraded = False
+        hdr_buf = bytearray()
+        hdr_done = False
+        max_hdr_buf = 65536
         try:
             while not self._stop_ev.is_set():
                 data = src.recv(65536)
                 if not data:
+                    if hdr_buf:
+                        dst.sendall(bytes(hdr_buf))
+                        hdr_buf.clear()
                     break
-                if rewrite_host and not upgraded:
-                    data, ws_up = self._rewrite_http_headers(data)
-                    if ws_up:
-                        upgraded = True
-                dst.sendall(data)
+                if (rewrite_host or rewrite_response) and not upgraded and not hdr_done:
+                    hdr_buf.extend(data)
+                    sep = hdr_buf.find(b"\r\n\r\n")
+                    if sep == -1 and len(hdr_buf) < max_hdr_buf:
+                        continue
+                    blob = bytes(hdr_buf)
+                    hdr_buf.clear()
+                    if rewrite_host:
+                        blob, ws_up = self._rewrite_http_headers(blob)
+                        if ws_up:
+                            upgraded = True
+                        else:
+                            hdr_done = True
+                    else:
+                        blob = self._rewrite_response_headers(blob)
+                        hdr_done = True
+                    dst.sendall(blob)
+                else:
+                    dst.sendall(data)
         except OSError:
             pass
         finally:
@@ -449,7 +501,7 @@ class _LocalhostTcpBridge:
 
             def _relay_pair(a: Any, b: Any) -> None:
                 t1 = threading.Thread(target=self._pipe, args=(a, b), kwargs={"rewrite_host": True}, daemon=True)
-                t2 = threading.Thread(target=self._pipe, args=(b, a), kwargs={"rewrite_host": False}, daemon=True)
+                t2 = threading.Thread(target=self._pipe, args=(b, a), kwargs={"rewrite_response": True}, daemon=True)
                 t1.start()
                 t2.start()
                 t1.join()
@@ -1791,7 +1843,7 @@ def launch_kiosk_shell(
                 return
             res = payload.get("result") or {}
             resolved_srv = extract_origin(str(res.get("server_url") or ""))
-            if resolved_srv and req_id in ("__fileopen__", "__nav__", "__ipc__") and resolved_srv != extract_origin(raw_origin):
+            if resolved_srv and resolved_srv != extract_origin(raw_origin):
                 new_lan = _should_bridge_lan_http(resolved_srv) if not os.environ.get("PYTEST_CURRENT_TEST") else None
                 if new_lan is not None:
                     if bridge is not None:

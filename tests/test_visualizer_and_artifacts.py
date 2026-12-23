@@ -115,7 +115,7 @@ def test_student_artifacts_api_workflow(client, fac):
     assert res.json() == {"artifacts": []}
 
     # 2. Materialise a plot image and an html file in the candidate's workspace
-    wdir = ps.workspace_dir(slot["id"], "UAIVIZ001")
+    wdir = ps.workspace_dir(slot["id"], "UAIVIZ001", tenant_id=slot.get("tenant_id") or "tenant-default")
     wdir.mkdir(parents=True, exist_ok=True)
     sample_png = wdir / "plot_1.png"
     sample_png.write_bytes(
@@ -276,7 +276,7 @@ def test_visual_artifacts_multi_format_support(client, fac):
     h = auth(r)
     client.post("/api/student/start", headers=h)
 
-    wdir = ps.workspace_dir(slot["id"], "UAIFMT001")
+    wdir = ps.workspace_dir(slot["id"], "UAIFMT001", tenant_id=slot.get("tenant_id") or "tenant-default")
     wdir.mkdir(parents=True, exist_ok=True)
 
     # Write SVG and JPEG artifacts

@@ -373,7 +373,12 @@ class PosixRecoveryCoordinator:
                 import hmac as _hmac
                 import secrets as _secrets
                 # Copy into root-owned 0700 dir with O_NOFOLLOW BEFORE hashing to eliminate TOCTOU races.
-                stage_dir = Path("/Library/Application Support/ExamProctor/updates") if IS_MAC else (Path(tempfile.gettempdir()) / "ExamProctorDaemonUpdates")
+                # Non-root unit tests fall back to self.state_dir/updates so macOS CI doesn't hit PermissionError.
+                stage_dir = (
+                    Path("/Library/Application Support/ExamProctor/updates")
+                    if (IS_MAC and hasattr(os, "geteuid") and os.geteuid() == 0)
+                    else (self.state_dir / "updates")
+                )
                 stage_dir.mkdir(parents=True, exist_ok=True)
                 try:
                     os.chmod(stage_dir, 0o700)

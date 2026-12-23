@@ -1306,6 +1306,51 @@ def create_in_app_exam_controller(default_server_url: str):
     return _enter_exam, _exit_exam, _on_screen_change, _can_exit_exam
 
 
+def _prompt_workspace_url(app_role: str = "student") -> str:
+    """Prompt the user for their college/institution ExamProctor URL on fresh shared installs."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return ""
+    try:
+        from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
+    except Exception:
+        return ""
+    _app = QApplication.instance() or QApplication(sys.argv)
+    last_url = ""
+    try:
+        last_url = str(_read_prefs(app_role).get("server_url") or "")
+    except Exception:
+        last_url = ""
+    title = "ExamProctor Faculty — Select College" if app_role == "faculty" else "ExamProctor — Select College"
+    prompt = (
+        "Enter your college's ExamProctor portal URL\n"
+        "(e.g. uai.10.0.11.155.sslip.io or https://college.domain.com):"
+    )
+    while True:
+        text, ok = QInputDialog.getText(None, title, prompt, QLineEdit.Normal, last_url)
+        if not ok:
+            return ""
+        raw = str(text or "").strip().rstrip("/")
+        if not raw:
+            continue
+        if "://" not in raw:
+            raw = f"http://{raw}"
+        clean = _normalize_server_url(raw)
+        if not clean or not is_trusted_server_url(clean):
+            QMessageBox.warning(
+                None,
+                title,
+                f"URL is not on an allowed ExamProctor domain:\n{raw}\n\n"
+                "Check your college URL or set EXAMPROCTOR_ALLOWED_DOMAINS if using a custom domain.",
+            )
+            last_url = raw
+            continue
+        try:
+            _write_prefs({"server_url": clean}, app_role=app_role)
+        except Exception:
+            pass
+        return clean
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     scrub_runtime_env()
     if web_shell is not None:
@@ -1350,6 +1395,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         # Default Desktop / Portal / Faculty mode (opens single unified window with predefined URL)
         srv = intent.server_url or DEFAULT_SERVER_URL
+        if not srv:
+            srv = _prompt_workspace_url(app_role=app_role)
         if not srv:
             return 0
 

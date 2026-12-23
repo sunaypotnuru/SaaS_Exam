@@ -258,7 +258,7 @@ def test_polyglot_artifacts_detection_and_viewer(client, fac, audit_system_env):
 
     slot_id = env["slot_id"]
     roll = env["roll"]
-    wdir = ps.workspace_dir(slot_id, roll)
+    wdir = ps.workspace_dir(slot_id, roll, tenant_id="tenant-default")
     wdir.mkdir(parents=True, exist_ok=True)
 
     # 1. Simulate Python Matplotlib generating plot_1.png

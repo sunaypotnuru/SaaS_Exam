@@ -2133,7 +2133,9 @@ def test_macos_parity_pause_audio_restore_and_packaging_gates(tmp_path):
     assert "examproctor://restore" in ws_src
     assert "import time" in ws_src
     assert "forward_launch_to_existing_portal" in ws_src
-    assert 'req_id in ("__fileopen__", "__nav__", "__ipc__")' in ws_src
+    assert "if resolved_srv and resolved_srv != extract_origin(raw_origin):" in ws_src
+    assert "_rewrite_response_headers" in ws_src
+    assert 'b"Connection: close"' in ws_src
     assert "self._sync_shortcut_guards()" in ws_src
 
     ap_src = (PROJECT_ROOT / "client_agent" / "app_main.py").read_text(encoding="utf-8")

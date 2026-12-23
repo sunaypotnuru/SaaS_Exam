@@ -68,7 +68,10 @@ async def test_polyglot_privilege_dropping_and_permissions():
     ]
 
     try:
-        wdir, uid = ps.prepare_workspace(slot_id, roll, files)
+        from tenant_context import effective_tenant_id
+
+        eff_tid = effective_tenant_id()
+        wdir, uid = ps.prepare_workspace(slot_id, roll, files, tenant_id=eff_tid)
         assert wdir.exists(), "Workspace directory must exist"
 
         if ps.CAN_DROP_PRIVS:
@@ -85,7 +88,7 @@ async def test_polyglot_privilege_dropping_and_permissions():
             ), f"Workspace permissions must be 0o700, found {oct(mode)}"
 
             assert not (wdir / ".manifest.json").exists(), "Manifest must not reside inside student-writable directory"
-            manifest = ps._manifest_path(slot_id, roll)
+            manifest = ps._manifest_path(slot_id, roll, tenant_id=eff_tid)
             assert manifest.exists(), f"External manifest file missing at {manifest}"
             m_mode = stat.S_IMODE(os.stat(manifest).st_mode)
             assert (
@@ -100,4 +103,4 @@ async def test_polyglot_privilege_dropping_and_permissions():
                 f"CURRENT_UID={uid}" in res["stdout"]
             ), f"Student program did not drop privileges to UID {uid}. Output: {res['stdout']}"
     finally:
-        ps.purge_workspace(slot_id, roll)
+        ps.purge_workspace(slot_id, roll, tenant_id=eff_tid)

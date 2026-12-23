@@ -126,8 +126,8 @@ def test_sql_dialect_lab(client, fac, dialect):
     # evidence dump works for every SQL dialect (ensures pg_dump/mariadb-dump compatibility)
     import polyglot_sandbox as sandbox
 
-    wdir = sandbox.workspace_dir(slot["id"], r0)
-    dumped = sql_engines.dump(dialect, slot["id"], r0, wdir=wdir)
+    wdir = sandbox.workspace_dir(slot["id"], r0, tenant_id=slot.get("tenant_id") or "tenant-default")
+    dumped = sql_engines.dump(dialect, slot["id"], r0, wdir=wdir, tenant_id=slot.get("tenant_id") or "tenant-default")
     assert dumped, f"{dialect} evidence dump returned empty/None"
     if dialect in ("mysql", "postgresql"):
         assert b"emp" in dumped, f"{dialect} dump missing table emp"

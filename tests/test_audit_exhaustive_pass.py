@@ -253,7 +253,12 @@ def test_student_submit_finish_password_security(client):
 
     token = sign_token(
         "student",
-        {"slot": slot["id"], "roll": cand["roll_number"], "sid": session_id},
+        {
+            "slot": slot["id"],
+            "roll": cand["roll_number"],
+            "sid": session_id,
+            "tid": slot.get("tenant_id") or "tenant-default",
+        },
         86400,
     )
     headers = {"Authorization": f"Bearer {token}"}
@@ -304,7 +309,12 @@ def test_student_submit_finish_password_security(client):
         service.start_exam(slot, cand_logged2)
         token2 = sign_token(
             "student",
-            {"slot": slot["id"], "roll": cand2["roll_number"], "sid": session_id2},
+            {
+                "slot": slot["id"],
+                "roll": cand2["roll_number"],
+                "sid": session_id2,
+                "tid": slot.get("tenant_id") or "tenant-default",
+            },
             86400,
         )
         resp2 = client.post(
