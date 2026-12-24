@@ -17,6 +17,9 @@ import pytest
 _TMP = tempfile.mkdtemp(prefix="uai_exam_tests_")
 os.chmod(_TMP, 0o711)
 os.environ["DB_BACKEND"] = "sqlite"
+os.environ["REDIS_URL"] = ""
+os.environ["UVICORN_WORKERS"] = "1"
+os.environ["WEB_CONCURRENCY"] = "1"
 os.environ["SQLITE_PATH"] = os.path.join(_TMP, "test.sqlite3")
 os.environ["EXAM_DATA_DIR"] = os.path.join(_TMP, "data")
 os.environ["SEED_DEMO_DATA"] = "true"

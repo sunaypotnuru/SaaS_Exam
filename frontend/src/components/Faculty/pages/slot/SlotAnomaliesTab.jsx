@@ -28,7 +28,7 @@ export default function SlotAnomaliesTab({ slot, go }) {
   useLiveEvent((m) => {
     const sid = m.slot_id || m.telemetry?.slot_id;
     if (m.event === 'telemetry' && sid === slot.id && m.telemetry) {
-      setLiveEvents((r) => [{ ...m.telemetry, _slot_id: sid }, ...r]);
+      setLiveEvents((r) => [{ ...m.telemetry, _slot_id: sid }, ...r].slice(0, 500));
     } else if (sid === slot.id && ['candidate_changed', 'submission', 'submission_removed', 'slot_changed'].includes(m.event)) {
       reload();
       reloadCands();

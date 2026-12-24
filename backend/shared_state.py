@@ -5,7 +5,9 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional
+import uuid
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +21,17 @@ def _current_redis_url() -> str:
     return (os.environ.get("REDIS_URL") or "").strip()
 
 
+def _mark_redis_failure(exc: Optional[BaseException] = None, url: str = "") -> None:
+    if exc is not None and isinstance(exc, (json.JSONDecodeError, TypeError, ValueError)):
+        return
+    global _last_err_ts, _client_url, _client
+    with _client_lock:
+        _last_err_ts = time.monotonic()
+        if url:
+            _client_url = url
+        _client = None
+
+
 def get_redis_client() -> Any:
     global _client, _client_url, _last_err_ts
     url = _current_redis_url()
@@ -27,24 +40,27 @@ def get_redis_client() -> Any:
     if _client is not None and _client_url == url:
         return _client
     now = time.monotonic()
-    if now - _last_err_ts < 5.0 and _client_url == url:
+    if now - _last_err_ts < 10.0 and _client_url == url:
         return None
     with _client_lock:
         if _client is not None and _client_url == url:
             return _client
+        if time.monotonic() - _last_err_ts < 10.0 and _client_url == url:
+            return None
         try:
             import redis
 
             _client = redis.from_url(
                 url,
                 decode_responses=True,
-                socket_connect_timeout=1.5,
-                socket_timeout=1.5,
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
+                retry_on_timeout=False,
             )
             _client_url = url
             return _client
         except Exception as exc:
-            _last_err_ts = now
+            _last_err_ts = time.monotonic()
             _client_url = url
             logger.debug("Valkey client unavailable: %s", type(exc).__name__)
             return None
@@ -66,7 +82,8 @@ def job_set(kind: str, job_id: str, data: Dict[str, Any], ttl_seconds: int = 180
         key = f"ep:job:{kind}:{job_id}"
         cli.setex(key, max(60, int(ttl_seconds)), json.dumps(data, default=str))
         return True
-    except Exception:
+    except Exception as exc:
+        _mark_redis_failure(exc)
         return False
 
 
@@ -81,6 +98,7 @@ def job_get(kind: str, job_id: str) -> Optional[Dict[str, Any]]:
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else None
     except Exception:
+        _mark_redis_failure()
         return None
 
 
@@ -90,7 +108,8 @@ def job_delete(kind: str, job_id: str) -> None:
         return
     try:
         cli.delete(f"ep:job:{kind}:{job_id}")
-    except Exception:
+    except Exception as exc:
+        _mark_redis_failure(exc)
         pass
 
 
@@ -112,7 +131,8 @@ def job_list(kind: str, max_items: int = 200) -> List[Dict[str, Any]]:
                         out.append(parsed)
                 except Exception:
                     pass
-    except Exception:
+    except Exception as exc:
+        _mark_redis_failure(exc)
         return []
     return out
 
@@ -125,6 +145,7 @@ def cache_gen_get(cache_key: str) -> Optional[int]:
         val = cli.get(f"ep:fcgen:{cache_key}")
         return int(val) if val is not None else 0
     except Exception:
+        _mark_redis_failure()
         return None
 
 
@@ -139,6 +160,7 @@ def cache_gen_bump(cache_key: str) -> Optional[int]:
         pipe.expire(rk, 86400)
         return int(pipe.execute()[0])
     except Exception:
+        _mark_redis_failure()
         return None
 
 
@@ -153,7 +175,8 @@ def presence_update(ns_sid: str, roll: str, fields: Dict[str, Any], ttl_seconds:
         pipe.hset(rk, mapping=mapping)
         pipe.expire(rk, max(60, int(ttl_seconds)))
         pipe.execute()
-    except Exception:
+    except Exception as exc:
+        _mark_redis_failure(exc)
         pass
 
 
@@ -165,8 +188,18 @@ def presence_get(ns_sid: str, roll: str) -> Optional[Dict[str, Any]]:
         raw = cli.hgetall(f"ep:pres:{ns_sid}:{roll}")
         if not raw:
             return None
-        return raw
-    except Exception:
+        decoded: Dict[str, Any] = {}
+        for k, v in raw.items():
+            if isinstance(v, str) and (v in ("true", "false") or (v[:1] in ("{", "[") and v[-1:] in ("}", "]"))):
+                try:
+                    decoded[k] = json.loads(v)
+                    continue
+                except Exception:
+                    pass
+            decoded[k] = v
+        return decoded
+    except Exception as exc:
+        _mark_redis_failure(exc)
         return None
 
 
@@ -176,5 +209,50 @@ def presence_delete(ns_sid: str, roll: str) -> None:
         return
     try:
         cli.delete(f"ep:pres:{ns_sid}:{roll}")
-    except Exception:
+    except Exception as exc:
+        _mark_redis_failure(exc)
         pass
+
+
+_RELEASE_LOCK_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('del', KEYS[1]) else return 0 end"
+)
+
+
+@contextmanager
+def candidate_lock(
+    scope: str,
+    tenant_id: str,
+    slot_id: str,
+    roll: str,
+    ttl_seconds: float = 10.0,
+    wait_seconds: float = 5.0,
+) -> Iterator[bool]:
+    cli = get_redis_client()
+    if cli is None:
+        yield False
+        return
+    rk = f"ep:lock:{scope}:{(tenant_id or 'default')}:{slot_id}:{(roll or '').upper()}"
+    token = uuid.uuid4().hex
+    ttl_ms = max(1000, int(ttl_seconds * 1000))
+    deadline = time.monotonic() + max(0.5, float(wait_seconds))
+    acquired = False
+    try:
+        while time.monotonic() < deadline:
+            if cli.set(rk, token, nx=True, px=ttl_ms):
+                acquired = True
+                break
+            time.sleep(0.02)
+    except Exception as exc:
+        _mark_redis_failure(exc)
+        yield False
+        return
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                cli.eval(_RELEASE_LOCK_LUA, 1, rk, token)
+            except Exception:
+                pass

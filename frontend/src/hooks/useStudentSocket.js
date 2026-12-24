@@ -30,7 +30,13 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
     const connect = () => {
       const token = tokens.student();
       if (!token) return;
-      const ws = new WebSocket(wsUrl('/ws/student', { token }));
+      let ws;
+      try {
+        ws = new WebSocket(wsUrl('/ws/student', { token }));
+      } catch {
+        reconnectTimer = setTimeout(connect, 2000);
+        return;
+      }
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -57,6 +63,7 @@ export default function useStudentSocket({ enabled = true, onMessage }) {
       };
 
       ws.onmessage = (ev) => {
+        if (wsRef.current !== ws) return;
         let msg;
         try {
           msg = JSON.parse(ev.data);

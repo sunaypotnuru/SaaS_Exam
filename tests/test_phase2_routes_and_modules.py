@@ -83,7 +83,7 @@ def test_platform_api_gst_400_default_storage_quota_and_invoice_headers(client: 
     )
     assert r_ok.status_code == 200, r_ok.text
     tenant = r_ok.json()["tenant"]
-    assert tenant["max_storage_mb"] == 2048
+    assert tenant["max_storage_mb"] is None
     tid = tenant["id"]
 
     # Patch invalid gst_rate_bps -> 400

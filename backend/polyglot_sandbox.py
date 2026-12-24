@@ -388,8 +388,12 @@ def safe_rel_path(path: str) -> str:
     if any(part.endswith(".") or part.endswith(" ") for part in parts):
         raise ValueError("File/folder names cannot end with a dot or space")
 
-    # CRITICAL-004 FIX: Enhanced character validation including null bytes
-    if _BAD_CHARS.search(norm) or len(norm) > 200 or len(parts) > 6:
+    try:
+        from config import MAX_FILENAME_LENGTH as _MFL
+        _max_path_len = max(64, min(int(_MFL), 255))
+    except Exception:
+        _max_path_len = 255
+    if _BAD_CHARS.search(norm) or len(norm) > _max_path_len or len(parts) > 6:
         raise ValueError("Invalid characters or path too long")
 
     # CRITICAL-004 FIX: Verify the path doesn't contain any traversal after all transformations
@@ -1911,7 +1915,6 @@ def _detect_java_main_class(src: str, stem: str = "Main") -> str:
         class_stack: List[Tuple[int, str]] = []
         active_top_class: Optional[str] = None
         i = 0
-        n = len(clean)
         class_kw = re.compile(
             r"\b(?:(?:public|protected|private|final|abstract|static|sealed|non-sealed)\s+)*class\s+([A-Za-z_]\w*)"
         )

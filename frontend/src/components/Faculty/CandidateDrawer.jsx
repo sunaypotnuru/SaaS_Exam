@@ -244,10 +244,10 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
         if (autoEval?.score !== null && autoEval?.score !== undefined) {
           setMarks(String(autoEval.score));
           setRemarks(autoEval.percentage !== undefined ? `Auto-evaluated: ${autoEval.percentage}%` : '');
+          marksLoadedRef.current = true;
         } else {
-          setMarks('0');
+          setMarks('');
         }
-        marksLoadedRef.current = true;
       }
     }
   }, []);
@@ -1628,7 +1628,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                 <span>{announceAudio ? 'Text + Voice' : 'Text Only'}</span>
               </button>
               <button className="f-btn" disabled={busy} onClick={() => { setDialog(null); setAnnounceAudio(false); }}>Cancel</button>
-              <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={() => { const play = announceAudio; setAnnounceAudio(false); run('message', { message: text, announce_audio: play }, 'Message delivered'); }}>Send</button>
+              <button className="f-btn f-btn-primary" disabled={busy || !text.trim()} onClick={async () => { const ok = await run('message', { message: text, announce_audio: announceAudio }, 'Message delivered'); if (ok !== false) setAnnounceAudio(false); }}>Send</button>
             </>
           }
         >

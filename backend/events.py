@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 from typing import Any, Dict, Optional, Set, Tuple
 
@@ -27,7 +28,6 @@ from database import utcnow
 
 logger = logging.getLogger(__name__)
 _REDIS_CHANNEL = os.environ.get("REDIS_EVENT_CHANNEL", "examproctor:events:v1").strip() or "examproctor:events:v1"
-_NODE_ID = uuid.uuid4().hex
 
 
 class _Subscriber:
@@ -47,9 +47,11 @@ class EventHub:
         self._students: Dict[Tuple[str, str], Set[_Subscriber]] = {}
         self._lock = threading.Lock()
         self.dropped_events: int = 0
-        self._redis_url: str = (os.environ.get("REDIS_URL") or "").strip()
+        self._redis_url: str = ""
         self._redis_pub: Any = None
         self._redis_pub_url: str = ""
+        self._redis_pub_fail_until: float = 0.0
+        self._redis_pub_lock = threading.Lock()
         self._redis_task: Optional[asyncio.Task] = None
         self._redis_ready: bool = False
 
@@ -58,7 +60,9 @@ class EventHub:
         return (str(slot_id).strip(), (roll or "").strip().upper())
 
     def _effective_redis_url(self) -> str:
-        return (self._redis_url or os.environ.get("REDIS_URL") or "").strip()
+        if self._redis_url:
+            return self._redis_url
+        return (os.environ.get("REDIS_URL") or "").strip()
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
@@ -73,24 +77,36 @@ class EventHub:
         url = self._effective_redis_url()
         if not url:
             return
-        if self._redis_pub is None or self._redis_pub_url != url:
-            try:
-                import redis
-
-                self._redis_pub = redis.from_url(
-                    url,
-                    decode_responses=True,
-                    socket_connect_timeout=1.5,
-                    socket_timeout=1.5,
-                )
-                self._redis_pub_url = url
-            except Exception as exc:
-                logger.debug("Valkey client unavailable: %s", exc)
-                return
+        now = time.monotonic()
+        if now < self._redis_pub_fail_until:
+            return
         envelope = json.dumps({"origin": self._node_id, "target": target, "payload": payload})
+        with self._redis_pub_lock:
+            if time.monotonic() < self._redis_pub_fail_until:
+                return
+            if self._redis_pub is None or self._redis_pub_url != url:
+                try:
+                    import redis
+
+                    self._redis_pub = redis.from_url(
+                        url,
+                        decode_responses=True,
+                        socket_connect_timeout=0.5,
+                        socket_timeout=0.5,
+                        retry_on_timeout=False,
+                    )
+                    self._redis_pub_url = url
+                except Exception as exc:
+                    self._redis_pub_fail_until = time.monotonic() + 10.0
+                    logger.debug("Valkey client unavailable: %s", exc)
+                    return
+            client = self._redis_pub
         try:
-            self._redis_pub.publish(_REDIS_CHANNEL, envelope)
+            client.publish(_REDIS_CHANNEL, envelope)
         except Exception as exc:
+            with self._redis_pub_lock:
+                self._redis_pub = None
+                self._redis_pub_fail_until = time.monotonic() + 10.0
             logger.debug("Valkey publish failed (local dispatch still delivered): %s", exc)
 
     async def _redis_listen_loop(self) -> None:
@@ -130,6 +146,12 @@ class EventHub:
                         self._do_send_student(p.get("slot_id", ""), p.get("roll", ""), p.get("msg") or {})
                     elif target == "slot":
                         self._do_broadcast_slot(p.get("slot_id", ""), p.get("msg") or {})
+                    elif target == "all":
+                        msg = p.get("msg") or {}
+                        with self._lock:
+                            subs = [s for group in self._students.values() for s in group]
+                        for sub in subs:
+                            self._put(sub, msg)
             except asyncio.CancelledError:
                 self._redis_ready = False
                 raise
@@ -255,7 +277,7 @@ class EventHub:
                     for (sid, _), subs in self._students.items()
                     if sid == clean_sid
                     for s in subs
-                    if not msg_tid or not s.tenant_id or s.tenant_id == msg_tid
+                    if (not s.tenant_id) or (bool(msg_tid) and s.tenant_id == msg_tid)
                 }
             )
         for sub in targets:
@@ -298,6 +320,7 @@ class EventHub:
             subs = [s for group in self._students.values() for s in group]
         for sub in subs:
             self._put(sub, msg)
+        self._publish_redis("all", {"msg": msg})
 
 
 hub = EventHub()

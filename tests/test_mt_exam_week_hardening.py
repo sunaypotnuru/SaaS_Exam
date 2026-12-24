@@ -257,9 +257,13 @@ def test_staged_branding_notice_when_modules_disabled(client, monkeypatch):
     assert "staged_notice" in b
     assert "custom_branding" in b["staged_hidden_modules"]
     assert "custom_login_bg" in b["staged_hidden_modules"]
-    # Public response still hides disabled custom login bg & theme colors
-    assert b["login_bg_mode"] == "default"
-    assert b["theme_colors"] == {}
+    assert b["login_bg_mode"] == "color"
+    assert b["theme_colors"] == {"primary": "#224466"}
+    pub = client.get("/api/public/branding", headers={"Host": f"{slug}.localhost"})
+    assert pub.status_code == 200, pub.text
+    pb = pub.json()
+    assert pb["login_bg_mode"] == "default"
+    assert pb["theme_colors"] == {}
 
 
 def test_per_tenant_noisy_neighbor_caps_isolate_tenants():

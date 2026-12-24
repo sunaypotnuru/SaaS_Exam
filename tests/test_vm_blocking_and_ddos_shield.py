@@ -440,6 +440,7 @@ def sec_slot(client, fac):
             "num_sets": 1,
             "sql_dialect": "sqlite",
             "require_agent": False,
+            "enable_camera_proctoring": True,
             "rolls": ["UAISEC000", "UAISEC001"],
         },
     )

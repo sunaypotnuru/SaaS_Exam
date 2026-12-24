@@ -86,7 +86,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
   const refresh = useThrottled(async () => {
     const startedAt = Date.now();
-    await reload();
+    const ok = await reload();
+    if (ok === false) return;
     setDeltas((prev) => {
       const next = {};
       for (const [k, v] of Object.entries(prev)) {
@@ -97,7 +98,8 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   }, 600);
   const bgRefresh = useThrottled(async () => {
     const startedAt = Date.now();
-    await reload();
+    const ok = await reload();
+    if (ok === false) return;
     setDeltas((prev) => {
       const next = {};
       for (const [k, v] of Object.entries(prev)) {

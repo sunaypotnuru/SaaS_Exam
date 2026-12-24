@@ -63,6 +63,7 @@ _IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
 _GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
 _ALLOWED_PAYMENT_MODES = frozenset({"NEFT", "RTGS", "IMPS", "CHEQUE", "OTHER"})
 _ALLOWED_SAC_CODES = frozenset({"998315", "998314", "998313", "998316", "998319"})
+ALLOWED_SAC_CODES = _ALLOWED_SAC_CODES
 _BANK_SETTINGS_KEY = "seller_bank_details"
 _INVOICE_CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "

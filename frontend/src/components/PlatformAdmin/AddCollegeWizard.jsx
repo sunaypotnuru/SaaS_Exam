@@ -136,11 +136,25 @@ export default function AddCollegeWizard({
 
   const [mods, setMods] = useState(() => {
     const out = {};
+    const defOff = new Set(['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry']);
     catalog.forEach((m) => {
-      out[m.key] = true;
+      out[m.key] = !defOff.has(m.key);
     });
     return out;
   });
+
+  React.useEffect(() => {
+    if (!catalog.length) return;
+    const defOff = new Set(['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry']);
+    setMods((prev) => {
+      if (Object.keys(prev).length > 0) return prev;
+      const out = {};
+      catalog.forEach((m) => {
+        out[m.key] = !defOff.has(m.key);
+      });
+      return out;
+    });
+  }, [catalog]);
 
   const baseDomain = getBaseDomain();
   const previewStudentUrl = identity.slug ? buildTenantUrl(identity.slug) : '';
@@ -993,6 +1007,11 @@ export default function AddCollegeWizard({
                 {groups.map((grp) => (
                   <div key={grp} className="ep-mod-card">
                     <div className="ep-mod-grp">{grp}</div>
+                    {grp === 'Storage & Media Controls' && (
+                      <div className="f-muted" style={{ fontSize: '.72rem', marginBottom: 8 }}>
+                        Image capture & history toggles default OFF for new colleges. Changes apply to new slots created/edited afterward.
+                      </div>
+                    )}
                     {catalog.filter((m) => m.group === grp).map((m) => (
                       <label key={m.key} className="ep-mod-row">
                         <input

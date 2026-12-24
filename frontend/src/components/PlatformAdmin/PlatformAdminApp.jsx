@@ -46,6 +46,7 @@ import {
   getTenantColors,
   pickUniquePalette,
   readFileAsDataUrl,
+  sanitizeCssUrl,
 } from './themePalettes';
 import '../../styles/faculty.css';
 import '../../styles/platform.css';
@@ -135,7 +136,7 @@ function PlatformLogin({ onLogin, notice = '' }) {
           <li>Subdomain-isolated colleges ({baseDomain ? `*.${baseDomain}` : 'wildcard DNS'})</li>
           <li>Unique branding, logos, login images &amp; color palettes per college</li>
           <li>Admin Gmail accounts strictly locked to their own college subdomain</li>
-          <li>17 module entitlements, immutable billing ledger &amp; append-only audit log</li>
+          <li>Per-tenant module entitlements, immutable billing ledger &amp; append-only audit log</li>
         </ul>
       </div>
       <form className="f-login-card" onSubmit={submit}>
@@ -215,6 +216,14 @@ export default function PlatformAdminApp() {
     login_bg_color: '#0B1530',
   });
   const [brandSaving, setBrandSaving] = useState(false);
+  const [brandLoadedTid, setBrandLoadedTid] = useState('');
+  const [brandError, setBrandError] = useState('');
+  const [platConfig, setPlatConfig] = useState(null);
+  const [allowedSacCodes, setAllowedSacCodes] = useState(['998315', '998314']);
+  const [bankLoadError, setBankLoadError] = useState('');
+  const [billingError, setBillingError] = useState('');
+  const [invoicesError, setInvoicesError] = useState('');
+  const [svError, setSvError] = useState('');
 
   // Billing / Invoices
   const [billing, setBilling] = useState(null);
@@ -293,15 +302,26 @@ export default function PlatformAdminApp() {
   useEffect(() => {
     if (!user) return undefined;
     let cancelled = false;
-    Promise.all([platformApi.tenants(), platformApi.entitlementCatalog(), platformApi.billingSummary().catch(() => null)])
-      .then(([res, cat, bil]) => {
+    Promise.all([
+      platformApi.tenants(),
+      platformApi.entitlementCatalog(),
+      platformApi.billingSummary().catch((e) => { setBillingError(e?.message || 'Failed to load billing summary.'); return null; }),
+      platformApi.config().catch(() => null),
+    ])
+      .then(([res, cat, bil, cfg]) => {
         if (cancelled) return;
         const list = res?.tenants || [];
         setTenants(list);
         setSelectedTid((prev) => prev || (list[0]?.id || ''));
         setEntCatalog(cat?.modules || []);
         setEntPresets(cat?.presets || {});
-        if (bil) setBilling(bil);
+        if (bil) { setBilling(bil); setBillingError(''); }
+        if (cfg) {
+          setPlatConfig(cfg);
+          if (Array.isArray(cfg.allowed_sac_codes) && cfg.allowed_sac_codes.length) {
+            setAllowedSacCodes(cfg.allowed_sac_codes);
+          }
+        }
       })
       .catch((e) => { if (!cancelled) flash(e.message || 'Failed to load platform data.', 'err'); });
     return () => { cancelled = true; };
@@ -323,6 +343,8 @@ export default function PlatformAdminApp() {
     if (!user) return undefined;
     let cancelled = false;
     if (page === 'branding' && selectedTid) {
+      setBrandLoadedTid('');
+      setBrandError('');
       platformApi.getBranding(selectedTid).then((b) => {
         if (cancelled) return;
         const tc = b.theme_colors && Object.keys(b.theme_colors).length ? b.theme_colors : {};
@@ -342,13 +364,40 @@ export default function PlatformAdminApp() {
           login_bg_url: b.login_bg_url || '',
           login_bg_color: b.login_bg_color || tc.sidebar_bg || '#0B1530',
         });
-      }).catch((e) => { if (!cancelled) flash(e.message, 'err'); });
+        setBrandLoadedTid(selectedTid);
+      }).catch((e) => {
+        if (!cancelled) {
+          setBrandError(e?.message || 'Failed to load college branding.');
+          flash(e.message, 'err');
+        }
+      });
     } else if (page === 'billing') {
-      platformApi.billingSummary().then((r) => { if (!cancelled) setBilling(r); }).catch((e) => { if (!cancelled) flash(e.message, 'err'); });
-      platformApi.getBankDetails().then((r) => { if (!cancelled && r?.bank_details) { setBankForm((prev) => ({ ...prev, ...r.bank_details })); if (r.bank_details.sac_code) setInvSac(r.bank_details.sac_code); } }).catch(() => {});
-      if (selectedTid) platformApi.listInvoices(selectedTid).then((r) => { if (!cancelled) setInvoices(r?.invoices || []); }).catch(() => { if (!cancelled) setInvoices([]); });
+      setBillingError('');
+      setBankLoadError('');
+      setInvoicesError('');
+      platformApi.billingSummary()
+        .then((r) => { if (!cancelled) { setBilling(r); setBillingError(''); } })
+        .catch((e) => { if (!cancelled) { setBillingError(e?.message || 'Failed to load billing summary.'); flash(e.message, 'err'); } });
+      platformApi.getBankDetails()
+        .then((r) => {
+          if (cancelled) return;
+          if (Array.isArray(r?.allowed_sac_codes) && r.allowed_sac_codes.length) {
+            setAllowedSacCodes(r.allowed_sac_codes);
+          }
+          if (r?.bank_details) {
+            setBankForm((prev) => ({ ...prev, ...r.bank_details }));
+            if (r.bank_details.sac_code) setInvSac(r.bank_details.sac_code);
+          }
+          setBankLoadError('');
+        })
+        .catch((e) => { if (!cancelled) setBankLoadError(e?.message || 'Failed to load bank details; saving is disabled.'); });
+      if (selectedTid) {
+        platformApi.listInvoices(selectedTid)
+          .then((r) => { if (!cancelled) { setInvoices(r?.invoices || []); setInvoicesError(''); } })
+          .catch((e) => { if (!cancelled) { setInvoices([]); setInvoicesError(e?.message || 'Failed to load invoices.'); } });
+      }
     } else if (page === 'health') {
-      platformApi.metrics().then((r) => { if (!cancelled) setMetrics(r); }).catch(() => { if (!cancelled) setMetrics(null); });
+      platformApi.metrics().then((r) => { if (!cancelled) setMetrics(r); }).catch((e) => { if (!cancelled) { setMetrics(null); flash(e.message, 'err'); } });
       Promise.all([platformApi.health(), platformApi.listPlatformAdmins()])
         .then(([h, pa]) => { if (!cancelled) { setHealth(h); setPlatAdmins(pa?.admins || []); } })
         .catch((e) => { if (!cancelled) flash(e.message, 'err'); });
@@ -357,6 +406,9 @@ export default function PlatformAdminApp() {
         .then((r) => { if (!cancelled) setAuditRows(r?.audit || []); })
         .catch((e) => { if (!cancelled) flash(e.message, 'err'); });
     } else if (page === 'support' && selectedTid) {
+      setSvLoadedTid('');
+      setSvError('');
+      setSvData({ dashboard: null, students: [], slots: [], billing: null, audit: [] });
       Promise.all([
         platformApi.supportGet(selectedTid, '/faculty/dashboard'),
         platformApi.supportGet(selectedTid, '/faculty/students'),
@@ -365,16 +417,23 @@ export default function PlatformAdminApp() {
         platformApi.audit(80, selectedTid),
       ])
         .then(([d, st, sl, bil, aud]) => {
-          if (!cancelled) setSvData({ dashboard: d, students: st?.students || [], slots: sl?.slots || [], billing: bil, audit: aud?.audit || [] });
+          if (!cancelled) {
+            setSvData({ dashboard: d, students: st?.students || [], slots: sl?.slots || [], billing: bil, audit: aud?.audit || [] });
+            setSvLoadedTid(selectedTid);
+          }
         })
-        .catch((e) => { if (!cancelled) flash(e.message, 'err'); })
-        .finally(() => { if (!cancelled) setSvLoadedTid(selectedTid); });
+        .catch((e) => {
+          if (!cancelled) {
+            setSvError(e?.message || 'Failed to load college support snapshot.');
+            flash(e.message, 'err');
+          }
+        });
     }
     return () => { cancelled = true; };
   }, [user, page, selectedTid, auditTenant, flash]);
 
   const activeTenant = useMemo(() => tenants.find((t) => t.id === selectedTid) || null, [tenants, selectedTid]);
-  const totalModules = entCatalog.length || 17;
+  const totalModules = entCatalog.length || platConfig?.entitlement_count || 0;
 
   const tenantSelectOptions = useMemo(
     () =>
@@ -466,7 +525,10 @@ export default function PlatformAdminApp() {
 
   const handleSaveBranding = async (e) => {
     e.preventDefault();
-    if (!selectedTid) return;
+    if (!selectedTid || brandLoadedTid !== selectedTid) {
+      flash('Branding is still loading or failed to load; please retry before saving.', 'err');
+      return;
+    }
     setBrandSaving(true);
     try {
       const saved = await platformApi.updateBranding(selectedTid, brand);
@@ -481,8 +543,13 @@ export default function PlatformAdminApp() {
   };
 
   const handleUpload = async (field, file, maxBytes) => {
+    const maxChars = field === 'favicon_url'
+      ? (platConfig?.max_favicon_chars || 500_000)
+      : field === 'logo_url'
+        ? (platConfig?.max_logo_chars || 2_500_000)
+        : (platConfig?.max_login_bg_chars || 4_000_000);
     try {
-      const url = await readFileAsDataUrl(file, maxBytes);
+      const url = await readFileAsDataUrl(file, maxBytes, maxChars);
       setBrand((prev) => ({ ...prev, [field]: url, ...(field === 'login_bg_url' ? { login_bg_mode: 'image' } : {}) }));
     } catch (ex) {
       flash(ex.message, 'err');
@@ -563,7 +630,7 @@ export default function PlatformAdminApp() {
                 <b title={fullName}>{fullName}</b>
                 <span>SUPER ADMIN</span>
               </div>
-              <button type="button" className="f-icon-btn dark" title="Sign out" onClick={() => { tokens.setFaculty(null); setUser(null); }}>
+              <button type="button" className="f-icon-btn dark" title="Sign out" onClick={() => { facultyApi.logout().catch(() => {}); tokens.setFaculty(null); setUser(null); }}>
                 <LogOut size={16} />
               </button>
             </div>
@@ -711,8 +778,8 @@ export default function PlatformAdminApp() {
                                   <td onClick={(e) => e.stopPropagation()}>
                                     {stuUrl ? (
                                       <div style={{ display: 'grid', gap: 2 }}>
-                                        <a href={stuUrl} target="_blank" rel="noreferrer" className="f-link" style={{ fontSize: '.76rem' }}>Student <ExternalLink size={11} /></a>
-                                        <a href={facUrl} target="_blank" rel="noreferrer" className="f-sub" style={{ color: '#475569', textDecoration: 'none' }}>Admin/Faculty ↗</a>
+                                        <a href={stuUrl} target="_blank" rel="noreferrer" className="f-link" style={{ fontSize: '.76rem', minHeight: 24, display: 'inline-flex', alignItems: 'center', gap: 3 }}>Student <ExternalLink size={11} /></a>
+                                        <a href={facUrl} target="_blank" rel="noreferrer" className="f-sub" style={{ color: '#475569', textDecoration: 'none', minHeight: 24, display: 'inline-flex', alignItems: 'center' }}>Admin/Faculty ↗</a>
                                       </div>
                                     ) : <span className="f-muted">—</span>}
                                   </td>
@@ -875,8 +942,8 @@ export default function PlatformAdminApp() {
                                   <td onClick={(e) => e.stopPropagation()}>
                                     {stuUrl ? (
                                       <div style={{ display: 'grid', gap: 2 }}>
-                                        <a href={stuUrl} target="_blank" rel="noreferrer" className="f-link" style={{ fontSize: '.76rem' }}>Student <ExternalLink size={11} /></a>
-                                        <a href={facUrl} target="_blank" rel="noreferrer" className="f-sub" style={{ color: '#475569', textDecoration: 'none' }}>Admin / Faculty ↗</a>
+                                        <a href={stuUrl} target="_blank" rel="noreferrer" className="f-link" style={{ fontSize: '.76rem', minHeight: 24, display: 'inline-flex', alignItems: 'center', gap: 3 }}>Student <ExternalLink size={11} /></a>
+                                        <a href={facUrl} target="_blank" rel="noreferrer" className="f-sub" style={{ color: '#475569', textDecoration: 'none', minHeight: 24, display: 'inline-flex', alignItems: 'center' }}>Admin / Faculty ↗</a>
                                       </div>
                                     ) : <span className="f-muted">—</span>}
                                   </td>
@@ -1032,14 +1099,14 @@ export default function PlatformAdminApp() {
                           <div className="f-field">
                             <span>College Logo (PNG/JPEG/WebP)</span>
                             <div style={{ display: 'flex', gap: 6 }}>
-                              <label className="f-btn sm" style={{ cursor: 'pointer' }}><Upload size={13} /> Upload<input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('logo_url', e.target.files?.[0], 2_000_000)} /></label>
+                              <label className="f-btn sm" style={{ cursor: 'pointer' }}><Upload size={13} /> Upload<input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('logo_url', e.target.files?.[0], Math.floor((platConfig?.max_logo_chars || 2_500_000) * 0.72))} /></label>
                               <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setBrand({ ...brand, logo_url: '' })}>Clear</button>
                             </div>
                           </div>
                           <div className="f-field">
                             <span>Favicon (PNG/JPEG/WebP)</span>
                             <div style={{ display: 'flex', gap: 6 }}>
-                              <label className="f-btn sm" style={{ cursor: 'pointer' }}><Upload size={13} /> Upload<input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('favicon_url', e.target.files?.[0], 400_000)} /></label>
+                              <label className="f-btn sm" style={{ cursor: 'pointer' }}><Upload size={13} /> Upload<input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleUpload('favicon_url', e.target.files?.[0], Math.floor((platConfig?.max_favicon_chars || 500_000) * 0.72))} /></label>
                               <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setBrand({ ...brand, favicon_url: '' })}>Clear</button>
                             </div>
                           </div>
@@ -1073,8 +1140,8 @@ export default function PlatformAdminApp() {
                           </div>
                         )}
 
-                        <button type="submit" disabled={brandSaving} className="f-btn f-btn-primary" style={{ marginTop: 8 }}>
-                          {brandSaving ? 'Saving…' : 'Save Branding & Theme'}
+                        <button type="submit" disabled={brandSaving || brandLoadedTid !== selectedTid || Boolean(brandError)} className="f-btn f-btn-primary" style={{ marginTop: 8 }}>
+                          {brandSaving ? 'Saving…' : brandError ? 'Reload required' : 'Save Branding & Theme'}
                         </button>
                       </form>
 
@@ -1084,8 +1151,8 @@ export default function PlatformAdminApp() {
                           <div
                             className="ep-mini-login-left"
                             style={{
-                              background: brand.login_bg_mode === 'image' && brand.login_bg_url
-                                ? `linear-gradient(135deg, rgba(15,23,42,.74), rgba(15,23,42,.5)), url("${brand.login_bg_url}") center/cover no-repeat`
+                              background: brand.login_bg_mode === 'image' && sanitizeCssUrl(brand.login_bg_url)
+                                ? `linear-gradient(135deg, rgba(15,23,42,.74), rgba(15,23,42,.5)), url("${sanitizeCssUrl(brand.login_bg_url)}") center/cover no-repeat`
                                 : brand.login_bg_mode === 'color' && brand.login_bg_color
                                   ? `linear-gradient(145deg, ${brand.login_bg_color}, ${brand.login_bg_color}CC)`
                                   : `linear-gradient(145deg, ${brand.theme_colors?.sidebar_bg || '#0B1530'}, ${brand.theme_colors?.primary_dark || '#1D4ED8'}, ${brand.theme_colors?.primary || '#2563EB'})`,
@@ -1173,8 +1240,9 @@ export default function PlatformAdminApp() {
                         <h3>GST Invoices — {activeTenant.display_name || activeTenant.slug}</h3>
                         <div className="f-btn-row" style={{ alignItems: 'center' }}>
                           <select className="f-input sm" aria-label="SAC Code" value={invSac} onChange={(e) => setInvSac(e.target.value)}>
-                            <option value="998315">SAC 998315 (SaaS)</option>
-                            <option value="998314">SAC 998314 (IT Design/Dev)</option>
+                            {allowedSacCodes.map((sc) => (
+                              <option key={sc} value={sc}>SAC {sc}</option>
+                            ))}
                           </select>
                           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
                             <input type="checkbox" checked={invReverseCharge} onChange={(e) => setInvReverseCharge(e.target.checked)} />
@@ -1197,7 +1265,8 @@ export default function PlatformAdminApp() {
                           </button>
                         </div>
                       </div>
-                      {invoices.length === 0 ? <Empty text="No invoices generated for this college yet." /> : (
+                      {billingError && <div role="alert" className="f-alert" style={{ margin: '8px 14px' }}>{billingError}</div>}
+                      {invoicesError ? <div role="alert" className="f-alert" style={{ margin: '8px 14px' }}>{invoicesError}</div> : invoices.length === 0 ? <Empty text="No invoices generated for this college yet." /> : (
                         <div className="f-table-wrap">
                           <table className="f-table">
                             <thead><tr><th>Invoice #</th><th>Sem / FY</th><th>Status</th><th>Split</th><th>Total / Due (₹)</th><th>Actions</th></tr></thead>
@@ -1235,8 +1304,14 @@ export default function PlatformAdminApp() {
                                         <input className="f-input sm" style={{ width: 140 }} aria-label="TDS section note" placeholder="TDS note (e.g. Sec 393)" value={invAction.tds_section_note} onChange={(e) => setInvAction((p) => ({ ...p, tds_section_note: e.target.value }))} />
                                         <button type="button" className="f-btn sm f-btn-primary" disabled={invBusy} onClick={async () => {
                                           if (!invAction.value.trim()) { flash('UTR reference is required.', 'err'); return; }
-                                          const recvPaise = Math.round(Number(invAction.amount_inr || 0) * 100);
-                                          const tdsPaise = Math.round(Number(invAction.tds_inr || 0) * 100);
+                                          const recvRaw = String(invAction.amount_inr ?? '').trim();
+                                          const tdsRaw = String(invAction.tds_inr ?? '').trim();
+                                          const recvNum = recvRaw === '' ? NaN : Number(recvRaw);
+                                          const tdsNum = tdsRaw === '' ? 0 : Number(tdsRaw);
+                                          if (!Number.isFinite(recvNum) || recvNum <= 0) { flash('Amount received must be greater than 0.', 'err'); return; }
+                                          if (!Number.isFinite(tdsNum) || tdsNum < 0) { flash('TDS deducted must be 0 or greater.', 'err'); return; }
+                                          const recvPaise = Math.round(recvNum * 100);
+                                          const tdsPaise = Math.round(tdsNum * 100);
                                           setInvBusy(true);
                                           try {
                                             await platformApi.recordInvoicePayment(inv.id, {
@@ -1248,8 +1323,11 @@ export default function PlatformAdminApp() {
                                               tds_section_note: invAction.tds_section_note.trim(),
                                             });
                                             flash('Bank transfer recorded.');
-                                            setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' });
-                                            setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
+                                            const todayLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+                                            setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: todayLocal, amount_inr: '', tds_inr: '', tds_section_note: '' });
+                                            try {
+                                              setInvoices((await platformApi.listInvoices(selectedTid))?.invoices || []);
+                                            } catch (reErr) { flash(`Payment saved, but refresh failed: ${reErr.message}`, 'err'); }
                                           } catch (ex) { flash(ex.message, 'err'); } finally { setInvBusy(false); }
                                         }}>Save Payment</button>
                                         <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setInvAction({ id: '', mode: '', value: '', credit_note_ref: '', payment_mode: 'NEFT', payment_date: new Date().toISOString().slice(0, 10), amount_inr: '', tds_inr: '', tds_section_note: '' })}>Cancel</button>
@@ -1288,7 +1366,7 @@ export default function PlatformAdminApp() {
                       <button
                         type="button"
                         className="f-btn sm f-btn-primary"
-                        disabled={bankSaving}
+                        disabled={bankSaving || Boolean(bankLoadError)}
                         onClick={async () => {
                           const ifscClean = (bankForm.ifsc || '').trim().toUpperCase();
                           if (ifscClean && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscClean)) {
@@ -1306,9 +1384,14 @@ export default function PlatformAdminApp() {
                         {bankSaving ? 'Saving...' : 'Save Bank Details'}
                       </button>
                     </div>
-                    {(!bankForm.account_no || !bankForm.ifsc) && (
+                    {(!bankForm.account_no || !bankForm.ifsc) && !bankLoadError && (
                       <div style={{ margin: '10px 14px 0', padding: '8px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', fontSize: '0.82rem', color: '#92400e' }}>
                         Configure supplier bank details below so issued invoices display NEFT/RTGS/IMPS transfer instructions.
+                      </div>
+                    )}
+                    {bankLoadError && (
+                      <div role="alert" style={{ margin: '10px 14px 0', padding: '8px 12px', borderRadius: 8, background: '#fee2e2', border: '1px solid #fca5a5', fontSize: '0.82rem', color: '#991b1b' }}>
+                        {bankLoadError}
                       </div>
                     )}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, padding: 14 }}>
@@ -1320,8 +1403,9 @@ export default function PlatformAdminApp() {
                       <input className="f-input sm" aria-label="UPI ID" placeholder="UPI ID (optional)" value={bankForm.upi} onChange={(e) => setBankForm((p) => ({ ...p, upi: e.target.value }))} />
                       <input className="f-input sm" aria-label="Authorized Signatory" placeholder="Authorized Signatory" value={bankForm.authorized_signatory} onChange={(e) => setBankForm((p) => ({ ...p, authorized_signatory: e.target.value }))} />
                       <select className="f-input sm" aria-label="Default SAC Code" value={bankForm.sac_code} onChange={(e) => setBankForm((p) => ({ ...p, sac_code: e.target.value }))}>
-                        <option value="998315">SAC 998315 (SaaS)</option>
-                        <option value="998314">SAC 998314 (IT Dev)</option>
+                        {allowedSacCodes.map((sc) => (
+                          <option key={sc} value={sc}>SAC {sc}</option>
+                        ))}
                       </select>
                     </div>
                   </section>
@@ -1338,6 +1422,7 @@ export default function PlatformAdminApp() {
                     </div>
                   </div>
                   <div className="ep-warn-box" style={{ marginBottom: 16 }}>
+                    {svError ? `Support view failed to load for this college: ${svError}` : null}
                     <ShieldCheck size={16} />
                     <span><b>Read-Only Support View Active:</b> Viewing <b>{activeTenant.display_name || activeTenant.slug}</b> (<code>{activeTenant.slug}</code>). All mutations are blocked server-side and logged with your SUPER_ADMIN identity.</span>
                   </div>
@@ -1593,10 +1678,14 @@ export default function PlatformAdminApp() {
             await platformApi.updateTenant(manageModal.tenant.id, payload);
           }}
           onSaveEntitlements={async (mods) => {
-            await platformApi.updateEntitlements(manageModal.tenant.id, { entitlements: mods });
+            const cur = manageModal.tenant.entitlements || {};
+            const changed = Object.keys(mods).some((k) => Boolean(mods[k]) !== (cur[k] !== false));
+            if (changed) {
+              await platformApi.updateEntitlements(manageModal.tenant.id, { entitlements: mods });
+            }
             await loadTenants();
             setManageModal(null);
-            flash('College profile & licensed modules saved.');
+            flash(changed ? 'College profile & licensed modules saved.' : 'College profile saved.');
           }}
         />
       )}

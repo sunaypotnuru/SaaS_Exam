@@ -418,7 +418,7 @@ def test_save_drafts_total_count_and_active_cand_files_priority(client, fac):
     # Verify StudentView.jsx + CandidateDrawer.jsx + MonitorTab.jsx resilience markers
     sv = (PROJECT_ROOT / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
     assert "contentsRef" in sv
-    assert "savePromiseRef" in sv
+    assert "saveQueueRef" in sv
     assert "lastPerFileErr" in sv
     cd = (PROJECT_ROOT / "frontend" / "src" / "components" / "Faculty" / "CandidateDrawer.jsx").read_text(encoding="utf-8")
     assert "pickPreferredFile" in cd

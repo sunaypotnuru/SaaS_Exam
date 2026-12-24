@@ -163,8 +163,13 @@ def is_valid_tenant_slug(slug: str) -> bool:
     return bool(clean and SLUG_RE.match(clean) and clean not in RESERVED_TENANT_SLUGS)
 
 
+_tenant_cache_epoch: int = 0
+
+
 def invalidate_tenant_cache(tenant_id: str = "", slug: str = "") -> None:
+    global _tenant_cache_epoch
     with _tenant_cache_lock:
+        _tenant_cache_epoch += 1
         if tenant_id:
             _tenant_by_id.pop(tenant_id, None)
         if slug:
@@ -186,14 +191,16 @@ def get_tenant_by_id(tenant_id: str) -> Optional[Dict[str, Any]]:
         hit = _tenant_by_id.get(tid)
         if hit and (now - hit[0]) < _CACHE_TTL_S:
             return dict(hit[1]) if hit[1] else None
+        epoch = _tenant_cache_epoch
     rows = repo.select("tenants", {"id": tid}, limit=1)
     row = dict(rows[0]) if rows else None
     with _tenant_cache_lock:
-        if len(_tenant_by_id) >= _CACHE_MAX_ENTRIES:
-            _tenant_by_id.clear()
-        _tenant_by_id[tid] = (now, row)
-        if row and row.get("slug"):
-            _tenant_by_slug[str(row["slug"]).lower()] = (now, row)
+        if _tenant_cache_epoch == epoch:
+            if len(_tenant_by_id) >= _CACHE_MAX_ENTRIES:
+                _tenant_by_id.clear()
+            _tenant_by_id[tid] = (now, row)
+            if row and row.get("slug"):
+                _tenant_by_slug[str(row["slug"]).lower()] = (now, row)
     return dict(row) if row else None
 
 
@@ -206,14 +213,16 @@ def get_tenant_by_slug(slug: str) -> Optional[Dict[str, Any]]:
         hit = _tenant_by_slug.get(clean)
         if hit and (now - hit[0]) < _CACHE_TTL_S:
             return dict(hit[1]) if hit[1] else None
+        epoch = _tenant_cache_epoch
     rows = repo.select("tenants", {"slug": clean}, limit=1)
     row = dict(rows[0]) if rows else None
     with _tenant_cache_lock:
-        if len(_tenant_by_slug) >= _CACHE_MAX_ENTRIES:
-            _tenant_by_slug.clear()
-        _tenant_by_slug[clean] = (now, row)
-        if row and row.get("id"):
-            _tenant_by_id[str(row["id"])] = (now, row)
+        if _tenant_cache_epoch == epoch:
+            if len(_tenant_by_slug) >= _CACHE_MAX_ENTRIES:
+                _tenant_by_slug.clear()
+            _tenant_by_slug[clean] = (now, row)
+            if row and row.get("id"):
+                _tenant_by_id[str(row["id"])] = (now, row)
     return dict(row) if row else None
 
 
@@ -226,12 +235,14 @@ def get_tenant_by_custom_domain(hostname: str) -> Optional[Dict[str, Any]]:
         hit = _tenant_by_domain.get(clean)
         if hit and (now - hit[0]) < _CACHE_TTL_S:
             return dict(hit[1]) if hit[1] else None
+        epoch = _tenant_cache_epoch
     rows = repo.select("tenants", {"custom_domain": clean}, limit=1)
     row = dict(rows[0]) if rows else None
     with _tenant_cache_lock:
-        if len(_tenant_by_domain) >= _CACHE_MAX_ENTRIES:
-            _tenant_by_domain.clear()
-        _tenant_by_domain[clean] = (now, row)
+        if _tenant_cache_epoch == epoch:
+            if len(_tenant_by_domain) >= _CACHE_MAX_ENTRIES:
+                _tenant_by_domain.clear()
+            _tenant_by_domain[clean] = (now, row)
     return dict(row) if row else None
 
 
@@ -284,11 +295,8 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
                 return "tenant", t, ""
         return "not_found", None, "Missing Host header."
 
-    # Check configured base domains first (plus automatic *.sslip.io wildcard in non-strict/dev mode)
     candidate_bases = list(ALLOWED_BASE_DOMAINS)
-    if ".sslip.io" in hostname and hostname.endswith(".sslip.io"):
-        # Support `<sub_or_admin>.<ip>.sslip.io` dynamically (e.g. uai.10.0.11.155.sslip.io)
-        # Reject multi-level nested subdomains like `a.b.10.0.11.155.sslip.io` unconditionally
+    if (not MULTI_TENANT_STRICT) and ".sslip.io" in hostname and hostname.endswith(".sslip.io"):
         parts = hostname.split(".")
         if (
             len(parts) >= 7
@@ -346,7 +354,10 @@ def validate_safe_image_url(
         mb = round(max_chars / 1_000_000, 1)
         raise ValueError(f"{field_name} exceeds maximum allowed size ({mb} MB encoded).")
     low = val.lower()
-    if "svg" in low[:64] or low.startswith(("javascript:", "vbscript:", "data:text/", "data:image/svg")):
+    url_path = low.split("?", 1)[0].split("#", 1)[0]
+    if low.startswith(("javascript:", "vbscript:", "data:text/", "data:image/svg")) or (
+        low.startswith("https://") and url_path.endswith(".svg")
+    ):
         raise ValueError(f"{field_name} must be a PNG, JPEG, WebP image or https:// URL (SVG/script prohibited).")
     if low.startswith("data:"):
         if not SAFE_IMAGE_DATA_URL_RE.match(val):
@@ -398,7 +409,10 @@ def validate_branding_patch(data: Dict[str, Any], current: Dict[str, Any]) -> Di
     out: Dict[str, Any] = {}
     if "display_name" in data or "institution_name" in data:
         raw_name = data.get("display_name") if "display_name" in data else data.get("institution_name")
-        out["display_name"] = str(raw_name or "").strip()[:120]
+        clean_dn = str(raw_name or "").strip()[:120]
+        if not clean_dn:
+            raise ValueError("display_name cannot be empty.")
+        out["display_name"] = clean_dn
     if "portal_title" in data:
         out["portal_title"] = str(data.get("portal_title") or "").strip()[:120] or "Online Examination System"
     if "short_name" in data:
@@ -475,7 +489,8 @@ def _turnstile_pub() -> Dict[str, Any]:
         from turnstile import public_turnstile_config
 
         return public_turnstile_config()
-    except Exception:
+    except Exception as exc:
+        logger.warning("Turnstile config lookup failed: %s", exc)
         return {"turnstile_enabled": False, "turnstile_site_key": ""}
 
 
@@ -615,8 +630,35 @@ def get_tenant_storage_bytes(tenant_id: str, *, force: bool = False) -> int:
         val = str(tenant.get(bkey) or "")
         if val.startswith("data:"):
             total += len(val.encode("utf-8", errors="ignore"))
-    with _storage_cache_lock:
-        _storage_cache[tid] = (now, total)
+    db_scan_ok = True
+    try:
+        from database import repo as _repo
+
+        def _sum_cols(table: str, cols: str, keys: tuple) -> int:
+            subtotal = 0
+            offset = 0
+            page = 1000
+            while True:
+                batch = _repo.select(table, {"tenant_id": tid}, columns=cols, limit=page, offset=offset) or []
+                for row in batch:
+                    for k in keys:
+                        val = row.get(k)
+                        if val:
+                            subtotal += len(str(val).encode("utf-8", errors="ignore"))
+                if len(batch) < page:
+                    break
+                offset += page
+            return subtotal
+
+        total += _sum_cols("candidates", "first_snapshot_b64,latest_snapshot_b64", ("first_snapshot_b64", "latest_snapshot_b64"))
+        total += _sum_cols("academic_students", "profile_pic_b64", ("profile_pic_b64",))
+        total += _sum_cols("faculty_users", "profile_pic_b64", ("profile_pic_b64",))
+    except Exception as exc:
+        db_scan_ok = False
+        logger.warning("Storage usage DB scan failed for tenant %s: %s", tid, exc)
+    if db_scan_ok:
+        with _storage_cache_lock:
+            _storage_cache[tid] = (now, total)
     return total
 
 

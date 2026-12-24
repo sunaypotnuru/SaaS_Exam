@@ -341,7 +341,7 @@ export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, o
                               if (prevVal === '0' && /^0\d/.test(nextVal)) {
                                 nextVal = nextVal.replace(/^0+/, '') || '0';
                               }
-                              setMarks({ ...marks, [c.roll_number]: { ...m, marks: nextVal } });
+                              setMarks((prev) => ({ ...prev, [c.roll_number]: { ...(prev[c.roll_number] || m), marks: nextVal } }));
                             }}
                             style={{ width: 80 }}
                           />
@@ -360,9 +360,9 @@ export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, o
                             </div>
                           )}
                         </div>
-                      ) : 0)}
+                      ) : '—')}
                     </td>
-                    <td>{canGradeRow ? <input className="f-input sm" style={{ minWidth: 150 }} value={m.remarks ?? (s?.faculty_remarks || '')} onChange={(e) => setMarks({ ...marks, [c.roll_number]: { ...m, remarks: e.target.value } })} /> : (s?.faculty_remarks || '—')}</td>
+                    <td>{canGradeRow ? <input className="f-input sm" style={{ minWidth: 150 }} value={m.remarks ?? (s?.faculty_remarks || '')} onChange={(e) => setMarks((prev) => ({ ...prev, [c.roll_number]: { ...(prev[c.roll_number] || m), remarks: e.target.value } }))} /> : (s?.faculty_remarks || '—')}</td>
                     <td>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         <span

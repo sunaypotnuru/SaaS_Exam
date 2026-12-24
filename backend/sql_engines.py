@@ -838,7 +838,6 @@ class SqlEngines:
                     return None
                 f = wdir / "lab_workspace.sqlite"
                 if f.is_file() and not f.is_symlink():
-                    import shutil
                     import sqlite3
                     import tempfile
 

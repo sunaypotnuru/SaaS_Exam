@@ -357,7 +357,9 @@ def test_student_view_guards_preview_dirty_leak_and_basename_extension():
     assert "IDLE_SCRATCH_PATH" in sv_src
     assert "isVirtualWorkspacePath(activeFile)" in sv_src
     assert "staleVirtual" in sv_src
-    assert "parts[parts.length - 1]" in sv_src
+    dp_src = (root / "frontend" / "src" / "services" / "draftPersistence.js").read_text(encoding="utf-8")
+    assert "validateWorkspacePath" in sv_src
+    assert "parts[parts.length - 1]" in dp_src
     assert "ALLOWED_FILE_EXTS" in sv_src
 
     # 2. BULK_INSERT completely removed; question paper cannot overwrite writable files; offline PDF renderer wired

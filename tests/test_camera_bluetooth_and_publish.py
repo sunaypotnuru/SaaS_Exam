@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "client_agent"))
 
 
 def test_enable_camera_proctoring_toggle_and_camless_exemption(client, fac):
-    # 1. Default ON (`enable_camera_proctoring: True`) on slot creation
+    # 1. Default OFF (`enable_camera_proctoring: False`) on slot creation (saves DB storage)
     r_def = client.post(
         "/api/faculty/slots",
         headers=fac,
@@ -34,8 +34,15 @@ def test_enable_camera_proctoring_toggle_and_camless_exemption(client, fac):
     )
     assert r_def.status_code == 200, r_def.text
     slot1 = r_def.json()["slot"]
-    assert slot1["enable_camera_proctoring"] is True
+    assert slot1["enable_camera_proctoring"] is False
     sid1 = slot1["id"]
+    en_cam = client.put(
+        f"/api/faculty/slots/{sid1}",
+        headers=fac,
+        json={"enable_camera_proctoring": True},
+    )
+    assert en_cam.status_code == 200, en_cam.text
+    assert (en_cam.json().get("slot") or en_cam.json()).get("enable_camera_proctoring") is True
 
     # Enroll two students: STU_NOCAM (desktop without camera) & STU_CAM (laptop with camera)
     for roll, name in (("UAICAM_NO01", "Desktop Student"), ("UAICAM_YES01", "Laptop Student")):

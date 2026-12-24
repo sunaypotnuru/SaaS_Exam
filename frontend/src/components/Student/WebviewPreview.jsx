@@ -33,7 +33,7 @@ export default function WebviewPreview({ htmlContent, files, activeFile = 'index
 
   useEffect(() => {
     const onMsg = (e) => {
-      if (iframeRef.current && e.source !== iframeRef.current.contentWindow) return;
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
       if (e?.data?.type === '__uai_preview_console') {
         const lvl = e.data.level || 'log';
         setConsoleLogs((prev) => [...prev.slice(-99), { level: lvl, text: String(e.data.text || ''), id: Date.now() + Math.random() }]);

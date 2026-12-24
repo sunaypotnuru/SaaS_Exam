@@ -32,10 +32,57 @@ const store = {
   },
 };
 
+const _localDraftArea = () => {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : sessionStorage;
+  } catch {
+    return sessionStorage;
+  }
+};
+
 export const draftStore = {
-  get: (key) => store.get(key),
-  set: (key, val) => store.set(key, val),
-  remove: (key) => store.set(key, null),
+  get: (key) => {
+    try {
+      const val = _localDraftArea().getItem(key);
+      if (val != null) return val;
+      return sessionStorage.getItem(key);
+    } catch { return null; }
+  },
+  set: (key, val) => {
+    try {
+      if (val == null) {
+        _localDraftArea().removeItem(key);
+        sessionStorage.removeItem(key);
+      } else {
+        _localDraftArea().setItem(key, val);
+      }
+    } catch {
+      try {
+        if (val != null) sessionStorage.setItem(key, val);
+      } catch { return; }
+    }
+  },
+  remove: (key) => {
+    try {
+      _localDraftArea().removeItem(key);
+      sessionStorage.removeItem(key);
+    } catch { return; }
+  },
+  clearAll: () => {
+    try {
+      [_localDraftArea(), sessionStorage].forEach((st) => {
+        if (!st) return;
+        const drop = [];
+        for (let i = 0; i < st.length; i += 1) {
+          const k = st.key(i);
+          if (k && (k.startsWith('ep_draft_v2:') || k.startsWith('uai_draft_') || k.startsWith('uai_mcq_'))) {
+            drop.push(k);
+          }
+        }
+        drop.forEach((k) => st.removeItem(k));
+      });
+    } catch { return; }
+  },
 };
 
 export const tokens = {
@@ -524,7 +571,35 @@ export const studentApi = {
     return window.URL.createObjectURL(blob);
   },
   files: () => s('GET', '/student/files'),
-  save: (files, keystrokes = 0) => s('PUT', '/student/files', { files, keystrokes }),
+  save: (files, keystrokes = 0, opts = {}) => s('PUT', '/student/files', { files, keystrokes }, opts),
+  saveKeepalive: (files, keystrokes = 0) => {
+    const body = JSON.stringify({ files, keystrokes });
+    const byteLen = typeof Blob !== 'undefined' ? new Blob([body]).size : body.length * 2;
+    if (byteLen > 60000) return false;
+    try {
+      const tok = tokens.student();
+      const hdrs = { 'Content-Type': 'application/json' };
+      if (tok) hdrs.Authorization = `Bearer ${tok}`;
+      fetch(`${API}/student/files`, { method: 'PUT', headers: hdrs, body, keepalive: true }).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  mcqResponseKeepalive: (question_id, selected_option, marked_review) => {
+    const body = JSON.stringify({ question_id, selected_option, marked_review });
+    const byteLen = typeof Blob !== 'undefined' ? new Blob([body]).size : body.length * 2;
+    if (byteLen > 60000) return false;
+    try {
+      const tok = tokens.student();
+      const hdrs = { 'Content-Type': 'application/json' };
+      if (tok) hdrs.Authorization = `Bearer ${tok}`;
+      fetch(`${API}/student/mcq/response`, { method: 'POST', headers: hdrs, body, keepalive: true }).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  },
   remove: (file_path) => s('POST', '/student/files/delete', { file_path }),
   rename: (old_path, new_path) => s('POST', '/student/files/rename', { old_path, new_path }),
   run: (entry_file, stdin, files) => s('POST', '/student/run', { entry_file, stdin, files }),
@@ -536,7 +611,7 @@ export const studentApi = {
   submit: (password, files) => s('POST', '/student/submit', { password, files }),
   mcqQuestions: () => s('GET', '/student/mcq/questions'),
   mcqResponse: (question_id, selected_option, marked_review) => s('POST', '/student/mcq/response', { question_id, selected_option, marked_review }),
-  mcqSubmit: (password) => s('POST', '/student/mcq/submit', { password }),
+  mcqSubmit: (password, responses = null) => s('POST', '/student/mcq/submit', responses && Object.keys(responses).length ? { password, responses } : { password }),
   messages: () => s('GET', '/student/messages'),
   sqlInfo: () => s('GET', '/student/sql-info'),
   sqlReset: () => s('POST', '/student/sql/reset'),
@@ -770,6 +845,7 @@ export const facultyApi = {
 };
 
 export const platformApi = {
+  config: () => f('GET', '/platform/config'),
   health: () => f('GET', '/platform/health'),
   metrics: () => f('GET', '/platform/metrics'),
   entitlementCatalog: () => f('GET', '/platform/entitlements/catalog'),

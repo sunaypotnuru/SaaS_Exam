@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
-  AlertTriangle, BookOpen, CheckCircle, Clock, Database, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, Minimize2, MessageSquare,
+  AlertTriangle, BookOpen, CheckCircle, Clock, Database, Download, FileCode, FilePlus, FileText, FlaskConical, Globe, Lock, Maximize2, Minimize2, MessageSquare,
   Pencil, Play, Save, ShieldAlert, ShieldCheck, Trash2, Wifi, WifiOff, X, Files, BarChart2, Image as ImageIcon,
   HelpCircle, Sparkles, Sun, Moon, ChevronUp, ChevronDown, Bookmark, RotateCcw, ChevronLeft, ChevronRight, Loader2,
   Folder, FolderPlus, FolderOpen, EyeOff, WrapText,
@@ -26,6 +26,17 @@ import useProctoring from '../../hooks/useProctoring';
 import { isExamFullscreen, isNativeKioskFs } from '../../utils/kioskFullscreen';
 import { installAppZoomHandler } from '../../utils/appZoom';
 import { studentApi, draftStore, isMac, syncDesktopChrome } from '../../services/api';
+import {
+  buildScopedDraftKey,
+  createFifoRunner,
+  createSeqGuard,
+  formatSaveTime,
+  getBackoffDelayMs,
+  readScopedDraft,
+  removeScopedDraft,
+  validateWorkspacePath,
+  writeScopedDraft,
+} from '../../services/draftPersistence';
 import { voiceAnnouncer } from '../../services/voice';
 import { isPreviewable } from '../../services/webviewUtils';
 
@@ -76,15 +87,15 @@ const LANG_TEMPLATES = {
   java: 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n',
   javascript: '// JavaScript Solution\nfunction main() {\n    // Write your solution here\n}\nmain();\n',
   typescript: '// TypeScript Solution\nfunction main(): void {\n    // Write your solution here\n}\nmain();\n',
-  html: '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8" />\n  <title>Solution</title>\n  <link rel="stylesheet" href="styles.css" />\n</head>\n<body>\n  <main id="app">\n    <h1>Hello World</h1>\n  </main>\n</body>\n</html>\n',
+  html: '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8" />\n  <title>Solution</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; }\n  </style>\n</head>\n<body>\n  <main id="app">\n    <h1>Hello World</h1>\n  </main>\n</body>\n</html>\n',
   css: '/* Stylesheet */\nbody {\n  font-family: system-ui, sans-serif;\n  margin: 0;\n  padding: 24px;\n}\n',
   react: 'import React, { useState } from "react";\n\nexport default function App() {\n  const [count, setCount] = useState(0);\n  return (\n    <div style={{ fontFamily: "system-ui, sans-serif", padding: 20 }}>\n      <h2>React Application</h2>\n      <button onClick={() => setCount((c) => c + 1)}>Clicks: {count}</button>\n    </div>\n  );\n}\n',
-  go: 'package main\n\nimport "fmt"\n\nfunc main() {\n    // Write your solution here\n    fmt.Println("Running")\n}\n',
-  rust: 'fn main() {\n    // Write your solution here\n}\n',
-  php: "<?php\n// PHP Solution\n",
-  ruby: "# Ruby Solution\n",
-  r: "# R Solution\n",
-  bash: "#!/usr/bin/env bash\n# Bash Solution\n",
+  go: 'package main\n\nimport "fmt"\n\nfunc main() {\n    fmt.Println("Running")\n}\n',
+  rust: 'fn main() {\n    println!("Running");\n}\n',
+  php: "<?php\nfunction solve(): void {\n    echo \"Running\\n\";\n}\nsolve();\n",
+  ruby: "def solve\n  puts 'Running'\nend\n\nsolve\n",
+  r: "solve <- function() {\n  cat('Running\\n')\n}\n\nsolve()\n",
+  bash: "#!/usr/bin/env bash\nset -euo pipefail\necho \"Running\"\n",
   sql: '-- SQL Solution\nSELECT 1;\n',
 };
 
@@ -107,6 +118,14 @@ const LANG_MAIN_FILES = {
   sql: 'solution.sql',
 };
 const ext = (p) => (p || '').split('.').pop().toLowerCase();
+const FILE_ICON_COLOR = {
+  py: '#38bdf8', js: '#facc15', mjs: '#facc15', cjs: '#facc15', jsx: '#22d3ee',
+  ts: '#3b82f6', tsx: '#60a5fa', java: '#f97316', c: '#94a3b8', h: '#94a3b8',
+  cpp: '#818cf8', cc: '#818cf8', cxx: '#818cf8', hpp: '#818cf8', go: '#06b6d4',
+  rs: '#fb923c', php: '#a78bfa', rb: '#f43f5e', r: '#60a5fa', sh: '#34d399',
+  bash: '#34d399', sql: '#f59e0b', html: '#fb7185', htm: '#fb7185', css: '#38bdf8',
+  json: '#eab308', md: '#cbd5e1',
+};
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp', 'bmp']);
 const isImage = (p) => IMAGE_EXTS.has(ext(p));
 const PDF_EXTS = new Set(['pdf']);
@@ -167,7 +186,8 @@ export default function StudentView({
   const clippedHeight = useViewportHeightClip();
   const roll = state.roll_number;
   const allowCodeCompletion = state.slot?.allow_code_completion ?? true;
-  const backupKey = `uai_unsaved_${state.slot?.id}_${roll}`;
+  const backupKey = useMemo(() => buildScopedDraftKey('ide', state.slot?.id, roll), [state.slot?.id, roll]);
+  const maxFilenameLen = Number(state.slot?.max_filename_length || 255);
   const [files, setFiles] = useState([]); // [{file_path}]
   const [contents, setContents] = useState({});
   const [dirty, setDirty] = useState({});
@@ -205,7 +225,8 @@ export default function StudentView({
   const [isFullscreen, setIsFullscreen] = useState(() => isExamFullscreen());
   const [assistant, setAssistant] = useState(null);
   const [preparingSubmit, setPreparingSubmit] = useState(false);
-  const [saveStatus, setSaveStatus] = useState('saved');
+  const [saveStatus, setSaveStatus] = useState('ready');
+  const [saveErrorMsg, setSaveErrorMsg] = useState('');
   const [lastSaved, setLastSaved] = useState(null);
   const [previewSourceFile, setPreviewSourceFile] = useState('index.html');
   const [running, setRunning] = useState(false);
@@ -279,7 +300,11 @@ export default function StudentView({
   const internalEditRef = useRef(false);
   const internalEditDepthRef = useRef(0);
   const suggestAcceptUntilRef = useRef(0);
-  const savePromiseRef = useRef(null);
+  const saveQueueRef = useRef(createFifoRunner());
+  const fileRevRef = useRef(createSeqGuard());
+  const saveRetryAttemptRef = useRef(0);
+  const typingSaveTimerRef = useRef(null);
+  const tabsRef = useRef(tabs);
   const saveRetryTimerRef = useRef(null);
   const rejectedSaveRef = useRef(new Map());
   const workspaceMutationLockRef = useRef(false);
@@ -352,12 +377,39 @@ export default function StudentView({
     readOnlyRef.current = readOnly;
   }, [readOnly]);
 
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
+
   const toast = useCallback((text, kind = 'warn') => {
     if (!text) return;
     try {
       window.dispatchEvent(new CustomEvent('uai:proctor-notice', { detail: { text: String(text), kind } }));
     } catch { /* ignore */ }
   }, []);
+
+  const downloadLocalBackup = useCallback(() => {
+    try {
+      const payload = {};
+      Object.keys(contentsRef.current).forEach((k) => {
+        if (!isVirtualWorkspacePath(k) && !customFoldersRef.current.has(k) && !readOnlyRef.current.includes(k) && !isBinary(k)) {
+          payload[k] = contentsRef.current[k] ?? '';
+        }
+      });
+      const blob = new Blob([JSON.stringify({ roll: roll, saved_at: new Date().toISOString(), files: payload }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `exam-backup-${String(roll || 'draft').replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Local backup downloaded.', 'info');
+    } catch (err) {
+      toast(err?.message || 'Could not download local backup.', 'error');
+    }
+  }, [roll, toast]);
 
   const formatCode = useCallback(() => {
     const ed = editorRef.current;
@@ -537,11 +589,14 @@ export default function StudentView({
         let restoredDirty = {};
         const roSet = new Set(fres.read_only || []);
         try {
-          const backup = JSON.parse(draftStore.get(backupKey) || '{}');
+          const entry = readScopedDraft(localStorage, backupKey) || readScopedDraft(sessionStorage, backupKey);
+          const backup = (entry && entry.data && typeof entry.data === 'object') ? entry.data : {};
           Object.entries(backup).forEach(([p, c]) => {
-            if ((p in map) && !roSet.has(p) && !isBinary(p) && !isVirtualWorkspacePath(p) && map[p] !== c) {
-              map[p] = c;
-              restoredDirty[p] = true;
+            if (!roSet.has(p) && !isBinary(p) && !isVirtualWorkspacePath(p) && typeof c === 'string') {
+              if (!(p in map) || map[p] !== c) {
+                map[p] = c;
+                restoredDirty[p] = true;
+              }
             }
           });
         } catch { restoredDirty = {}; }
@@ -603,60 +658,83 @@ export default function StudentView({
   }
 
   // ---- autosave -----------------------------------------------------------------------
-  const saveAll = useCallback(async ({ all = false } = {}) => {
-    if (workspaceMutationLockRef.current) return false;
-    while (savePromiseRef.current) {
-      const pending = savePromiseRef.current;
-      try {
-        await pending;
-      } catch {
-        /* ignore previous save errors so current save can proceed */
-      }
-      if (savePromiseRef.current === pending) {
-        savePromiseRef.current = null;
-      }
+  const persistDirtyLocal = useCallback((dirtyMap = dirtyRef.current) => {
+    const dNow = Object.keys(dirtyMap).filter((k) => dirtyMap[k]);
+    if (!dNow.length) {
+      removeScopedDraft(localStorage, backupKey);
+      draftStore.remove(backupKey);
+      return;
     }
+    const snap = Object.fromEntries(dNow.map((k) => [k, contentsRef.current[k] ?? '']));
+    writeScopedDraft(localStorage, backupKey, snap);
+  }, [backupKey]);
 
-    const dirtyPaths = Object.keys(dirtyRef.current).filter((p) => dirtyRef.current[p]);
-    const rawPaths = all ? Object.keys(contentsRef.current) : dirtyPaths;
-    const isNonEditable = (p) => isVirtualWorkspacePath(p) || customFolders.has(p) || readOnly.includes(p) || isBinary(p);
-    const staleVirtual = dirtyPaths.filter(isNonEditable);
-    const paths = rawPaths.filter((p) => {
-      if (isNonEditable(p)) return false;
-      const rejSnap = rejectedSaveRef.current.get(p);
-      if (rejSnap !== undefined && rejSnap === (contentsRef.current[p] ?? '')) return false;
-      return true;
-    });
-    if (!paths.length && !staleVirtual.length) return true;
+  const scheduleSaveRetry = useCallback((err) => {
+    if (saveRetryTimerRef.current) return;
+    const isTransient = !err?.status || err.status === 0 || err.status === 503 || err.status === 429 || err.status >= 500;
+    if (!isTransient) return;
+    const delay = getBackoffDelayMs(saveRetryAttemptRef.current);
+    saveRetryAttemptRef.current += 1;
+    saveRetryTimerRef.current = setTimeout(() => {
+      saveRetryTimerRef.current = null;
+      if (Object.values(dirtyRef.current).some(Boolean)) {
+        saveAllRef.current?.().catch(() => {});
+      }
+    }, delay);
+  }, []);
 
-    const runSave = async () => {
+  const saveAll = useCallback(({ all = false, includeRejected = false } = {}) => {
+    if (workspaceMutationLockRef.current) return Promise.resolve(false);
+    return saveQueueRef.current(async () => {
+      if (workspaceMutationLockRef.current) return false;
+      const dirtyPaths = Object.keys(dirtyRef.current).filter((p) => dirtyRef.current[p]);
+      const rawPaths = all ? Object.keys(contentsRef.current) : dirtyPaths;
+      const isNonEditable = (p) => isVirtualWorkspacePath(p) || customFoldersRef.current.has(p) || readOnlyRef.current.includes(p) || isBinary(p);
+      const staleVirtual = dirtyPaths.filter(isNonEditable);
+      const paths = rawPaths.filter((p) => {
+        if (isNonEditable(p)) return false;
+        if (!includeRejected) {
+          const rejSnap = rejectedSaveRef.current.get(p);
+          if (rejSnap !== undefined && rejSnap === (contentsRef.current[p] ?? '')) return false;
+        }
+        return true;
+      });
+      if (!paths.length && !staleVirtual.length) {
+        return rejectedSaveRef.current.size === 0;
+      }
+
       if (saveRetryTimerRef.current) {
         clearTimeout(saveRetryTimerRef.current);
         saveRetryTimerRef.current = null;
       }
       setSaveStatus('saving');
-      const payload = paths.filter((p) => !readOnly.includes(p) && !isBinary(p)).map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
+      const snapshotRevs = new Map();
+      const payload = paths.map((p) => {
+        const content = contentsRef.current[p] ?? '';
+        const rev = fileRevRef.current.next(p);
+        snapshotRevs.set(p, { content, rev });
+        return { file_path: p, file_content: content };
+      });
       const ks = keystrokesRef.current;
       const savedMap = new Map();
+      const rejectedNow = [];
       let lastPerFileErr = null;
       try {
         if (payload.length) {
           try {
             await studentApi.save(payload, ks);
             keystrokesRef.current = Math.max(0, keystrokesRef.current - ks);
-            payload.forEach((item) => savedMap.set(item.file_path, item.file_content));
+            payload.forEach((item) => {
+              savedMap.set(item.file_path, item.file_content);
+              rejectedSaveRef.current.delete(item.file_path);
+            });
           } catch (batchErr) {
-            // If ONE bad/colliding file rejected a single OR batch save (400/403/409/413), isolate and stop 400 retry storms
-            if (batchErr?.status && [400, 403, 409, 413].includes(batchErr.status)) {
+            if (batchErr?.status && [400, 403, 409, 413, 422].includes(batchErr.status)) {
               if (payload.length === 1) {
                 const only = payload[0];
                 lastPerFileErr = batchErr;
-                if (batchErr.status === 400 || batchErr.status === 403) {
-                  rejectedSaveRef.current.set(only.file_path, only.file_content);
-                  staleVirtual.push(only.file_path);
-                } else {
-                  throw batchErr;
-                }
+                rejectedSaveRef.current.set(only.file_path, only.file_content);
+                rejectedNow.push(`${only.file_path}: ${batchErr.message || 'rejected'}`);
               } else {
                 let ksSent = false;
                 let aborted = false;
@@ -675,14 +753,13 @@ export default function StudentView({
                     lastPerFileErr = oneErr;
                     if (oneErr?.status === 401) {
                       aborted = true;
-                    } else if (oneErr?.status === 400 || oneErr?.status === 403) {
-                      // Stop infinite autosave 400 retry storms (37k+ seen in exam logs) for unchanged invalid paths.
+                    } else if (oneErr?.status && [400, 403, 409, 413, 422].includes(oneErr.status)) {
                       rejectedSaveRef.current.set(item.file_path, item.file_content);
-                      staleVirtual.push(item.file_path);
+                      rejectedNow.push(`${item.file_path}: ${oneErr.message || 'rejected'}`);
                     }
                   }
                 }
-                if (savedMap.size === 0 && staleVirtual.length === 0) throw (lastPerFileErr || batchErr);
+                if (savedMap.size === 0 && rejectedNow.length === 0) throw (lastPerFileErr || batchErr);
               }
             } else {
               throw batchErr;
@@ -692,59 +769,44 @@ export default function StudentView({
         const nextDirty = { ...dirtyRef.current };
         staleVirtual.forEach((vp) => { delete nextDirty[vp]; });
         savedMap.forEach((savedContent, p) => {
-          if (nextDirty[p] && contentsRef.current[p] === savedContent) {
+          const snap = snapshotRevs.get(p);
+          if (nextDirty[p] && contentsRef.current[p] === savedContent && (!snap || fileRevRef.current.isLatest(p, snap.rev))) {
             delete nextDirty[p];
           }
         });
-        const remainingDirty = Object.keys(nextDirty).filter((k) => nextDirty[k]);
-        const stillDirty = remainingDirty.length > 0;
-        if (!stillDirty) {
-          draftStore.remove(backupKey);
-        } else {
-          try {
-            draftStore.set(backupKey, JSON.stringify(Object.fromEntries(remainingDirty.map((k) => [k, contentsRef.current[k]]))));
-          } catch { /* ignore */ }
-        }
+        const stillDirty = Object.keys(nextDirty).some((k) => nextDirty[k]);
         dirtyRef.current = nextDirty;
         setDirty(nextDirty);
-        setSaveStatus(lastPerFileErr ? 'error' : (stillDirty ? 'dirty' : 'saved'));
-        setLastSaved(new Date());
-        if (lastPerFileErr) {
-          if (!lastPerFileErr.status || lastPerFileErr.status === 0 || lastPerFileErr.status === 503 || lastPerFileErr.status === 429) {
-            saveRetryTimerRef.current = setTimeout(() => {
-              saveRetryTimerRef.current = null;
-              if (Object.values(dirtyRef.current).some(Boolean)) saveAllRef.current?.().catch(() => {});
-            }, 1500);
-          } else {
-            toast(`Some file(s) could not be saved: ${lastPerFileErr.message}`, 'error');
+        persistDirtyLocal(nextDirty);
+        if (lastPerFileErr || rejectedSaveRef.current.size > 0) {
+          const msg = rejectedNow.join(' | ') || lastPerFileErr?.message || 'One or more files failed validation.';
+          setSaveErrorMsg(msg);
+          setSaveStatus('error');
+          if (lastPerFileErr) {
+            scheduleSaveRetry(lastPerFileErr);
+            if (rejectedNow.length) toast(`Save rejected: ${msg}`, 'error');
           }
+          return false;
         }
-        return !lastPerFileErr;
+        saveRetryAttemptRef.current = 0;
+        setSaveErrorMsg('');
+        setSaveStatus(stillDirty ? 'dirty' : 'saved');
+        setLastSaved(new Date());
+        return true;
       } catch (e) {
-        try {
-          const dNow = Object.keys(dirtyRef.current).filter((k) => dirtyRef.current[k]);
-          if (dNow.length) {
-            draftStore.set(backupKey, JSON.stringify(Object.fromEntries(dNow.map((k) => [k, contentsRef.current[k]]))));
-          }
-        } catch { /* ignore */ }
-        setSaveStatus('error');
-        if (!e.status || e.status === 0 || e.status === 503 || e.status === 429) {
-          saveRetryTimerRef.current = setTimeout(() => {
-            saveRetryTimerRef.current = null;
-            if (Object.values(dirtyRef.current).some(Boolean)) saveAllRef.current?.().catch(() => {});
-          }, 1500);
+        persistDirtyLocal(dirtyRef.current);
+        const isOffline = !e?.status || e.status === 0 || e.status === 503 || e.status === 429 || e.status >= 500;
+        setSaveStatus(isOffline ? 'offline' : 'error');
+        setSaveErrorMsg(e?.message || 'Save failed.');
+        if (isOffline) {
+          scheduleSaveRetry(e);
         } else {
           toast(`Save failed: ${e.message}`, 'error');
         }
         throw e;
-      } finally {
-        savePromiseRef.current = null;
       }
-    };
-
-    savePromiseRef.current = runSave();
-    return savePromiseRef.current;
-  }, [backupKey, customFolders, readOnly, toast]);
+    });
+  }, [persistDirtyLocal, scheduleSaveRetry, toast]);
 
   useEffect(() => {
     saveAllRef.current = saveAll;
@@ -756,6 +818,49 @@ export default function StudentView({
     }, 4000);
     return () => clearInterval(t);
   }, [workable, saveAll]);
+
+  useEffect(() => {
+    const flushKeepalive = (ev) => {
+      if (ev && ev.type === 'blur' && document.activeElement && document.activeElement.tagName === 'IFRAME') {
+        const frameRole = document.activeElement.getAttribute('data-exam-internal-frame');
+        if (frameRole === 'pdf' || frameRole === 'preview') return;
+      }
+      const dKeys = Object.keys(dirtyRef.current).filter((p) => {
+        if (!dirtyRef.current[p]) return false;
+        return !isVirtualWorkspacePath(p) && !customFoldersRef.current.has(p) && !readOnlyRef.current.includes(p) && !isBinary(p);
+      });
+      if (!dKeys.length) return;
+      persistDirtyLocal(dirtyRef.current);
+      const payload = dKeys.map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
+      const ks = ev && ev.type === 'blur' ? 0 : keystrokesRef.current;
+      studentApi.saveKeepalive(payload, ks);
+    };
+    const onOnline = () => {
+      if (Object.values(dirtyRef.current).some(Boolean)) {
+        saveRetryAttemptRef.current = 0;
+        saveAllRef.current?.({ includeRejected: false }).catch(() => {});
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushKeepalive();
+    };
+    window.addEventListener('beforeunload', flushKeepalive);
+    window.addEventListener('pagehide', flushKeepalive);
+    window.addEventListener('blur', flushKeepalive);
+    window.addEventListener('ep:flush-draft', flushKeepalive);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushKeepalive);
+      window.removeEventListener('pagehide', flushKeepalive);
+      window.removeEventListener('blur', flushKeepalive);
+      window.removeEventListener('ep:flush-draft', flushKeepalive);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (typingSaveTimerRef.current) clearTimeout(typingSaveTimerRef.current);
+      if (saveRetryTimerRef.current) clearTimeout(saveRetryTimerRef.current);
+    };
+  }, [persistDirtyLocal]);
 
   // final flush + fallback state poll when time runs out (server grace window)
   useEffect(() => {
@@ -782,7 +887,7 @@ export default function StudentView({
           await new Promise((r) => setTimeout(r, 250));
           ok = await saveAll();
         }
-        if (ok) toast('All changes saved (Ctrl+S)', 'success', 2000);
+        if (ok) toast('All changes saved (Ctrl+S)', 'success');
       } catch { /* saveAll handles error feedback */ }
     };
     window.addEventListener('uai-save-code', handleSave);
@@ -858,12 +963,10 @@ export default function StudentView({
     const d = Object.keys(dirty).filter((p) => dirty[p]);
     if (!d.length) return undefined;
     const timer = setTimeout(() => {
-      try {
-        draftStore.set(backupKey, JSON.stringify(Object.fromEntries(d.map((p) => [p, contents[p]]))));
-      } catch { /* ignore */ }
-    }, 500);
+      persistDirtyLocal(dirtyRef.current);
+    }, 200);
     return () => clearTimeout(timer);
-  }, [contents, dirty, backupKey]);
+  }, [contents, dirty, persistDirtyLocal]);
 
   // ---- proctoring -------------------------------------------------------------------
   useProctoring({
@@ -1011,9 +1114,16 @@ export default function StudentView({
     const nextVal = value ?? '';
     contentsRef.current = { ...contentsRef.current, [curActive]: nextVal };
     dirtyRef.current = { ...dirtyRef.current, [curActive]: true };
+    fileRevRef.current.next(curActive);
+    rejectedSaveRef.current.delete(curActive);
     setContents((c) => ({ ...c, [curActive]: nextVal }));
     setDirty((d) => ({ ...d, [curActive]: true }));
     setSaveStatus('dirty');
+    if (typingSaveTimerRef.current) clearTimeout(typingSaveTimerRef.current);
+    typingSaveTimerRef.current = setTimeout(() => {
+      typingSaveTimerRef.current = null;
+      if (Object.values(dirtyRef.current).some(Boolean)) saveAllRef.current?.().catch(() => {});
+    }, 1300);
   }, []);
 
   const setDiagnostics = useCallback((diags, file) => {
@@ -1108,107 +1218,64 @@ export default function StudentView({
     allFolderPathsRef.current = allFolderPaths;
   }, [allFolderPaths]);
 
-  const validName = (name, ignoreFrom = null) => {
-    const n = (name || '').trim().replace(/\\/g, '/');
-    if (!n || n.length > 200 || n.startsWith('/') || n.includes('..') || n.split('/').some((s) => s.startsWith('.') || !s)) return 'Invalid file name.';
-    if (!/^[\w\-./ ]+$/.test(n)) return 'Use letters, digits, - _ . / only.';
-    const parts = n.split('/');
-    if (parts.length > 6) return 'Folder nesting depth cannot exceed 6 levels.';
-    if (parts.some((seg) => /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(seg.trim()))) {
-      return 'Reserved system file or folder name is not allowed.';
-    }
-    const base = parts[parts.length - 1] || '';
-    const dotIdx = base.lastIndexOf('.');
-    const upperBase = base.toUpperCase();
-    const hasExt = dotIdx > 0 && dotIdx < base.length - 1;
-    if (!hasExt && upperBase !== 'MAKEFILE' && upperBase !== 'README') {
-      return 'Add a file extension (e.g. .py, .cpp, .sql, .html).';
-    }
-    const fext = hasExt ? base.slice(dotIdx + 1).toLowerCase() : '';
-    if (fext === 'pdf') {
-      return 'PDF files cannot be created as writable code files.';
-    }
-    if (fext && !ALLOWED_FILE_EXTS.has(fext)) {
-      return `File type .${fext} is not permitted in this examination.`;
-    }
-    const lang = (fext === 'jsx' || fext === 'tsx')
-      ? 'react'
-      : (fext === 'html' || fext === 'htm')
-        ? 'html'
-        : (fext === 'css')
-          ? 'css'
-          : runLang(n);
-    if (lang && allowed.length && !allowed.includes(lang)) return `${lang} is not permitted in this exam.`;
-    const nLow = n.toLowerCase();
-    if (
-      files.some((f) => f.file_path !== ignoreFrom && f.file_path.toLowerCase() === nLow) ||
-      Object.keys(contentsRef.current).some((k) => k !== ignoreFrom && k.toLowerCase() === nLow) ||
-      Array.from(allFolderPathsRef.current).some((fp) => fp.toLowerCase() === nLow)
-    ) {
-      return 'A file or folder with that name already exists.';
-    }
-    let prefix = '';
-    for (let i = 0; i < parts.length - 1; i++) {
-      prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
-      const pLow = prefix.toLowerCase();
-      if (files.some((f) => f.file_path !== ignoreFrom && f.file_path.toLowerCase() === pLow)) {
-        return `Parent path "${prefix}" collides with an existing file.`;
-      }
-    }
-    return null;
-  };
+  const validName = (name, ignoreFrom = null) => validateWorkspacePath(name, {
+    maxLength: maxFilenameLen,
+    allowedExts: ALLOWED_FILE_EXTS,
+    allowedLanguages: allowed,
+    detectLang: (n, fext) => (
+      (fext === 'jsx' || fext === 'tsx')
+        ? 'react'
+        : (fext === 'html' || fext === 'htm')
+          ? 'html'
+          : (fext === 'css')
+            ? 'css'
+            : runLang(n)
+    ),
+    existingFiles: Array.from(new Set([...files.map((f) => f.file_path), ...Object.keys(contentsRef.current)])),
+    existingFolders: Array.from(allFolderPathsRef.current),
+    ignoreFrom,
+  });
   const createFile = async () => {
+    if (state.slot?.allow_file_create === false) {
+      setNewName(null);
+      toast('Creating new files is disabled by exam policy.', 'error');
+      return;
+    }
     const err = validName(newName);
     if (err) { toast(err, 'error'); return; }
     const p = newName.trim().replace(/\\/g, '/');
     contentsRef.current = { ...contentsRef.current, [p]: '' };
     dirtyRef.current = { ...dirtyRef.current, [p]: true };
+    persistDirtyLocal(dirtyRef.current);
     setContents((c) => ({ ...c, [p]: '' }));
     setFiles((f) => [...f, { file_path: p }].sort((a, b) => a.file_path.localeCompare(b.file_path)));
     setDirty((d) => ({ ...d, [p]: true }));
     setNewName(null);
     openFile(p);
     try {
-      while (savePromiseRef.current) {
-        try { await savePromiseRef.current; } catch { /* ignore */ }
-      }
-      const runCreateSave = async () => {
+      await saveQueueRef.current(async () => {
         const latestBody = contentsRef.current[p] ?? '';
+        const rev = fileRevRef.current.next(p);
+        setSaveStatus('saving');
         await studentApi.save([{ file_path: p, file_content: latestBody }]);
-        if (contentsRef.current[p] === latestBody) {
+        if (contentsRef.current[p] === latestBody && fileRevRef.current.isLatest(p, rev)) {
           const nextDirtyRef = { ...dirtyRef.current };
           delete nextDirtyRef[p];
           dirtyRef.current = nextDirtyRef;
-          setDirty((d) => {
-            if (contentsRef.current[p] !== latestBody) return d;
-            const n = { ...d };
-            delete n[p];
-            return n;
-          });
+          setDirty(nextDirtyRef);
+          persistDirtyLocal(nextDirtyRef);
+          setSaveStatus(Object.values(nextDirtyRef).some(Boolean) ? 'dirty' : 'saved');
+          setLastSaved(new Date());
+          setSaveErrorMsg('');
         }
-      };
-      const pending = runCreateSave();
-      savePromiseRef.current = pending;
-      try {
-        await pending;
-      } finally {
-        if (savePromiseRef.current === pending) savePromiseRef.current = null;
-      }
+      });
     } catch (e) {
       const isTransient = !e?.status || e.status === 0 || e.status === 429 || e.status >= 500;
       if (isTransient) {
-        try {
-          const dNow = Object.keys(dirtyRef.current).filter((k) => dirtyRef.current[k]);
-          if (dNow.length) {
-            draftStore.set(backupKey, JSON.stringify(Object.fromEntries(dNow.map((k) => [k, contentsRef.current[k]]))));
-          }
-        } catch { /* ignore */ }
-        if (!saveRetryTimerRef.current) {
-          saveRetryTimerRef.current = setTimeout(() => {
-            saveRetryTimerRef.current = null;
-            if (Object.values(dirtyRef.current).some(Boolean)) saveAllRef.current?.().catch(() => {});
-          }, 1500);
-        }
+        persistDirtyLocal(dirtyRef.current);
+        setSaveStatus('offline');
+        setSaveErrorMsg(e?.message || 'Saved locally; retrying server sync...');
+        scheduleSaveRetry(e);
         toast(e?.message || 'Saved locally; retrying server sync...', 'warning');
       } else {
         if ((contentsRef.current[p] || '') === '') {
@@ -1223,11 +1290,13 @@ export default function StudentView({
           setDirty((d) => { const n = { ...d }; delete n[p]; return n; });
           setTabs((t) => t.filter((x) => x !== p));
           if (activeFileRef.current === p) {
-            const nxt = tabs.filter((x) => x !== p).slice(-1)[0] || null;
+            const nxt = tabsRef.current.filter((x) => x !== p).slice(-1)[0] || null;
             activeFileRef.current = nxt;
             setActiveFile(nxt);
           }
         }
+        setSaveStatus('error');
+        setSaveErrorMsg(e?.message || 'File creation rejected.');
         toast(e.message, 'error');
       }
     }
@@ -1237,9 +1306,7 @@ export default function StudentView({
     if (state.slot?.allow_file_create === false) { toast('Deleting workspace files is disabled by exam policy.', 'error'); return; }
     workspaceMutationLockRef.current = true;
     try {
-      while (savePromiseRef.current) {
-        try { await savePromiseRef.current; } catch { /* ignore stale save before delete */ }
-      }
+      await saveQueueRef.current(async () => undefined);
       await studentApi.remove(p);
       const monaco = monacoRef.current;
       if (monaco) {
@@ -1270,13 +1337,8 @@ export default function StudentView({
         }
         return n;
       });
-      try {
-        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-        if (backup[p] !== undefined) {
-          delete backup[p];
-          draftStore.set(backupKey, JSON.stringify(backup));
-        }
-      } catch { /* ignore */ }
+      persistDirtyLocal(nextDirtyRef);
+      fileRevRef.current.clear(p);
       toast(`Deleted ${p}`, 'info');
     } catch (e) {
       toast(e.message, 'error');
@@ -1302,14 +1364,19 @@ export default function StudentView({
     if (cleanTo === from) { setRenaming(null); return; }
     workspaceMutationLockRef.current = true;
     try {
-      while (savePromiseRef.current) {
-        try { await savePromiseRef.current; } catch { /* ignore stale save before rename */ }
-      }
+      await saveQueueRef.current(async () => undefined);
       if (dirtyRef.current[from] && contentsRef.current[from] !== undefined) {
         try {
           await studentApi.save([{ file_path: from, file_content: contentsRef.current[from] ?? '' }]);
-        } catch {
-          /* continue rename even if pre-flush failed cleanly */
+          const clearedDirty = { ...dirtyRef.current };
+          delete clearedDirty[from];
+          dirtyRef.current = clearedDirty;
+          setDirty(clearedDirty);
+        } catch (flushErr) {
+          toast(`Rename aborted: could not save "${from}" first (${flushErr?.message || 'save failed'}).`, 'error');
+          setSaveStatus('error');
+          setSaveErrorMsg(flushErr?.message || 'Pre-rename save failed.');
+          return;
         }
       }
       await studentApi.rename(from, cleanTo);
@@ -1329,14 +1396,8 @@ export default function StudentView({
         rejectedSaveRef.current.set(cleanTo, rejectedSaveRef.current.get(from));
         rejectedSaveRef.current.delete(from);
       }
-      try {
-        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-        if (backup[from] !== undefined) {
-          backup[cleanTo] = backup[from];
-          delete backup[from];
-          draftStore.set(backupKey, JSON.stringify(backup));
-        }
-      } catch { /* ignore */ }
+      fileRevRef.current.clear(from);
+      persistDirtyLocal(nextDirtyRef);
       const movedContent = contentsRef.current[from] ?? '';
       const nextContentsRef = { ...contentsRef.current, [cleanTo]: movedContent };
       delete nextContentsRef[from];
@@ -1431,15 +1492,16 @@ export default function StudentView({
     const newPrefix = `${cleanTo}/`;
     workspaceMutationLockRef.current = true;
     try {
-      while (savePromiseRef.current) {
-        try { await savePromiseRef.current; } catch { /* ignore stale save before folder rename */ }
-      }
+      await saveQueueRef.current(async () => undefined);
       const dirtyInside = Object.keys(dirtyRef.current).filter((k) => dirtyRef.current[k] && k.startsWith(prefix));
       if (dirtyInside.length) {
         try {
           await studentApi.save(dirtyInside.map((k) => ({ file_path: k, file_content: contentsRef.current[k] ?? '' })));
-        } catch {
-          /* proceed with rename */
+        } catch (flushErr) {
+          toast(`Folder rename aborted: could not save edits first (${flushErr?.message || 'save failed'}).`, 'error');
+          setSaveStatus('error');
+          setSaveErrorMsg(flushErr?.message || 'Pre-rename save failed.');
+          return;
         }
       }
       await studentApi.rename(from, cleanTo);
@@ -1462,18 +1524,6 @@ export default function StudentView({
           rejectedSaveRef.current.delete(k);
         }
       });
-      try {
-        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-        let changed = false;
-        Object.keys(backup).forEach((k) => {
-          if (k.startsWith(prefix)) {
-            backup[newPrefix + k.slice(prefix.length)] = backup[k];
-            delete backup[k];
-            changed = true;
-          }
-        });
-        if (changed) draftStore.set(backupKey, JSON.stringify(backup));
-      } catch { /* ignore */ }
       const nextContents = { ...contentsRef.current };
       Object.keys(contentsRef.current).forEach((k) => {
         if (k.startsWith(prefix)) {
@@ -1492,6 +1542,7 @@ export default function StudentView({
       });
       dirtyRef.current = nextDirty;
       setDirty(nextDirty);
+      persistDirtyLocal(nextDirty);
       const nextFolders = new Set();
       customFoldersRef.current.forEach((fp) => {
         if (fp === from) nextFolders.add(cleanTo);
@@ -1527,9 +1578,7 @@ export default function StudentView({
     }
     workspaceMutationLockRef.current = true;
     try {
-      while (savePromiseRef.current) {
-        try { await savePromiseRef.current; } catch { /* ignore */ }
-      }
+      await saveQueueRef.current(async () => undefined);
       await studentApi.remove(folderPath);
       const prefix = folderPath.endsWith('/') ? folderPath : `${folderPath}/`;
       const monaco = monacoRef.current;
@@ -1560,17 +1609,7 @@ export default function StudentView({
       if (lastCodeTabRef.current && (lastCodeTabRef.current === folderPath || lastCodeTabRef.current.startsWith(prefix))) {
         lastCodeTabRef.current = null;
       }
-      try {
-        const backup = JSON.parse(draftStore.get(backupKey) || '{}');
-        let changed = false;
-        Object.keys(backup).forEach((k) => {
-          if (k === folderPath || k.startsWith(prefix)) {
-            delete backup[k];
-            changed = true;
-          }
-        });
-        if (changed) draftStore.set(backupKey, JSON.stringify(backup));
-      } catch { /* ignore */ }
+      persistDirtyLocal(nextDirtyRef);
       setFiles((prev) => prev.filter((f) => !f.file_path.startsWith(prefix) && f.file_path !== folderPath));
       setContents((prev) => {
         const next = { ...prev };
@@ -1656,48 +1695,125 @@ export default function StudentView({
     return root;
   }, [files, allFolderPaths]);
 
+  const folderHasDirty = useCallback((folderPath) => {
+    const pfx = `${folderPath}/`;
+    return Object.keys(dirty).some((k) => dirty[k] && k.startsWith(pfx));
+  }, [dirty]);
+
+  const handleTreeKeyDown = (e, item) => {
+    if (e.target !== e.currentTarget) return;
+    const treeRoot = e.currentTarget.closest('[role="tree"]');
+    const getItems = () => (treeRoot ? Array.from(treeRoot.querySelectorAll('[role="treeitem"]')) : []);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = getItems();
+      const idx = items.indexOf(e.currentTarget);
+      if (idx >= 0) {
+        const nextIdx = e.key === 'ArrowDown' ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+        items[nextIdx]?.focus();
+      }
+      return;
+    }
+    if (item.isDir) {
+      if (e.key === 'ArrowRight' && collapsedFolders.has(item.path)) {
+        e.preventDefault();
+        toggleFolder(item.path);
+      } else if (e.key === 'ArrowLeft' && !collapsedFolders.has(item.path)) {
+        e.preventDefault();
+        toggleFolder(item.path);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleFolder(item.path);
+      } else if (e.key === 'F2' && workable && state.slot?.allow_file_create !== false) {
+        e.preventDefault();
+        setRenaming({ from: item.path, to: item.path, isDir: true });
+      } else if (e.key === 'Delete' && workable && state.slot?.allow_file_create !== false) {
+        e.preventDefault();
+        setConfirmModal({
+          title: 'Delete folder',
+          message: `Delete folder "${item.path}" and all files inside it?`,
+          confirmText: 'Delete folder',
+          confirmStyle: 'danger',
+          onConfirm: () => {
+            setConfirmModal(null);
+            deleteFolder(item.path);
+          },
+        });
+      }
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openFile(item.path);
+    } else if (e.key === 'F2' && !readOnly.includes(item.path) && workable && state.slot?.allow_file_create !== false && (item.path in contents)) {
+      e.preventDefault();
+      setRenaming({ from: item.path, to: item.path });
+    } else if (e.key === 'Delete' && !readOnly.includes(item.path) && workable && state.slot?.allow_file_create !== false && (item.path in contents)) {
+      e.preventDefault();
+      setConfirmModal({
+        title: 'Delete file',
+        message: `Delete "${item.path}" from your workspace? This cannot be undone.`,
+        confirmText: 'Delete file',
+        confirmStyle: 'danger',
+        onConfirm: () => {
+          setConfirmModal(null);
+          deleteFile(item.path);
+        },
+      });
+    }
+  };
+
   const renderTree = (node, level = 0) => {
     const subfolderKeys = Object.keys(node.children).sort();
     const sortedFiles = [...node.files].sort((a, b) => a.file_path.localeCompare(b.file_path));
+    const isEmpty = subfolderKeys.length === 0 && sortedFiles.length === 0;
 
     return (
       <React.Fragment key={node.path || 'root'}>
         {subfolderKeys.map((key) => {
           const childNode = node.children[key];
           const isCollapsed = collapsedFolders.has(childNode.path);
+          const hasDirtyChild = folderHasDirty(childNode.path);
           if (renaming?.from === childNode.path && renaming?.isDir) {
             return (
               <div key={childNode.path} className="side-input" style={{ paddingLeft: `${8 + level * 14}px` }}>
                 <input
                   autoFocus
+                  aria-label="Rename folder"
                   value={renaming.to}
                   onChange={(e) => setRenaming({ from: childNode.path, to: e.target.value, isDir: true })}
+                  onBlur={() => setRenaming(null)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') renameFolder();
                     if (e.key === 'Escape') setRenaming(null);
                   }}
                 />
-                <button onClick={renameFolder}>OK</button>
+                <button onMouseDown={(e) => e.preventDefault()} onClick={renameFolder}>OK</button>
               </div>
             );
           }
           return (
-            <div key={childNode.path}>
+            <div key={childNode.path} role="none">
               <div
+                role="treeitem"
+                tabIndex={0}
+                aria-level={level + 1}
+                aria-expanded={!isCollapsed}
                 className="file-row folder-row"
                 style={{ paddingLeft: `${8 + level * 14}px`, userSelect: 'none' }}
                 onClick={() => toggleFolder(childNode.path)}
+                onKeyDown={(e) => handleTreeKeyDown(e, { isDir: true, path: childNode.path })}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginRight: 4, color: 'var(--muted, #9ca3af)' }}>
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                 </span>
                 {isCollapsed ? <Folder size={14} color="#60a5fa" /> : <FolderOpen size={14} color="#93c5fd" />}
-                <span className="mono" style={{ fontWeight: 600, fontSize: '.84rem' }}>
+                <span className="mono" title={childNode.path} style={{ fontWeight: 600, fontSize: '.84rem' }}>
                   {childNode.name}
                 </span>
+                {hasDirtyChild && <i className="dirty-dot folder-dirty" title="Contains unsaved changes" aria-label="Contains unsaved changes" />}
                 {workable && state.slot?.allow_file_create !== false && (
                   <span className="file-actions">
                     <button
+                      aria-label={`New file in ${childNode.name}`}
                       title="New file in this folder"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1708,6 +1824,7 @@ export default function StudentView({
                       <FilePlus size={12} />
                     </button>
                     <button
+                      aria-label={`Rename folder ${childNode.name}`}
                       title="Rename folder"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1717,6 +1834,7 @@ export default function StudentView({
                       <Pencil size={12} />
                     </button>
                     <button
+                      aria-label={`Delete folder ${childNode.name}`}
                       title="Delete folder"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1737,7 +1855,12 @@ export default function StudentView({
                   </span>
                 )}
               </div>
-              {!isCollapsed && renderTree(childNode, level + 1)}
+              {!isCollapsed && (
+                <div className="tree-children" role="group">
+                  <span className="tree-indent-guide" style={{ left: `${14 + level * 14}px` }} aria-hidden="true" />
+                  {renderTree(childNode, level + 1)}
+                </div>
+              )}
             </div>
           );
         })}
@@ -1745,50 +1868,85 @@ export default function StudentView({
         {sortedFiles.map((f) => {
           const p = f.file_path;
           const basename = p.split('/').pop();
+          const fext = ext(p);
+          const iconColor = FILE_ICON_COLOR[fext];
           if (renaming?.from === p) {
             return (
               <div key={p} className="side-input" style={{ paddingLeft: `${8 + level * 14}px` }}>
                 <input
                   autoFocus
+                  aria-label={`Rename ${basename}`}
                   value={renaming.to}
                   onChange={(e) => setRenaming({ from: p, to: e.target.value })}
+                  onBlur={() => setRenaming(null)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') renameFile();
                     if (e.key === 'Escape') setRenaming(null);
                   }}
                 />
-                <button onClick={renameFile}>OK</button>
+                <button onMouseDown={(e) => e.preventDefault()} onClick={renameFile}>OK</button>
               </div>
             );
           }
           return (
             <div
               key={p}
+              role="treeitem"
+              tabIndex={0}
+              aria-level={level + 1}
+              aria-selected={activeFile === p}
               className={`file-row ${activeFile === p ? 'on' : ''}`}
               style={{ paddingLeft: `${8 + (level > 0 ? (level * 14 + 18) : 4)}px` }}
               onClick={() => openFile(p)}
+              onKeyDown={(e) => handleTreeKeyDown(e, { isDir: false, path: p })}
             >
-              {readOnly.includes(p) ? <Lock size={13} /> : isPdf(p) ? <FileText size={14} color="#ef4444" /> : isDoc(p) ? <FileText size={14} color="#3b82f6" /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} />}
+              {readOnly.includes(p) ? <Lock size={13} /> : isPdf(p) ? <FileText size={14} color="#ef4444" /> : isDoc(p) ? <FileText size={14} color="#3b82f6" /> : isImage(p) ? <ImageIcon size={14} color="#38bdf8" /> : <FileCode size={14} color={iconColor} />}
               <span className="mono" title={p}>{basename}</span>
-              {dirty[p] && <i className="dirty-dot" />}
+              {dirty[p] && <i className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}
               {!readOnly.includes(p) && workable && state.slot?.allow_file_create !== false && (p in contents) && (
                 <span className="file-actions">
-                  <button title="Rename" onClick={(e) => { e.stopPropagation(); setRenaming({ from: p, to: p }); }}><Pencil size={12} /></button>
-                  <button title="Delete" onClick={(e) => { e.stopPropagation(); deleteFile(p); }}><Trash2 size={12} /></button>
+                  <button aria-label={`Rename ${basename}`} title="Rename" onClick={(e) => { e.stopPropagation(); setRenaming({ from: p, to: p }); }}><Pencil size={12} /></button>
+                  <button
+                    aria-label={`Delete ${basename}`}
+                    title="Delete"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmModal({
+                        title: 'Delete file',
+                        message: `Delete "${p}" from your workspace? This cannot be undone.`,
+                        confirmText: 'Delete file',
+                        confirmStyle: 'danger',
+                        onConfirm: () => {
+                          setConfirmModal(null);
+                          deleteFile(p);
+                        },
+                      });
+                    }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
                 </span>
               )}
             </div>
           );
         })}
+
+        {level > 0 && isEmpty && (
+          <div className="tree-empty" style={{ paddingLeft: `${8 + level * 14 + 18}px` }}>(empty)</div>
+        )}
       </React.Fragment>
     );
   };
 
-  // ---- actions ---------------------------------------------------------------------------
   const runTests = async (id) => {
-    await saveAll();
+    await saveAll({ includeRejected: false }).catch(() => {});
     const allDrafts = Object.keys(contentsRef.current)
-      .filter((p) => p !== virtualPaperPath && !isVirtualWorkspacePath(p) && !customFolders.has(p) && !readOnlyRef.current.includes(p) && !isBinary(p))
+      .filter((p) => {
+        if (p === virtualPaperPath || isVirtualWorkspacePath(p) || customFoldersRef.current.has(p) || readOnlyRef.current.includes(p) || isBinary(p)) return false;
+        const rejVal = rejectedSaveRef.current.get(p);
+        if (rejVal !== undefined && contentsRef.current[p] === rejVal) return false;
+        return true;
+      })
       .map((p) => ({
         file_path: p,
         file_content: contentsRef.current[p] ?? '',
@@ -1818,11 +1976,19 @@ export default function StudentView({
     if (preparingSubmit) return;
     setPreparingSubmit(true);
     try {
-      setSaveStatus('saving');
-      await saveAll({ all: true });
-      setSaveStatus('saved');
+      const ok = await saveAll({ all: true });
+      if (!ok) {
+        const rejFiles = Array.from(rejectedSaveRef.current.keys());
+        if (rejFiles.length) {
+          toast(`Cannot verify all files before submit: fix or remove ${rejFiles.join(', ')}.`, 'error');
+        } else {
+          toast('Could not save all files before submission. Please retry save first.', 'error');
+        }
+        return;
+      }
     } catch (e) {
-      console.warn('Pre-submit save warning:', e);
+      toast(`Could not save before submit: ${e?.message || 'network error'}. Please retry.`, 'error');
+      return;
     } finally {
       setPreparingSubmit(false);
     }
@@ -1831,15 +1997,22 @@ export default function StudentView({
 
   const confirmAssistant = async (pw) => {
     if (assistant === 'SUBMIT') {
-      try {
-        await saveAll({ all: true });
-      } catch (e) {
-        console.warn('Final save warning:', e);
+      const ok = await saveAll({ all: true });
+      const rejectedUnchanged = Array.from(rejectedSaveRef.current.entries())
+        .filter(([p, badVal]) => contentsRef.current[p] === badVal)
+        .map(([p]) => p);
+      if (!ok && rejectedUnchanged.length === 0) {
+        throw new Error('Could not save latest changes before submitting. Please retry.');
       }
       const all = Object.keys(contentsRef.current)
-        .filter((p) => !isVirtualWorkspacePath(p) && !customFolders.has(p) && !readOnly.includes(p) && !isBinary(p))
+        .filter((p) => {
+          if (isVirtualWorkspacePath(p) || customFoldersRef.current.has(p) || readOnlyRef.current.includes(p) || isBinary(p)) return false;
+          if (rejectedUnchanged.includes(p)) return false;
+          return true;
+        })
         .map((p) => ({ file_path: p, file_content: contentsRef.current[p] ?? '' }));
       const res = await studentApi.submit(pw, all);
+      removeScopedDraft(typeof localStorage !== 'undefined' ? localStorage : null, backupKey);
       draftStore.remove(backupKey);
       setAssistant(null);
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('uai:clean-exit'));
@@ -1917,91 +2090,79 @@ export default function StudentView({
     const existingKey = Object.keys(contentsRef.current).find((k) => k.toLowerCase() === targetFile.toLowerCase());
     if (existingKey !== undefined) {
       openFile(existingKey);
-    } else {
-      if (state.slot?.allow_file_create === false) {
-        toast('Creating new files is disabled by exam policy.', 'error');
-        return;
-      }
-      const nameErr = validName(targetFile);
-      if (nameErr) {
-        toast(nameErr, 'error');
-        return;
-      }
-      const tpl = LANG_TEMPLATES[langId] || '';
-      contentsRef.current = { ...contentsRef.current, [targetFile]: tpl };
-      dirtyRef.current = { ...dirtyRef.current, [targetFile]: true };
-      setContents((c) => ({ ...c, [targetFile]: tpl }));
-      boilerplatesRef.current[targetFile] = tpl;
-      setFiles((f) => [...f, { file_path: targetFile }].sort((a, b) => a.file_path.localeCompare(b.file_path)));
-      setDirty((d) => ({ ...d, [targetFile]: true }));
-      openFile(targetFile);
-      (async () => {
-        try {
-          while (savePromiseRef.current) {
-            try { await savePromiseRef.current; } catch { /* ignore */ }
-          }
-          const runLangSave = async () => {
-            const latestTpl = contentsRef.current[targetFile] ?? tpl;
-            await studentApi.save([{ file_path: targetFile, file_content: latestTpl }]);
-            if (contentsRef.current[targetFile] === latestTpl) {
-              const nd = { ...dirtyRef.current };
-              delete nd[targetFile];
-              dirtyRef.current = nd;
-              setDirty((d) => {
-                if (contentsRef.current[targetFile] !== latestTpl) return d;
-                const n = { ...d };
-                delete n[targetFile];
-                return n;
-              });
-            }
-          };
-          const pending = runLangSave();
-          savePromiseRef.current = pending;
-          try {
-            await pending;
-          } finally {
-            if (savePromiseRef.current === pending) savePromiseRef.current = null;
-          }
-        } catch (e) {
-          const isTransient = !e?.status || e.status === 0 || e.status === 429 || e.status >= 500;
-          if (isTransient) {
-            try {
-              const dNow = Object.keys(dirtyRef.current).filter((k) => dirtyRef.current[k]);
-              if (dNow.length) {
-                draftStore.set(backupKey, JSON.stringify(Object.fromEntries(dNow.map((k) => [k, contentsRef.current[k]]))));
-              }
-            } catch { /* ignore */ }
-            if (!saveRetryTimerRef.current) {
-              saveRetryTimerRef.current = setTimeout(() => {
-                saveRetryTimerRef.current = null;
-                if (Object.values(dirtyRef.current).some(Boolean)) saveAllRef.current?.().catch(() => {});
-              }, 1500);
-            }
-          } else {
-            if ((contentsRef.current[targetFile] ?? tpl) === tpl) {
-              const nextContents = { ...contentsRef.current };
-              delete nextContents[targetFile];
-              contentsRef.current = nextContents;
-              const nextDirty = { ...dirtyRef.current };
-              delete nextDirty[targetFile];
-              dirtyRef.current = nextDirty;
-              delete boilerplatesRef.current[targetFile];
-              setFiles((f) => f.filter((x) => x.file_path !== targetFile));
-              setContents((c) => { const n = { ...c }; delete n[targetFile]; return n; });
-              setDirty((d) => { const n = { ...d }; delete n[targetFile]; return n; });
-              setTabs((t) => t.filter((x) => x !== targetFile));
-              if (activeFileRef.current === targetFile) {
-                const nxt = tabs.filter((x) => x !== targetFile).slice(-1)[0] || null;
-                activeFileRef.current = nxt;
-                setActiveFile(nxt);
-              }
-            }
-            toast(e?.message || `Failed to create ${targetFile}`, 'error');
-          }
-        }
-      })();
+      toast(`Language active: ${langId.toUpperCase()}`, 'info');
+      return;
     }
-    toast(`Language active: ${langId.toUpperCase()}`, 'info');
+    if (state.slot?.allow_file_create === false) {
+      toast('Creating new files is disabled by exam policy.', 'error');
+      return;
+    }
+    const nameErr = validName(targetFile);
+    if (nameErr) {
+      toast(nameErr, 'error');
+      return;
+    }
+    const tpl = LANG_TEMPLATES[langId] || '';
+    contentsRef.current = { ...contentsRef.current, [targetFile]: tpl };
+    dirtyRef.current = { ...dirtyRef.current, [targetFile]: true };
+    setContents((c) => ({ ...c, [targetFile]: tpl }));
+    boilerplatesRef.current[targetFile] = tpl;
+    setFiles((f) => [...f, { file_path: targetFile }].sort((a, b) => a.file_path.localeCompare(b.file_path)));
+    setDirty((d) => ({ ...d, [targetFile]: true }));
+    persistDirtyLocal(dirtyRef.current);
+    openFile(targetFile);
+    (async () => {
+      try {
+        await saveQueueRef.current(async () => {
+          const latestTpl = contentsRef.current[targetFile] ?? tpl;
+          const rev = fileRevRef.current.next(targetFile);
+          setSaveStatus('saving');
+          await studentApi.save([{ file_path: targetFile, file_content: latestTpl }]);
+          if (contentsRef.current[targetFile] === latestTpl && fileRevRef.current.isLatest(targetFile, rev)) {
+            const nd = { ...dirtyRef.current };
+            delete nd[targetFile];
+            dirtyRef.current = nd;
+            setDirty(nd);
+            persistDirtyLocal(nd);
+            setSaveStatus(Object.values(nd).some(Boolean) ? 'dirty' : 'saved');
+            setLastSaved(new Date());
+            setSaveErrorMsg('');
+          }
+        });
+        toast(`Language created: ${langId.toUpperCase()}`, 'success');
+      } catch (e) {
+        const isTransient = !e?.status || e.status === 0 || e.status === 429 || e.status >= 500;
+        if (isTransient) {
+          persistDirtyLocal(dirtyRef.current);
+          setSaveStatus('offline');
+          setSaveErrorMsg(e?.message || 'Saved locally; retrying server sync...');
+          scheduleSaveRetry(e);
+          toast(`Created locally — retrying sync for ${targetFile}`, 'warning');
+        } else {
+          if ((contentsRef.current[targetFile] ?? tpl) === tpl) {
+            const nextContents = { ...contentsRef.current };
+            delete nextContents[targetFile];
+            contentsRef.current = nextContents;
+            const nextDirty = { ...dirtyRef.current };
+            delete nextDirty[targetFile];
+            dirtyRef.current = nextDirty;
+            delete boilerplatesRef.current[targetFile];
+            setFiles((f) => f.filter((x) => x.file_path !== targetFile));
+            setContents((c) => { const n = { ...c }; delete n[targetFile]; return n; });
+            setDirty((d) => { const n = { ...d }; delete n[targetFile]; return n; });
+            setTabs((t) => t.filter((x) => x !== targetFile));
+            if (activeFileRef.current === targetFile) {
+              const nxt = tabsRef.current.filter((x) => x !== targetFile).slice(-1)[0] || null;
+              activeFileRef.current = nxt;
+              setActiveFile(nxt);
+            }
+          }
+          setSaveStatus('error');
+          setSaveErrorMsg(e?.message || `Failed to create ${targetFile}`);
+          toast(e?.message || `Failed to create ${targetFile}`, 'error');
+        }
+      }
+    })();
   };
 
   const handleResetCode = () => {
@@ -2169,6 +2330,7 @@ export default function StudentView({
         <div className="ide-top-right">
           <select
             className="stu-select sm"
+            aria-label="Select Language or Starter Template"
             value={availableLanguages.some((l) => l.id === currentActiveLang) ? currentActiveLang : ''}
             onChange={(e) => handleLanguageChange(e.target.value)}
             disabled={!workable || isBinary(activeFile)}
@@ -2177,9 +2339,16 @@ export default function StudentView({
             {!availableLanguages.some((l) => l.id === currentActiveLang) && (
               <option value="">{currentActiveLang ? `${currentActiveLang.toUpperCase()} (current)` : 'Select language...'}</option>
             )}
-            {availableLanguages.map((l) => (
-              <option key={l.id} value={l.id}>{l.label}</option>
-            ))}
+            {availableLanguages.map((l) => {
+              const tplFile = LANG_MAIN_FILES[l.id] || `solution.${l.id}`;
+              const exists = Object.keys(contents).some((k) => k.toLowerCase() === tplFile.toLowerCase());
+              const blocked = state.slot?.allow_file_create === false && !exists;
+              return (
+                <option key={l.id} value={l.id} disabled={blocked}>
+                  {l.label}{blocked ? ' (locked)' : ''}
+                </option>
+              );
+            })}
           </select>
           <button
             className="stu-btn stu-btn-ghost sm"
@@ -2287,35 +2456,41 @@ export default function StudentView({
                 <div className="side-input">
                   <input
                     autoFocus
+                    aria-label="New file path"
                     placeholder="name.ext or path/name.ext"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
+                    onBlur={() => setNewName(null)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') createFile();
                       if (e.key === 'Escape') setNewName(null);
                     }}
                   />
-                  <button onClick={createFile}>Add</button>
-                  <button onClick={() => setNewName(null)}>Cancel</button>
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={createFile}>Add</button>
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={() => setNewName(null)}>Cancel</button>
                 </div>
               )}
               {newFolderName !== null && (
                 <div className="side-input">
                   <input
                     autoFocus
+                    aria-label="New folder name"
                     placeholder="folder_name"
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
+                    onBlur={() => setNewFolderName(null)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') createFolder();
                       if (e.key === 'Escape') setNewFolderName(null);
                     }}
                   />
-                  <button onClick={() => createFolder()}>Add</button>
-                  <button onClick={() => setNewFolderName(null)}>Cancel</button>
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={() => createFolder()}>Add</button>
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={() => setNewFolderName(null)}>Cancel</button>
                 </div>
               )}
-              {renderTree(fileTree, 0)}
+              <div role="tree" aria-label="Workspace files">
+                {renderTree(fileTree, 0)}
+              </div>
               <div className="side-hint">{MOD}+Enter run · {MOD}+S save · Paste ({MOD}+V) disabled · Ctrl+C stops loops.</div>
             </div>
           )}
@@ -2550,7 +2725,7 @@ export default function StudentView({
                   <div key={t} className={`ide-tab ide-tab-preview ${activeFile === t ? 'on' : ''}`} onClick={() => openFile(t)}>
                     <Globe size={13} color="#38bdf8" />
                     <span>Preview ({previewSourceFile})</span>
-                    <button onClick={(e) => closeTab(t, e)} title="Close preview tab"><X size={12} /></button>
+                    <button type="button" onClick={(e) => closeTab(t, e)} title="Close preview tab" aria-label="Close preview tab"><X size={12} /></button>
                   </div>
                 );
               }
@@ -2559,7 +2734,7 @@ export default function StudentView({
                   {isPdf(t) ? <FileText size={13} color="#ef4444" /> : isDoc(t) ? <FileText size={13} color="#3b82f6" /> : isImage(t) ? <ImageIcon size={13} color="#38bdf8" /> : <FileCode size={13} />}
                   <span>{t.split('/').pop()}</span>
                   {dirty[t] && <i className="dirty-dot" />}
-                  <button onClick={(e) => closeTab(t, e)}><X size={12} /></button>
+                  <button type="button" onClick={(e) => closeTab(t, e)} title={`Close ${t.split('/').pop()}`} aria-label={`Close ${t.split('/').pop()}`}><X size={12} /></button>
                 </div>
               );
             })}
@@ -2774,6 +2949,43 @@ export default function StudentView({
       )}
 
       {/* ---------- status bar ---------- */}
+      {(saveStatus === 'error' || saveStatus === 'offline') && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '5px 12px',
+            background: saveStatus === 'offline' ? '#451a03' : '#450a0a',
+            color: saveStatus === 'offline' ? '#fde68a' : '#fecaca',
+            borderTop: saveStatus === 'offline' ? '1px solid #d97706' : '1px solid #dc2626',
+            fontSize: '.78rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <AlertTriangle size={14} />
+          <span style={{ flex: 1, minWidth: 160 }}>
+            {saveStatus === 'offline'
+              ? `Offline — Saved locally (Retrying): ${saveErrorMsg || 'waiting for server'}`
+              : `Save failed: ${saveErrorMsg || 'One or more files could not be saved.'}`}
+          </span>
+          <button
+            type="button"
+            className="ide-status-btn"
+            onClick={() => {
+              saveRetryAttemptRef.current = 0;
+              saveAll().catch(() => {});
+            }}
+            disabled={!workable}
+          >
+            <Save size={12} /> Retry Save
+          </button>
+          <button type="button" className="ide-status-btn" onClick={downloadLocalBackup}>
+            <Download size={12} /> Download Backup
+          </button>
+        </div>
+      )}
       <footer className="ide-status">
         <div className="ide-status-left">
           <span className={connected ? 'ok' : 'bad'}>
@@ -2781,11 +2993,35 @@ export default function StudentView({
           </span>
           <button
             className="ide-status-btn"
-            onClick={() => saveAll().catch(() => {})}
-            disabled={!dirtyCount || !workable}
-            title={dirtyCount ? `${dirtyCount} unsaved change(s) - click to save` : 'All changes saved'}
+            onClick={() => {
+              saveRetryAttemptRef.current = 0;
+              saveAll().catch(() => {});
+            }}
+            disabled={!workable || (!dirtyCount && saveStatus !== 'error' && saveStatus !== 'offline')}
+            title={
+              saveStatus === 'error'
+                ? (saveErrorMsg || 'Save failed — click to retry')
+                : saveStatus === 'offline'
+                  ? 'Offline — saved locally; click to retry sync'
+                  : dirtyCount
+                    ? `${dirtyCount} unsaved change(s) - click to save`
+                    : lastSaved
+                      ? `Last saved at ${formatSaveTime(lastSaved)}`
+                      : 'Ready'
+            }
           >
-            <Save size={12} /> {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Save failed' : dirtyCount ? `${dirtyCount} unsaved` : `Saved${lastSaved ? ` ${lastSaved.toLocaleTimeString()}` : ''}`}
+            <Save size={12} />{' '}
+            {saveStatus === 'saving'
+              ? 'Saving…'
+              : saveStatus === 'offline'
+                ? 'Offline — Saved locally (Retrying)'
+                : saveStatus === 'error'
+                  ? 'Save failed — Retry'
+                  : dirtyCount
+                    ? `${dirtyCount} unsaved`
+                    : lastSaved
+                      ? `Saved ${formatSaveTime(lastSaved)}`
+                      : 'Ready'}
           </button>
           <button className="ide-status-btn" onClick={() => setShowShortcuts(true)} title="Keyboard Shortcuts">
             <HelpCircle size={12} /> Shortcuts
@@ -2863,7 +3099,7 @@ export default function StudentView({
         onUnlocked={(_cand) => setState((s) => ({ ...s, is_locked: false, lock_reason: '', violation_points: 0 }))}
       />
       {!state.is_locked && assistant && !(!state.is_paused && assistant === 'RESUME') && !(state.is_paused && assistant === 'PAUSE') && (
-        <AssistantModal action={assistant} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />
+        <AssistantModal key={assistant} action={assistant} onConfirm={confirmAssistant} onClose={() => setAssistant(null)} />
       )}
       {!state.is_locked && showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
       {!state.is_locked && confirmModal && (

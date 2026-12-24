@@ -273,50 +273,14 @@ def package_draft_files(
             return [_strip_null(v) for v in val]
         return val
 
+    metadata["container_marker"] = str(uuid.uuid4())
     metadata = _strip_null(metadata)
     metadata_json = json.dumps(metadata, indent=2).replace("\x00", "")
+    marker_uuid = metadata["container_marker"]
 
-    # 5. Build Signed Payload (Layers 1, 2, and 3)
-    body = f'''# =============================================================================
-# EXAM INTEGRITY EVIDENCE CONTAINER — POLYGLOT DUAL-LAYER SPECIFICATION v1.0
-# =============================================================================
-# ROLL NUMBER : {metadata["roll_number"]}
-# CANDIDATE   : {metadata["student_name"]}
-# TIMESTAMP   : {metadata["timestamp"]}
-# TOTAL FILES : {total_files}
-# EXAM LAB ID : {metadata.get("exam_lab_id", "")}
-# PAPER SET   : {metadata.get("assigned_set", "")}
-# =============================================================================
-
-# --- LAYER 1: HUMAN-READABLE SOURCE SECTIONS ---
-{layer1_text}
-
-# --- LAYER 2: IN-MEMORY ZIP MANIFEST ---
-WORKSPACE_ARCHIVE_B64 = """
-{zip_b64}
-"""
-
-# --- LAYER 3: AUDIT METADATA ---
-METADATA_JSON = """
-{metadata_json}
-"""
-'''
-    body = (
-        body.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").rstrip("\n")
-    )
-    marker_uuid = str(uuid.uuid4())
+    body = _render_evidence_body(layer1_text, zip_b64, metadata, metadata_json)
     signature = hmac.new(key_bytes, body.encode("utf-8"), hashlib.sha256).hexdigest()
-
-    container = (body + f"""
-# INTEGRITY_BLOCK_{marker_uuid}_START
-# =============================================================================
-# INTEGRITY VERIFICATION (HMAC-SHA256)
-# Any modification to this file will invalidate the signature.
-# SIGNATURE: {signature}
-# MARKER: {marker_uuid}
-# =============================================================================
-HMAC_SIGNATURE = "{signature}"
-""").replace("\x00", "")
+    container = _append_evidence_footer(body, signature, marker_uuid)
 
     # Fast self-check: verify container structure, metadata JSON, and HMAC signature
     # without redundant full ZIP base64 decoding & decompression during batch sealing.
@@ -339,6 +303,73 @@ HMAC_SIGNATURE = "{signature}"
         "raw_container": container,
         "status": "VERIFIED",
     }
+
+
+def _render_evidence_body(
+    layer1_text: str, zip_b64: str, metadata: Dict[str, Any], metadata_json: str
+) -> str:
+    total_files = int(metadata.get("total_files", 0))
+    body = f'''# =============================================================================
+# EXAM INTEGRITY EVIDENCE CONTAINER — POLYGLOT DUAL-LAYER SPECIFICATION v1.0
+# =============================================================================
+# ROLL NUMBER : {metadata.get("roll_number", "")}
+# CANDIDATE   : {metadata.get("student_name", "")}
+# TIMESTAMP   : {metadata.get("timestamp", "")}
+# TOTAL FILES : {total_files}
+# EXAM LAB ID : {metadata.get("exam_lab_id", "")}
+# PAPER SET   : {metadata.get("assigned_set", "")}
+# =============================================================================
+
+# --- LAYER 1: HUMAN-READABLE SOURCE SECTIONS ---
+{layer1_text}
+
+# --- LAYER 2: IN-MEMORY ZIP MANIFEST ---
+WORKSPACE_ARCHIVE_B64 = """
+{zip_b64}
+"""
+
+# --- LAYER 3: AUDIT METADATA ---
+METADATA_JSON = """
+{metadata_json}
+"""
+'''
+    return body.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").rstrip("\n")
+
+
+def _append_evidence_footer(body: str, signature: str, marker_uuid: str) -> str:
+    return (body + f"""
+# INTEGRITY_BLOCK_{marker_uuid}_START
+# =============================================================================
+# INTEGRITY VERIFICATION (HMAC-SHA256)
+# Any modification to this file will invalidate the signature.
+# SIGNATURE: {signature}
+# MARKER: {marker_uuid}
+# =============================================================================
+HMAC_SIGNATURE = "{signature}"
+""").replace("\x00", "")
+
+
+def reconstruct_raw_container(submission: Dict[str, Any]) -> str:
+    existing = str(submission.get("raw_container") or "")
+    if existing:
+        return existing
+    meta_raw = submission.get("metadata_json")
+    metadata = dict(meta_raw) if isinstance(meta_raw, dict) else {}
+    metadata.setdefault("roll_number", submission.get("roll_number", ""))
+    metadata.setdefault("student_name", submission.get("student_name", ""))
+    metadata.setdefault("assigned_set", submission.get("assigned_set", ""))
+    metadata.setdefault("exam_lab_id", submission.get("exam_lab_id", ""))
+    metadata.setdefault("total_files", submission.get("total_files", 0))
+    metadata_json = json.dumps(metadata, indent=2).replace("\x00", "")
+    body = _render_evidence_body(
+        str(submission.get("layer1_preview") or ""),
+        str(submission.get("layer2_zip_b64") or ""),
+        metadata,
+        metadata_json,
+    )
+    marker = str(metadata.get("container_marker") or "")
+    sig = str(submission.get("hmac_signature") or "")
+    return _append_evidence_footer(body, sig, marker)
 
 
 def verify_and_unpack(

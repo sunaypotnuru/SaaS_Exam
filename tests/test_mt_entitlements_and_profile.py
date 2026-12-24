@@ -117,7 +117,7 @@ def test_entitlement_validation_rejects_unknown_and_non_bool():
         validate_entitlements_patch({"nonexistent_module": True})
     with pytest.raises(ValueError):
         validate_entitlements_patch({"coding_lab": "yes"})
-    assert len(ENTITLEMENT_CATALOG) == 17
+    assert len(ENTITLEMENT_CATALOG) == 20
     assert {"mcq_only", "coding_standard", "full_suite"}.issubset(ENTITLEMENT_PRESETS.keys())
 
 

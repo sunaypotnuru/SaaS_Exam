@@ -666,7 +666,11 @@ def test_transcript_marks_branding_mcq_parity_and_sql_isolation(client, fac, liv
         assert tr["result"]["breakdown"]
         assert any(row["max_score"] == 4.0 for row in tr["result"]["breakdown"])
     finally:
-        svc.update_branding(branding_before, actor={"email": "a@b.c", "role": "SUPER_ADMIN"})
+        restore_payload = {
+            k: v for k, v in branding_before.items()
+            if k not in ("display_name", "institution_name") or str(v or "").strip()
+        }
+        svc.update_branding(restore_payload, actor={"email": "a@b.c", "role": "SUPER_ADMIN"})
 
     # 3. Strict macOS arch filter does not serve arm64 package for ?arch=x86_64
     from fastapi import HTTPException

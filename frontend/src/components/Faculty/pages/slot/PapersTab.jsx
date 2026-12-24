@@ -298,7 +298,10 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
     reader.onerror = () => toast(`Failed to read "${picked.name}"`, 'error');
     reader.readAsDataURL(picked);
   };
-  const addTest = () => upd({ test_cases: [...draft.test_cases, { id: genId('t'), name: `Test ${draft.test_cases.length + 1}`, entry_file: draft.files[0]?.file_path || '', stdin: '', expected_output: '', match: 'exact', hidden: false, marks: 5 }] });
+  const addTest = () => {
+    const firstFile = draft.files.find((f) => !f.is_directory)?.file_path || '';
+    upd({ test_cases: [...draft.test_cases, { id: genId('t'), name: `Test ${draft.test_cases.length + 1}`, entry_file: firstFile, stdin: '', expected_output: '', match: 'exact', hidden: false, marks: 5 }] });
+  };
 
   const save = async () => {
     setBusy(true);
@@ -580,7 +583,7 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
               <div key={t.id} className={`f-test-edit ${r ? (r.passed ? 'pass' : 'fail') : ''}`}>
                 <div className="f-grid4">
                   <Field label="Name"><input value={t.name} disabled={frozen} onChange={(e) => updTest(i, { name: e.target.value })} /></Field>
-                  <Field label="Entry file"><select value={t.entry_file} disabled={frozen} onChange={(e) => updTest(i, { entry_file: e.target.value })}><option value="">Select entry file…</option>{draft.files.map((f) => <option key={f.file_path} value={f.file_path}>{f.file_path}</option>)}</select></Field>
+                  <Field label="Entry file"><select value={t.entry_file} disabled={frozen} onChange={(e) => updTest(i, { entry_file: e.target.value })}><option value="">Select entry file…</option>{draft.files.filter((f) => !f.is_directory).map((f) => <option key={f.file_path} value={f.file_path}>{f.file_path}</option>)}</select></Field>
                   <Field label="Comparison"><select value={t.match} disabled={frozen} onChange={(e) => updTest(i, { match: e.target.value })}>{MATCH.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
                   <div className="f-inline" style={{ alignItems: 'flex-end', gap: 10 }}>
                     <Field label="Marks"><input type="number" min={0} value={t.marks} disabled={frozen} onChange={(e) => updTest(i, { marks: Number(e.target.value) })} style={{ width: 80 }} /></Field>
@@ -1372,10 +1375,10 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
   const validSets = slot.set_codes?.length ? slot.set_codes : ['SET_A'];
   const active = validSets.includes(selectedSet) ? selectedSet : validSets[0];
 
-  if (error) return <div className="f-alert">{error}</div>;
+  if (error) return <div className="f-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}><span>{error}</span><button type="button" className="f-btn sm" onClick={reload}>Retry</button></div>;
   if (!data) return <div className="f-center-pad"><div className="spinner" /></div>;
 
-  const currentSet = (data?.question_sets || []).find((q) => q.set_code === active) || (data?.question_sets || [])[0];
+  const currentSet = (data?.question_sets || []).find((q) => q.set_code === active) || null;
 
   const handleSelectSet = (s) => {
     if (s === active) return;
@@ -1451,7 +1454,7 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
       {!currentSet ? <Empty text="Set not found." /> : (
         slot.exam_type === 'MCQ' ? (
           <MCQPaperSetEditor
-            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}-${currentSet?.updated_at || 'v1'}`}
+            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}
@@ -1462,7 +1465,7 @@ export default function PapersTab({ slot, editor, onSaved, user }) {
           />
         ) : (
           <PaperSetEditor
-            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}-${currentSet?.updated_at || 'v1'}`}
+            key={`${slot.id}-${active}-${currentSet?.id || 'empty'}`}
             slot={slot}
             active={active}
             initialSet={currentSet}

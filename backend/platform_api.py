@@ -15,6 +15,7 @@ import csv
 import io
 import os
 import re
+import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -23,18 +24,30 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from config import (
+    ADMIN_SUBDOMAIN,
+    BASE_DOMAIN,
+    BILLING_CURRENCY_CODE,
+    BILLING_CURRENCY_SYMBOL,
     BILLING_UNIT_PAISE,
+    BUSINESS_TIMEZONE,
     DATA_DIR,
+    DEFAULT_COUNTRY,
+    DEFAULT_MAX_STORAGE_MB,
     DEFAULT_SEMESTER_CODE,
     GST_RATE_BPS,
+    RESERVED_TENANT_SLUGS,
+    SELLER_STATE_CODE,
 )
 from database import ConflictError, repo, utcnow
 from entitlements import (
+    EMAIL_RE,
     ENTITLEMENT_CATALOG,
     ENTITLEMENT_PRESETS,
     ENTITLEMENT_RUNTIME_NOTES,
+    NEW_TENANT_DEFAULT_FALSE_KEYS,
     PROFILE_FIELDS,
-    default_entitlements_all_enabled,
+    VALID_INDIA_STATE_CODES,
+    default_entitlements_for_new_tenant,
     effective_tenant_status,
     is_contract_expired,
     parse_entitlements,
@@ -57,8 +70,62 @@ from tenant_context import (
     validate_branding_patch,
 )
 
-APP_VER = "2.0.0"
+APP_VER = os.environ.get("APP_VERSION", "1.0.20")
 BOOT_TIME = time.time()
+_PLATFORM_ADMIN_LOCK = threading.Lock()
+_DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _validate_custom_domain(raw: Optional[str]) -> Optional[str]:
+    cd = (raw or "").strip().lower().rstrip(".") or None
+    if not cd:
+        return None
+    if len(cd) > 253 or "." not in cd:
+        raise HTTPException(400, "Invalid custom domain format.")
+    labels = cd.split(".")
+    if not all(_DOMAIN_LABEL_RE.match(lbl) for lbl in labels):
+        raise HTTPException(400, "Invalid custom domain format.")
+    if labels[-1].isdigit() or len(labels[-1]) < 2:
+        raise HTTPException(400, "Invalid custom domain TLD.")
+    if cd in ("localhost", "127.0.0.1") or (BASE_DOMAIN and cd == f"{ADMIN_SUBDOMAIN}.{BASE_DOMAIN}"):
+        raise HTTPException(400, "Custom domain cannot collide with a reserved platform host.")
+    return cd
+
+
+def _format_admin_branding(tenant: Dict[str, Any]) -> Dict[str, Any]:
+    raw_feats = parse_entitlements(tenant.get("entitlements"), default_if_empty=True)
+    pub = format_public_branding(tenant)
+    theme = tenant.get("theme_colors") or {}
+    if isinstance(theme, str):
+        try:
+            import json as _json
+            theme = _json.loads(theme)
+        except Exception:
+            theme = {}
+    staged_hidden: List[str] = []
+    if not raw_feats.get("custom_branding", True) and (
+        tenant.get("logo_url") or tenant.get("favicon_url") or (theme if isinstance(theme, dict) else {})
+    ):
+        staged_hidden.append("custom_branding")
+    if not raw_feats.get("custom_login_bg", True) and (
+        (tenant.get("login_bg_mode") or "default") != "default"
+        or tenant.get("login_bg_url")
+        or tenant.get("login_bg_color")
+    ):
+        staged_hidden.append("custom_login_bg")
+    out = dict(pub)
+    out.update({
+        "logo_url": tenant.get("logo_url") or "",
+        "favicon_url": tenant.get("favicon_url") or "",
+        "theme_colors": theme if isinstance(theme, dict) else {},
+        "login_bg_mode": tenant.get("login_bg_mode") or "default",
+        "login_bg_url": tenant.get("login_bg_url") or "",
+        "login_bg_color": tenant.get("login_bg_color") or "",
+    })
+    if staged_hidden:
+        out["staged_hidden_modules"] = staged_hidden
+        out["staged_notice"] = "Staged — hidden until module enabled: " + ", ".join(staged_hidden)
+    return out
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
 
@@ -270,7 +337,7 @@ def platform_health(user=Depends(_platform_guard)):
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
-        "migration_version": "008",
+        "migration_version": "009",
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,
@@ -286,12 +353,43 @@ def platform_health(user=Depends(_platform_guard)):
     }
 
 
+@router.get("/config")
+def get_platform_config(user=Depends(_platform_guard)):
+    from invoice_service import ALLOWED_SAC_CODES
+    from tenant_context import MAX_FAVICON_URL_CHARS, MAX_LOGIN_BG_CHARS, MAX_LOGO_URL_CHARS
+    return {
+        "base_domain": BASE_DOMAIN,
+        "admin_subdomain": ADMIN_SUBDOMAIN,
+        "reserved_slugs": sorted(RESERVED_TENANT_SLUGS),
+        "default_semester_code": DEFAULT_SEMESTER_CODE,
+        "default_unit_price_paise": BILLING_UNIT_PAISE,
+        "default_gst_rate_bps": GST_RATE_BPS,
+        "default_max_storage_mb": DEFAULT_MAX_STORAGE_MB,
+        "default_country": DEFAULT_COUNTRY,
+        "currency_code": BILLING_CURRENCY_CODE,
+        "currency_symbol": BILLING_CURRENCY_SYMBOL,
+        "business_timezone": BUSINESS_TIMEZONE,
+        "seller_state_code": SELLER_STATE_CODE,
+        "max_logo_chars": MAX_LOGO_URL_CHARS,
+        "max_favicon_chars": MAX_FAVICON_URL_CHARS,
+        "max_login_bg_chars": MAX_LOGIN_BG_CHARS,
+        "allowed_sac_codes": sorted(ALLOWED_SAC_CODES),
+        "valid_india_state_codes": sorted(VALID_INDIA_STATE_CODES),
+        "entitlement_count": len(ENTITLEMENT_CATALOG),
+        "new_tenant_default_false_keys": sorted(NEW_TENANT_DEFAULT_FALSE_KEYS),
+        "audit_roles": ["SUPER_ADMIN", "ADMIN", "EXAM_DEPT", "FACULTY", "INVIGILATOR", "STUDENT"],
+        "app_version": APP_VER,
+        "migration_version": "009",
+    }
+
+
 @router.get("/entitlements/catalog")
 def get_entitlements_catalog(user=Depends(_platform_guard)):
     return {
         "modules": ENTITLEMENT_CATALOG,
         "presets": ENTITLEMENT_PRESETS,
         "runtime_notes": ENTITLEMENT_RUNTIME_NOTES,
+        "new_tenant_default_false_keys": sorted(NEW_TENANT_DEFAULT_FALSE_KEYS),
     }
 
 
@@ -369,7 +467,7 @@ def list_platform_admins(
 @router.post("/admins")
 def create_platform_admin(req: PlatformAdminCreateReq, user=Depends(_platform_guard)):
     email = (req.email or "").strip().lower()
-    if not email or "@" not in email:
+    if not email or not EMAIL_RE.match(email):
         raise HTTPException(400, "Valid email address is required.")
     existing = [
         r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
@@ -431,14 +529,17 @@ def update_platform_admin(
             raise HTTPException(400, "full_name cannot be empty.")
         patch["full_name"] = clean_name
     if req.is_active is False and bool(target.get("is_active", True)):
-        active_plat = [
-            r for r in repo.select("faculty_users", {"role": "SUPER_ADMIN"})
-            if not r.get("tenant_id") and bool(r.get("is_active", True))
-        ]
-        if len(active_plat) <= 1:
-            raise HTTPException(409, "Cannot deactivate the last active platform SUPER_ADMIN.")
-        patch["is_active"] = False
-        patch["token_version"] = int(target.get("token_version") or 1) + 1
+        with _PLATFORM_ADMIN_LOCK:
+            active_plat = [
+                r for r in repo.select("faculty_users", {"role": "SUPER_ADMIN"})
+                if not r.get("tenant_id") and bool(r.get("is_active", True))
+            ]
+            if len(active_plat) <= 1:
+                raise HTTPException(409, "Cannot deactivate the last active platform SUPER_ADMIN.")
+            patch["is_active"] = False
+            patch["token_version"] = int(target.get("token_version") or 1) + 1
+            patch["updated_at"] = utcnow()
+            repo.update("faculty_users", patch, {"id": admin_id})
     elif req.is_active is True:
         patch["is_active"] = True
     if req.password is not None:
@@ -518,9 +619,7 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
     plan = (req.plan_type or "PAYG").strip().upper()
     if plan not in ALLOWED_PLAN_TYPES:
         raise HTTPException(400, "plan_type must be PAYG or SEAT_PACK.")
-    custom_dom = (req.custom_domain or "").strip().lower() or None
-    if custom_dom and not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", custom_dom):
-        raise HTTPException(400, "Invalid custom domain format.")
+    custom_dom = _validate_custom_domain(req.custom_domain)
 
     raw_profile = {k: getattr(req, k) for k in PROFILE_FIELDS if hasattr(req, k) and getattr(req, k) is not None}
     try:
@@ -528,6 +627,8 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
+    if req.preset and req.entitlements is not None:
+        raise HTTPException(400, "Provide either 'preset' or 'entitlements', not both.")
     if req.preset:
         p_key = req.preset.strip().lower()
         if p_key not in ENTITLEMENT_PRESETS:
@@ -535,11 +636,11 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
         ent = dict(ENTITLEMENT_PRESETS[p_key]["modules"])
     elif req.entitlements is not None:
         try:
-            ent = validate_entitlements_patch(req.entitlements, default_entitlements_all_enabled())
+            ent = validate_entitlements_patch(req.entitlements, default_entitlements_for_new_tenant())
         except ValueError as exc:
             raise HTTPException(400, str(exc))
     else:
-        ent = default_entitlements_all_enabled()
+        ent = default_entitlements_for_new_tenant()
 
     tid = f"tenant-{uuid.uuid4().hex[:12]}"
     now = utcnow()
@@ -547,7 +648,13 @@ def create_tenant(req: TenantCreateReq, request: Request, user=Depends(_platform
     raw_gst_bps = req.gst_rate_bps if req.gst_rate_bps is not None else GST_RATE_BPS
     if int(raw_gst_bps) < 0 or int(raw_gst_bps) > 10000:
         raise HTTPException(400, "gst_rate_bps must be between 0 and 10000 (0% to 100%).")
-    default_storage_mb = int(req.max_storage_mb) if req.max_storage_mb is not None else 2048
+    if req.seat_quota is not None and int(req.seat_quota) < 0:
+        raise HTTPException(400, "seat_quota cannot be negative.")
+    create_fields_set = req.model_fields_set if hasattr(req, "model_fields_set") else set()
+    if "max_storage_mb" in create_fields_set:
+        default_storage_mb = int(req.max_storage_mb) if req.max_storage_mb is not None else None
+    else:
+        default_storage_mb = DEFAULT_MAX_STORAGE_MB
     row: Dict[str, Any] = {
         "id": tid,
         "slug": slug,
@@ -644,19 +751,20 @@ def update_tenant(tenant_id: str, req: TenantUpdateReq, user=Depends(_platform_g
         if int(req.gst_rate_bps) < 0 or int(req.gst_rate_bps) > 10000:
             raise HTTPException(400, "gst_rate_bps must be between 0 and 10000 (0% to 100%).")
         patch["gst_rate_bps"] = int(req.gst_rate_bps)
-    if req.seat_quota is not None:
-        patch["seat_quota"] = max(0, int(req.seat_quota))
+    sent_fields = req.model_fields_set if hasattr(req, "model_fields_set") else set()
+    if "seat_quota" in sent_fields:
+        if req.seat_quota is None:
+            patch["seat_quota"] = None
+        elif int(req.seat_quota) < 0:
+            raise HTTPException(400, "seat_quota cannot be negative.")
+        else:
+            patch["seat_quota"] = int(req.seat_quota)
     if req.active_semester_code is not None:
         patch["active_semester_code"] = req.active_semester_code.strip().upper()[:32]
     if req.is_sandbox is not None:
         patch["is_sandbox"] = bool(req.is_sandbox)
-    if req.custom_domain is not None:
-        cd = req.custom_domain.strip().lower() or None
-        if cd and not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", cd):
-            raise HTTPException(400, "Invalid custom domain format.")
-        patch["custom_domain"] = cd
-
-    sent_fields = req.model_fields_set if hasattr(req, "model_fields_set") else set()
+    if "custom_domain" in sent_fields:
+        patch["custom_domain"] = _validate_custom_domain(req.custom_domain)
     raw_profile = {k: getattr(req, k) for k in PROFILE_FIELDS if k in sent_fields}
     if raw_profile:
         try:
@@ -722,6 +830,8 @@ def update_tenant_entitlements(
     if not tenant:
         raise HTTPException(404, "Tenant not found.")
     before = parse_entitlements(tenant.get("entitlements"), default_if_empty=True)
+    if req.preset is not None and req.entitlements is not None:
+        raise HTTPException(400, "Provide either 'preset' or 'entitlements', not both.")
     if req.preset is not None:
         pk = req.preset.strip().lower()
         if pk not in ENTITLEMENT_PRESETS:
@@ -764,7 +874,7 @@ def get_tenant_branding(tenant_id: str, user=Depends(_platform_guard)):
     tenant = get_tenant_by_id(tenant_id)
     if not tenant:
         raise HTTPException(404, "Tenant not found.")
-    return format_public_branding(tenant)
+    return _format_admin_branding(tenant)
 
 
 @router.put("/tenants/{tenant_id}/branding")
@@ -780,16 +890,18 @@ def update_tenant_branding(
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     if not patch:
-        return format_public_branding(tenant)
-    # Check per-tenant max_storage_mb quota for base64 branding blobs
-    add_bytes = sum(
-        len(str(patch[k]).encode("utf-8", "ignore"))
-        for k in ("logo_url", "favicon_url", "login_bg_url")
-        if k in patch and str(patch[k] or "").startswith("data:")
-    )
-    if add_bytes > 0:
+        return _format_admin_branding(tenant)
+    delta_bytes = 0
+    for k in ("logo_url", "favicon_url", "login_bg_url"):
+        if k in patch:
+            new_s = str(patch[k] or "")
+            old_s = str(tenant.get(k) or "")
+            new_b = len(new_s.encode("utf-8", "ignore")) if new_s.startswith("data:") else 0
+            old_b = len(old_s.encode("utf-8", "ignore")) if old_s.startswith("data:") else 0
+            delta_bytes += max(0, new_b - old_b)
+    if delta_bytes > 0:
         from tenant_context import check_storage_quota, invalidate_storage_cache
-        ok_st, err_st = check_storage_quota(tenant_id, adding_bytes=add_bytes)
+        ok_st, err_st = check_storage_quota(tenant_id, adding_bytes=delta_bytes)
         if not ok_st:
             raise HTTPException(413, err_st)
         invalidate_storage_cache(tenant_id)
@@ -798,21 +910,7 @@ def update_tenant_branding(
     invalidate_tenant_cache(tenant_id, tenant.get("slug") or "")
     updated = get_tenant_by_id(tenant_id) or tenant
     formatted = format_public_branding(updated)
-    feats = parse_entitlements(updated.get("entitlements"), default_if_empty=True)
-    staged_hidden: List[str] = []
-    if not feats.get("custom_branding", True) and (
-        updated.get("logo_url") or updated.get("favicon_url") or (updated.get("theme_colors") not in (None, "", "{}"))
-    ):
-        staged_hidden.append("custom_branding")
-    if not feats.get("custom_login_bg", True) and (
-        (updated.get("login_bg_mode") or "default") != "default" or updated.get("login_bg_url") or updated.get("login_bg_color")
-    ):
-        staged_hidden.append("custom_login_bg")
-    if staged_hidden:
-        formatted["staged_hidden_modules"] = staged_hidden
-        formatted["staged_notice"] = (
-            "Staged — hidden until module enabled: " + ", ".join(staged_hidden)
-        )
+    admin_view = _format_admin_branding(updated)
     hub.publish_faculty("branding_updated", tenant_id=tenant_id, branding=dict(formatted))
     from exam_service import service
     service.audit(
@@ -825,14 +923,14 @@ def update_tenant_branding(
             "display_name": formatted["display_name"],
             "portal_title": formatted["portal_title"],
             "short_name": formatted["short_name"],
-            "has_logo": bool(formatted["logo_url"]),
-            "has_favicon": bool(formatted["favicon_url"]),
-            "login_bg_mode": formatted["login_bg_mode"],
-            "has_login_bg_image": bool(formatted["login_bg_url"]),
-            "login_bg_color": formatted["login_bg_color"],
+            "has_logo": bool(admin_view["logo_url"]),
+            "has_favicon": bool(admin_view["favicon_url"]),
+            "login_bg_mode": admin_view["login_bg_mode"],
+            "has_login_bg_image": bool(admin_view["login_bg_url"]),
+            "login_bg_color": admin_view["login_bg_color"],
         },
     )
-    return formatted
+    return admin_view
 
 
 @router.post("/tenants/{tenant_id}/admins")
@@ -843,7 +941,7 @@ def create_tenant_admin(
     if not tenant:
         raise HTTPException(404, "Tenant not found.")
     email = (req.email or "").strip().lower()
-    if not email or "@" not in email:
+    if not email or not EMAIL_RE.match(email):
         raise HTTPException(400, "Valid email address is required.")
     if repo.select("faculty_users", {"tenant_id": tenant_id, "email": email}, limit=1):
         raise HTTPException(409, "A staff user with this email already exists in this college.")
@@ -1101,8 +1199,14 @@ class SupplierBankDetailsReq(BaseModel):
 
 @router.get("/billing/bank-details")
 def get_platform_bank_details(user=Depends(_platform_guard)):
-    from invoice_service import get_supplier_bank_details
-    return {"bank_details": get_supplier_bank_details()}
+    from invoice_service import ALLOWED_SAC_CODES, get_supplier_bank_details
+    return {
+        "bank_details": get_supplier_bank_details(),
+        "allowed_sac_codes": sorted(ALLOWED_SAC_CODES),
+        "currency_code": BILLING_CURRENCY_CODE,
+        "currency_symbol": BILLING_CURRENCY_SYMBOL,
+        "seller_state_code": SELLER_STATE_CODE,
+    }
 
 
 @router.put("/billing/bank-details")

@@ -4,7 +4,7 @@ import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
 import { lazyRetry } from '../../utils/lazyRetry';
-import { studentApi, tokens, syncDesktopChrome, detectPlatform, detectBrowser, deviceFingerprint, detectVirtualMachine } from '../../services/api';
+import { studentApi, draftStore, tokens, syncDesktopChrome, detectPlatform, detectBrowser, deviceFingerprint, detectVirtualMachine } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -610,6 +610,7 @@ export default function StudentApp() {
       }
       case 'lock':
       case 'locked':
+        try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('ep:flush-draft')); } catch {}
         applyPatch({ is_locked: true, lock_reason: msg.reason || '' });
         if (typeof window !== 'undefined' && window.__uaiAgentOnline) {
           voiceAnnouncer.noteExternalSpeech(7500);
@@ -626,6 +627,7 @@ export default function StudentApp() {
       case 'viva_pause':
       case 'pause':
       case 'paused': {
+        try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('ep:flush-draft')); } catch {}
         const currentTiming = stateRef.current?.timing;
         const elapsed = currentTiming?.localAnchor ? (Date.now() - currentTiming.localAnchor) / 1000 : 0;
         const frozenRemaining = Math.max(0, (currentTiming?.remaining_seconds ?? 0) - elapsed);
@@ -754,6 +756,7 @@ export default function StudentApp() {
       }
       case 'exam_completed': applyPatch({ status: 'SUBMITTED' }); setSubmission((s) => s || { mode: 'SLOT_COMPLETED' }); announceExamCompleteOnce(); break;
       case 'evacuate_workstation': {
+        try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('ep:flush-draft')); } catch {}
         try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch {}
         setRevoked(msg.message || 'Emergency evacuation ordered by invigilator. Workstation restrictions have been released; your code is safely saved on the server.');
         tokens.setStudent(null);
@@ -855,7 +858,8 @@ export default function StudentApp() {
 
   // Resilient lock & evacuation reconciliation: poll state every 5s when locked or waiting on agent so dropped WS events never leave student trapped
   useEffect(() => {
-    if ((!state?.is_locked && agentOnline) || !state?.roll_number || revoked) return undefined;
+    const waitingOnAgent = !!state?.slot?.require_agent && !agentOnline;
+    if ((!state?.is_locked && !waitingOnAgent) || !state?.roll_number || revoked) return undefined;
     const interval = setInterval(() => {
       studentApi.state().then((res) => {
         const fresh = res?.state || res;
@@ -870,13 +874,27 @@ export default function StudentApp() {
       }).catch(() => {});
     }, 5000);
     return () => clearInterval(interval);
-  }, [state?.is_locked, agentOnline, state?.roll_number, revoked]);
+  }, [state?.is_locked, state?.slot?.require_agent, agentOnline, state?.roll_number, revoked]);
 
   const logout = () => {
+    try { window.dispatchEvent(new CustomEvent('ep:flush-draft')); } catch {}
     try { window.dispatchEvent(new CustomEvent('uai:clean-exit')); } catch {}
     if (tokens.student()) {
       studentApi.logout().catch(() => {});
     }
+    try {
+      const slotId = state?.slot?.id || '';
+      const rollId = (state?.roll_number || '').toUpperCase();
+      if (slotId && rollId) {
+        const host = String(window.location.host || 'local').toLowerCase().replace(/[^a-z0-9.:-]/g, '_');
+        ['ide', 'mcq'].forEach((sc) => {
+          localStorage.removeItem(`ep_draft_v2:${host}:${sc}:${slotId}:${rollId}`);
+          sessionStorage.removeItem(`ep_draft_v2:${host}:${sc}:${slotId}:${rollId}`);
+        });
+      } else {
+        draftStore.clearAll();
+      }
+    } catch { draftStore.clearAll(); }
     tokens.setStudent(null);
     try { sessionStorage.removeItem('uai_kiosk'); } catch {}
     if (typeof document !== 'undefined') {

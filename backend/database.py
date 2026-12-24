@@ -106,6 +106,7 @@ BOOL_COLUMNS = {
     "marks_published",
     "results_published",
     "transcript_published",
+    "workspace_initialized",
     "can_publish_transcripts",
     "is_locked",
     "is_paused",
@@ -406,6 +407,7 @@ class SupabaseBackend:
             "transcript_published",
             "transcript_published_at",
             "transcript_published_by",
+            "workspace_initialized",
             "created_at",
             "updated_at",
         },
@@ -632,7 +634,7 @@ class SupabaseBackend:
             if table in ("exam_slots", "v_slot_overview"):
                 r.setdefault("assigned_invigilators", [])
                 r.setdefault("block_vm", True)
-                r.setdefault("enable_camera_proctoring", True)
+                r.setdefault("enable_camera_proctoring", False)
                 r.setdefault("audio_proctoring", False)
                 r.setdefault("allow_code_completion", True)
                 r.setdefault("exam_type", "LAB")
@@ -1560,6 +1562,72 @@ class SupabaseBackend:
             return True
         return False
 
+    def _call_rpc(self, fn_name: str, payload: Dict[str, Any]) -> Any:
+        url = f"{self.base_url}/rpc/{fn_name}"
+        r = self._http.post(url, json=payload, headers=self._headers(), timeout=15.0)
+        if r.status_code >= 400:
+            raise DatabaseError(f"RPC {fn_name} failed ({r.status_code}): {r.text[:240]}")
+        if not r.content:
+            return None
+        return r.json()
+
+    def merge_mcq_response(
+        self, slot_id: str, roll_number: str, qid: str, entry: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        try:
+            res = self._call_rpc(
+                "merge_mcq_response",
+                {
+                    "p_slot_id": slot_id,
+                    "p_roll": roll_number.upper(),
+                    "p_qid": qid,
+                    "p_entry": entry,
+                },
+            )
+            return res if isinstance(res, dict) else entry
+        except DatabaseError:
+            return None
+
+    def increment_candidate_keystrokes(
+        self, slot_id: str, roll_number: str, delta: int, last_seen_at: str
+    ) -> Optional[int]:
+        try:
+            res = self._call_rpc(
+                "increment_candidate_keystrokes",
+                {
+                    "p_slot_id": slot_id,
+                    "p_roll": roll_number.upper(),
+                    "p_delta": max(0, min(int(delta), 20000)),
+                    "p_last_seen": last_seen_at,
+                },
+            )
+            return int(res) if res is not None else None
+        except (DatabaseError, TypeError, ValueError):
+            return None
+
+    def rename_candidate_draft(
+        self,
+        slot_id: str,
+        roll_number: str,
+        old_prefix: str,
+        new_prefix: str,
+        moves: List[Dict[str, Any]],
+    ) -> bool:
+        try:
+            self._call_rpc(
+                "rename_candidate_draft",
+                {
+                    "p_slot_id": slot_id,
+                    "p_roll": roll_number.upper(),
+                    "p_old_prefix": old_prefix,
+                    "p_new_prefix": new_prefix,
+                    "p_moves": moves,
+                },
+            )
+            return True
+        except DatabaseError:
+            return False
+
 
 # =============================================================================
 # SQLite backend (offline / LAN-only mode)
@@ -1740,6 +1808,7 @@ class SQLiteBackend:
                 ("transcript_published", "INTEGER DEFAULT 0"),
                 ("transcript_published_at", "TEXT"),
                 ("transcript_published_by", "TEXT DEFAULT ''"),
+                ("workspace_initialized", "INTEGER DEFAULT 0"),
                 ("updated_at", "TEXT"),
             ])
 
@@ -1754,7 +1823,7 @@ class SQLiteBackend:
                 ("block_vm", "INTEGER DEFAULT 1"),
                 ("auto_lock", "INTEGER DEFAULT 1"),
                 ("max_violations", "INTEGER DEFAULT 10"),
-                ("enable_camera_proctoring", "INTEGER DEFAULT 1"),
+                ("enable_camera_proctoring", "INTEGER DEFAULT 0"),
                 ("audio_proctoring", "INTEGER DEFAULT 0"),
                 ("allow_file_create", "INTEGER DEFAULT 1"),
                 ("allow_code_completion", "INTEGER DEFAULT 1"),
@@ -2450,7 +2519,7 @@ class SQLiteBackend:
                         block_vm INTEGER NOT NULL DEFAULT 1,
                         auto_lock INTEGER NOT NULL DEFAULT 1,
                         max_violations INTEGER NOT NULL DEFAULT 10,
-                        enable_camera_proctoring INTEGER NOT NULL DEFAULT 1,
+                        enable_camera_proctoring INTEGER NOT NULL DEFAULT 0,
                         audio_proctoring INTEGER NOT NULL DEFAULT 0,
                         allow_file_create INTEGER NOT NULL DEFAULT 1,
                         allow_code_completion INTEGER NOT NULL DEFAULT 1,
@@ -2845,6 +2914,101 @@ class SQLiteBackend:
             except Exception:
                 self.conn.rollback()
                 raise
+
+    def merge_mcq_response(
+        self, slot_id: str, roll_number: str, qid: str, entry: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        clean_roll = roll_number.upper()
+        with self._lock:
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                cur = self.conn.cursor()
+                cur.execute(
+                    "SELECT mcq_responses FROM candidates WHERE slot_id = ? AND roll_number = ?",
+                    [slot_id, clean_roll],
+                )
+                row = cur.fetchone()
+                if row is None:
+                    self.conn.rollback()
+                    return None
+                raw_resp = row[0]
+                responses = json.loads(raw_resp) if isinstance(raw_resp, str) and raw_resp else (raw_resp if isinstance(raw_resp, dict) else {})
+                if not isinstance(responses, dict):
+                    responses = {}
+                responses[qid] = entry
+                cur.execute(
+                    "UPDATE candidates SET mcq_responses = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
+                    [json.dumps(responses), utcnow(), slot_id, clean_roll],
+                )
+                self.conn.commit()
+                return entry
+            except Exception as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite merge_mcq_response error: {exc}") from exc
+
+    def increment_candidate_keystrokes(
+        self, slot_id: str, roll_number: str, delta: int, last_seen_at: str
+    ) -> Optional[int]:
+        clean_roll = roll_number.upper()
+        clean_delta = max(0, min(int(delta), 20000))
+        with self._lock:
+            try:
+                cur = self.conn.cursor()
+                cur.execute(
+                    "UPDATE candidates SET keystrokes = COALESCE(keystrokes, 0) + ?, last_seen_at = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
+                    [clean_delta, last_seen_at, utcnow(), slot_id, clean_roll],
+                )
+                cur.execute(
+                    "SELECT keystrokes FROM candidates WHERE slot_id = ? AND roll_number = ?",
+                    [slot_id, clean_roll],
+                )
+                row = cur.fetchone()
+                self.conn.commit()
+                return int(row[0] or 0) if row else 0
+            except Exception as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite increment_candidate_keystrokes error: {exc}") from exc
+
+    def rename_candidate_draft(
+        self,
+        slot_id: str,
+        roll_number: str,
+        old_prefix: str,
+        new_prefix: str,
+        moves: List[Dict[str, Any]],
+    ) -> bool:
+        clean_roll = roll_number.upper()
+        now = utcnow()
+        with self._lock:
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                cur = self.conn.cursor()
+                for item in moves:
+                    cur.execute(
+                        "INSERT INTO code_drafts (id, tenant_id, slot_id, roll_number, file_path, file_content, is_directory, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT (slot_id, roll_number, file_path) DO UPDATE SET "
+                        "file_content = excluded.file_content, is_directory = excluded.is_directory, updated_at = excluded.updated_at",
+                        [
+                            item["id"],
+                            item["tenant_id"],
+                            slot_id,
+                            clean_roll,
+                            item["file_path"],
+                            item.get("file_content", ""),
+                            1 if item.get("is_directory") else 0,
+                            now,
+                        ],
+                    )
+                cur.execute(
+                    "DELETE FROM code_drafts WHERE slot_id = ? AND roll_number = ? AND (file_path = ? OR file_path LIKE ?)",
+                    [slot_id, clean_roll, old_prefix, f"{old_prefix}/%"],
+                )
+                self.conn.commit()
+                return True
+            except Exception as exc:
+                self.conn.rollback()
+                raise DatabaseError(f"SQLite rename_candidate_draft error: {exc}") from exc
 
 
 # =============================================================================

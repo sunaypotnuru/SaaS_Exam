@@ -292,7 +292,8 @@ function Shell({ user, setUser, onLogout, isFacultyNative = false }) {
       ? <SettingsPage section="subjects" go={go} user={user} setUser={setUser} onLogout={onLogout} />
       : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'audit') {
-    content = isSuperAdmin ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
+    const allowAuditViewer = branding?.features?.api_audit_viewer !== false;
+    content = (isSuperAdmin && allowAuditViewer) ? <AuditPage /> : (isInvigilator ? <SlotsPage go={go} user={user} /> : <DashboardPage go={go} user={user} />);
   } else if (page === 'downloads') {
     content = <DownloadsPage user={user} />;
   } else if (page === 'settings') {

@@ -511,7 +511,7 @@ def test_missing_faculty_slot_candidate_agent_and_user_endpoints(client, fac, li
     assert client.put(
         f"/api/faculty/slots/{slot_id}",
         headers=fac,
-        json={"entry_password": "enter-1", "viva_password": "viva-1", "finish_password": "finish-1"},
+        json={"entry_password": "enter-1", "viva_password": "viva-1", "finish_password": "finish-1", "enable_camera_proctoring": True},
     ).status_code == 200
     roll = "UAICOV003"
     assert client.post(

@@ -143,16 +143,24 @@ export function pickUniquePalette(tenants = [], excludeTenantId = '') {
   };
 }
 
-export function getBaseDomain() {
+export function sanitizeCssUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (!s.startsWith('data:image/') && !s.startsWith('https://')) return '';
+  return s.replace(/["\\()]/g, '');
+}
+
+export function getBaseDomain(adminSubdomain = 'admin') {
   if (typeof window === 'undefined') return '';
   const host = (window.location.hostname || '').toLowerCase();
-  if (host.startsWith('admin.')) return host.slice(6);
+  const pfx = `${String(adminSubdomain || 'admin').toLowerCase()}.`;
+  if (host.startsWith(pfx)) return host.slice(pfx.length);
   return host;
 }
 
-export function buildTenantUrl(slug, path = '') {
+export function buildTenantUrl(slug, path = '', adminSubdomain = 'admin') {
   if (typeof window === 'undefined' || !slug || slug === 'default') return '';
-  const base = getBaseDomain();
+  const base = getBaseDomain(adminSubdomain);
   if (!base) return '';
   const proto = window.location.protocol || 'http:';
   const port = window.location.port || '';
@@ -160,7 +168,7 @@ export function buildTenantUrl(slug, path = '') {
   return `${proto}//${slug}.${base}${cleanPort}${path}`;
 }
 
-export function readFileAsDataUrl(file, maxBytes = 2_800_000) {
+export function readFileAsDataUrl(file, maxBytes = 2_000_000, maxEncodedChars = 0) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('No file selected'));
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
@@ -170,7 +178,13 @@ export function readFileAsDataUrl(file, maxBytes = 2_800_000) {
       return reject(new Error(`Image must be under ${(maxBytes / 1_000_000).toFixed(1)} MB.`));
     }
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      if (maxEncodedChars > 0 && res.length > maxEncodedChars) {
+        return reject(new Error(`Encoded image exceeds maximum allowed size (${(maxEncodedChars / 1_000_000).toFixed(1)} MB).`));
+      }
+      return resolve(res);
+    };
     reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.readAsDataURL(file);
   });
@@ -199,11 +213,14 @@ export function generateStrongPassword(length = 14) {
 }
 
 const GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-export function isValidGstinChecksum(raw) {
+export function isValidGstinChecksum(raw, validStateCodes = null) {
   const g = String(raw || '').trim().toUpperCase();
   if (!g) return { empty: true, valid: true };
   if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(g)) {
     return { empty: false, valid: false, reason: 'Expected 15-character GSTIN format (e.g. 27ABCDE1234F1Z5).' };
+  }
+  if (Array.isArray(validStateCodes) && validStateCodes.length && !validStateCodes.includes(g.slice(0, 2))) {
+    return { empty: false, valid: false, reason: `Invalid GST state code prefix '${g.slice(0, 2)}'.` };
   }
   let sum = 0;
   for (let i = 0; i < 14; i += 1) {
@@ -238,9 +255,9 @@ export function suggestShortName(name) {
   return String(name || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8);
 }
 
-export function slugIsValid(slug) {
+export function slugIsValid(slug, reservedList = null) {
   const s = String(slug || '').trim().toLowerCase();
-  const reserved = new Set(['admin', 'www', 'api', 'static', 'mail', 'status', 'docs', 'default']);
+  const reserved = new Set(Array.isArray(reservedList) && reservedList.length ? reservedList : ['admin', 'www', 'api', 'static', 'mail', 'status', 'docs', 'default']);
   if (!s || reserved.has(s)) return false;
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s);
 }

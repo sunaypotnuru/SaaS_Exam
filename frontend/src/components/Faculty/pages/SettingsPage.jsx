@@ -1615,8 +1615,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       return;
     }
     const updated = [...years, clean];
-    saveYears(updated);
-    setNewYearName('');
+    saveYears(updated).then((ok) => { if (ok) setNewYearName(''); }).catch(() => {});
   };
 
   const handleDeleteYear = (idx) => {
@@ -1672,11 +1671,6 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       try { localStorage.setItem('uai_faculty_designations', JSON.stringify(finalList)); } catch {}
       return true;
     } catch (e) {
-      if (e?.status === 404) {
-        setDesignations(updated);
-        try { localStorage.setItem('uai_faculty_designations', JSON.stringify(updated)); } catch {}
-        return true;
-      }
       toast(e.message || 'Failed to save designations', 'error');
       throw e;
     } finally {
@@ -2308,8 +2302,11 @@ const ADMIN_ONLY_SECTIONS = new Set(['branding', 'institution', 'billing', 'acad
 export default function SettingsPage({ section, go, user, setUser, onLogout }) {
   const isInvigilator = user?.role === 'INVIGILATOR';
   const isSuperAdmin = user?.role === 'ADMIN';
+  const isPlatformAdmin = user?.role === 'SUPER_ADMIN' && !user?.tenant_id;
 
   const sections = isSuperAdmin
+    ? SECTIONS.filter(([k]) => k !== 'system' || isPlatformAdmin)
+    : isPlatformAdmin
     ? SECTIONS
     : isInvigilator
     ? SECTIONS.filter(([k]) => k === 'profile' || k === 'security')
@@ -2359,16 +2356,16 @@ export default function SettingsPage({ section, go, user, setUser, onLogout }) {
         {isSuperAdmin && activeSection === 'institution' && <InstitutionSection />}
         {isSuperAdmin && activeSection === 'billing' && <BillingSection />}
         {!isInvigilator && activeSection === 'notifications' && <Notifications />}
-        {isSuperAdmin && (activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects') && (
+        {isSuperAdmin && (activeSection === 'academic_structure' || activeSection === 'academic_years' || activeSection === 'subjects' || activeSection === 'departments') && (
           <AcademicStructureSection
-            key={activeSection === 'subjects' ? 'subjects' : 'cohorts'}
+            key={activeSection === 'subjects' ? 'subjects' : activeSection === 'departments' ? 'departments' : 'cohorts'}
             user={user}
-            initialTab={activeSection === 'subjects' ? 'subjects' : 'cohorts'}
+            initialTab={activeSection === 'subjects' ? 'subjects' : activeSection === 'departments' ? 'departments' : 'cohorts'}
           />
         )}
         {isSuperAdmin && activeSection === 'access' && <Access user={user} setUser={setUser} />}
         {!isInvigilator && activeSection === 'verify' && <Verify />}
-        {isSuperAdmin && activeSection === 'system' && <System />}
+        {isPlatformAdmin && activeSection === 'system' && <System />}
       </div>
     </div>
   );

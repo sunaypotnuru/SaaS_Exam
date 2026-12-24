@@ -26,9 +26,13 @@ export function AuthImage({ path, alt = '', onLoad, onError, loading, ...rest })
   }, [loading, visible]);
 
   useEffect(() => {
-    if (!path || !visible) return undefined;
+    if (!path || !visible) {
+      setSrc('');
+      return undefined;
+    }
     let revoked = false;
     let url = '';
+    setSrc('');
     const ac = new AbortController();
     facultyApi.fetchBlobUrl(path, ac.signal)
       .then((u) => {

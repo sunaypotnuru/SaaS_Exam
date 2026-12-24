@@ -990,11 +990,11 @@ def test_clean_role_options_publish_options_default_zero_marks_and_macos_compat(
     assert "faculty_marks ?? 0" in rt_src
 
     cd_src = (ROOT / "frontend" / "src" / "components" / "Faculty" / "CandidateDrawer.jsx").read_text(encoding="utf-8")
-    assert "setMarks('0')" in cd_src
+    assert "setMarks('')" in cd_src
     assert "info?.submission?.faculty_marks ?? 0" in cd_src
 
     spd_src = (ROOT / "frontend" / "src" / "components" / "Student" / "StudentPortalDashboard.jsx").read_text(encoding="utf-8")
-    assert "sub?.score != null ? sub.score : 0" in spd_src
+    assert "sub?.score != null ? sub.score : null" in spd_src
 
     mac_build = (ROOT / "scripts" / "build_macos_installer.sh").read_text(encoding="utf-8")
     ws_src = (ROOT / "client_agent" / "web_shell.py").read_text(encoding="utf-8")

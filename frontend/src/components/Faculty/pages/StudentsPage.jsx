@@ -235,12 +235,12 @@ export default function StudentsPage({ user }) {
     if (!resetPwStudent || !newPw.trim()) return;
     const roll = resetPwStudent.roll_number;
     const pw = newPw.trim();
-    setDialog(null);
-    setResetPwStudent(null);
-    setNewPw('');
     act(
       () => facultyApi.studentPassword(roll, pw),
       (r) => {
+        setDialog(null);
+        setResetPwStudent(null);
+        setNewPw('');
         setOneTimeCreds([{ roll_number: r?.roll_number || roll, password: r?.temporary_password || pw }]);
         return 'Password updated (also for un-submitted exam enrolments)';
       }
@@ -523,8 +523,7 @@ export default function StudentsPage({ user }) {
           <div className="f-grid2">
             <Field label="Roll number *"><input className="mono" value={form.roll_number} onChange={(e) => {
               const roll = e.target.value.toUpperCase();
-              const autoPw = roll.length >= 5 ? `exam${roll.slice(-5)}` : '';
-              setForm({ ...form, roll_number: roll, password: form.password && form.password !== `exam${form.roll_number.slice(-5)}` ? form.password : autoPw });
+              setForm({ ...form, roll_number: roll });
             }} /></Field>
             <Field label="Full name *"><input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
             <Field label="Section"><input value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} /></Field>
@@ -539,7 +538,7 @@ export default function StudentsPage({ user }) {
               </select>
             </Field>
             <Field label="Email"><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-            <Field label="Password" hint="Leave blank to auto-generate exam + roll suffix (e.g. exam12501)"><input type="text" name="uai_dir_student_pw_add" autoComplete="off" data-lpignore="true" data-1p-ignore="true" spellCheck={false} value={form.password} placeholder={form.roll_number && form.roll_number.length >= 5 ? `exam${form.roll_number.slice(-5)}` : 'e.g. exam12501'} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+            <Field label="Password" hint="Leave blank to auto-generate a secure random one-time password"><input type="text" name="ep_dir_student_pw_add" autoComplete="off" data-lpignore="true" data-1p-ignore="true" spellCheck={false} value={form.password} placeholder="Auto-generated if blank" onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
           </div>
         </Modal>
       )}
@@ -732,6 +731,7 @@ export default function StudentsPage({ user }) {
           title={`One-Time Credentials (${oneTimeCreds.length})`}
           subtitle="Shown once — copy or download CSV slips now. Passwords are stored hashed and cannot be viewed again."
           width={540}
+          closeOnBackdrop={false}
           onClose={() => setOneTimeCreds(null)}
           footer={
             <>
@@ -740,7 +740,9 @@ export default function StudentsPage({ user }) {
                 className="f-btn"
                 onClick={() => {
                   const text = oneTimeCreds.map((c) => `${c.roll_number},${c.password}`).join('\n');
-                  copyToClipboard(text).then(() => toast('Copied all credentials', 'success')).catch(() => {});
+                  copyToClipboard(text)
+                    .then((ok) => toast(ok ? 'Copied all credentials' : 'Clipboard blocked — use Download CSV instead', ok ? 'success' : 'error'))
+                    .catch(() => toast('Clipboard blocked — use Download CSV instead', 'error'));
                 }}
               >
                 <Copy size={14} /> Copy All
@@ -755,7 +757,7 @@ export default function StudentsPage({ user }) {
                     return `"${str.replace(/"/g, '""')}"`;
                   };
                   const lines = ['Roll Number,Temporary Password', ...oneTimeCreds.map((c) => `${esc(c.roll_number)},${esc(c.password)}`)];
-                  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;

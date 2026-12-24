@@ -280,6 +280,7 @@ def v2_live_slot(client, fac):
             "sql_dialect": "sqlite",
             "max_violations": 6,
             "auto_enroll": True,
+            "enable_camera_proctoring": True,
         },
     )
     assert r.status_code == 200, r.text
@@ -1179,6 +1180,7 @@ def test_false_positive_anomaly_safeguards(client, fac, monkeypatch):
             "viva_password": "fp-viva",
             "max_violations": 10,
             "auto_lock": False,
+            "enable_camera_proctoring": True,
         },
     )
     assert s_resp.status_code in (200, 201), s_resp.text

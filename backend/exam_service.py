@@ -1427,11 +1427,12 @@ class ExamService:
             out["allow_viva_pause"] = False
         if "negative_factor" in data and data["negative_factor"] is not None:
             try:
-                out["negative_factor"] = max(
-                    0.0, min(1.0, float(data["negative_factor"]))
-                )
+                nf_val = float(data["negative_factor"])
             except (TypeError, ValueError):
-                out["negative_factor"] = 0.25
+                raise ServiceError(400, "Invalid value for negative_factor (expected number between 0 and 1).")
+            if not math.isfinite(nf_val) or nf_val < 0.0 or nf_val > 1.0:
+                raise ServiceError(400, "negative_factor must be between 0.0 and 1.0.")
+            out["negative_factor"] = nf_val
         if "allowed_languages" in data and data["allowed_languages"] is not None:
             langs = [
                 str(lang_item).strip().lower()
@@ -1577,8 +1578,15 @@ class ExamService:
                 ok_d, err_d = check_entitlement(tenant_row, d_mod)
                 if not ok_d:
                     raise ServiceError(403, err_d["detail"])
-        elif is_mcq or not is_module_enabled(tenant_row, "sql_mariadb"):
+        elif is_mcq:
             clean["sql_dialect"] = "sqlite"
+        elif not is_module_enabled(tenant_row, "sql_mariadb"):
+            if is_module_enabled(tenant_row, "sql_postgres"):
+                clean["sql_dialect"] = "postgresql"
+            elif is_module_enabled(tenant_row, "sql_sqlite"):
+                clean["sql_dialect"] = "sqlite"
+            else:
+                clean["sql_dialect"] = "sqlite"
         if data.get("enable_camera_proctoring") is True:
             ok_c, err_c = check_entitlement(tenant_row, "camera_proctoring")
             if not ok_c:
@@ -1704,7 +1712,7 @@ class ExamService:
             "block_vm": True,
             "auto_lock": True,
             "max_violations": 10,
-            "enable_camera_proctoring": True,
+            "enable_camera_proctoring": False,
             "audio_proctoring": False,
             "allow_file_create": True,
             "allow_code_completion": True,
@@ -3259,10 +3267,19 @@ class ExamService:
             if marked_review is not None:
                 entry["marked_review"] = bool(marked_review)
             entry["updated_at"] = utcnow()
-            responses[qid] = entry
-            self._update_candidate(
-                slot["id"], cand["roll_number"], {"mcq_responses": responses}
-            )
+            import shared_state as _ss
+            tid_mcq = slot.get("tenant_id") or effective_tenant_id()
+            with _ss.candidate_lock("mcq", tid_mcq, slot["id"], cand["roll_number"]):
+                merged = repo.merge_mcq_response(slot["id"], cand["roll_number"], qid, entry)
+                if merged is None:
+                    fresh_again = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand_fresh
+                    responses = dict(fresh_again.get("mcq_responses") or {})
+                    responses[qid] = entry
+                    self._update_candidate(
+                        slot["id"], cand["roll_number"], {"mcq_responses": responses}
+                    )
+        with self._cache_lock:
+            self._summary_cache.pop(slot["id"], None)
         return {"success": True, "question_id": qid, "response": entry}
 
     @classmethod
@@ -6567,10 +6584,11 @@ th{{background:#f1f5f9;}}
                 "require_agent": slot.get("require_agent", False),
                 "auto_lock": bool(slot.get("auto_lock", True)),
                 "block_vm": bool(slot.get("block_vm", True)),
-                "enable_camera_proctoring": bool(slot.get("enable_camera_proctoring", True)),
+                "enable_camera_proctoring": bool(slot.get("enable_camera_proctoring", False)),
                 "audio_proctoring": bool(slot.get("audio_proctoring", False)),
                 "allow_file_create": slot.get("allow_file_create", True),
                 "allow_code_completion": bool(slot.get("allow_code_completion", True)),
+                "max_filename_length": max(64, min(255, int(getattr(__import__("config"), "MAX_FILENAME_LENGTH", 255) or 255))),
                 "exam_type": slot.get("exam_type", "LAB"),
                 "allow_viva_pause": (
                     bool(slot.get("allow_viva_pause", True))
@@ -6705,7 +6723,7 @@ th{{background:#f1f5f9;}}
         files = (qs[0].get("files") if qs else None) or []
         now = utcnow()
         rows = []
-        cand_active = str(cand.get("status") or "").upper() == "ACTIVE"
+        cand_initialized = bool(cand.get("workspace_initialized")) or bool(existing_paths)
         for f in files:
             if not isinstance(f, dict):
                 continue
@@ -6715,11 +6733,9 @@ th{{background:#f1f5f9;}}
                 path = safe_rel_path(f["file_path"])
             except (ValueError, KeyError):
                 continue
-            # Never resurrect editable files deleted by an already-active student,
-            # but always ensure missing read-only datasets or pre-start starter files exist.
             if path in existing_paths:
                 continue
-            if cand_active and existing_paths and not f.get("read_only"):
+            if cand_initialized and not f.get("read_only"):
                 continue
             is_dir_entry = bool(f.get("is_directory", False))
             rows.append(
@@ -6736,6 +6752,11 @@ th{{background:#f1f5f9;}}
             )
         if rows:
             repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+        if not cand.get("workspace_initialized"):
+            try:
+                self._update_candidate(slot["id"], cand["roll_number"], {"workspace_initialized": True})
+            except Exception:
+                pass
 
     def get_drafts(self, slot_id: str, roll: str) -> List[Dict[str, Any]]:
         return repo.select(
@@ -6919,14 +6940,27 @@ th{{background:#f1f5f9;}}
                 )
             for r in rows:
                 r["id"] = existing.get(r["file_path"]) or _id("d")
-            repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+            import shared_state as _ss
+            tid_d = slot.get("tenant_id") or effective_tenant_id()
+            with _ss.candidate_lock("draft", tid_d, slot["id"], cand["roll_number"]):
+                repo.upsert("code_drafts", rows, "slot_id,roll_number,file_path")
+                if keystrokes:
+                    new_ks = repo.increment_candidate_keystrokes(
+                        slot["id"], cand["roll_number"], int(keystrokes), now
+                    )
+                    if new_ks is None:
+                        fresh_k = self.get_candidate(slot["id"], cand["roll_number"], fresh=True) or cand
+                        self._update_candidate(
+                            slot["id"],
+                            cand["roll_number"],
+                            {
+                                "last_seen_at": now,
+                                "keystrokes": int(fresh_k.get("keystrokes") or 0) + max(0, min(int(keystrokes), 20000)),
+                            },
+                        )
+                else:
+                    self._update_candidate(slot["id"], cand["roll_number"], {"last_seen_at": now})
             self._maybe_snapshot(slot["id"], cand["roll_number"], rows)
-            upd = {"last_seen_at": now}
-            if keystrokes:
-                upd["keystrokes"] = int(cand.get("keystrokes") or 0) + max(
-                    0, min(int(keystrokes), 20000)
-                )
-            self._update_candidate(slot["id"], cand["roll_number"], upd)
             with self._cache_lock:
                 sid_clean = str(slot["id"]).strip()
                 self._summary_cache.pop(sid_clean, None)
@@ -6967,6 +7001,9 @@ th{{background:#f1f5f9;}}
     def _maybe_snapshot(
         self, slot_id: str, roll: str, rows: List[Dict[str, Any]]
     ) -> None:
+        tid_s = str((self.get_slot(slot_id, use_cache=True) or {}).get("tenant_id") or effective_tenant_id())
+        if not is_module_enabled(get_tenant_by_id(tid_s), "code_history_snapshots"):
+            return
         now = time.time()
         snaps = []
         with self._snapshot_lock:
@@ -7104,15 +7141,37 @@ th{{background:#f1f5f9;}}
                         "updated_at": utcnow(),
                     }
                 )
-            repo.upsert("code_drafts", moved, "slot_id,roll_number,file_path")
-            repo.delete(
-                "code_drafts",
-                [
-                    ("slot_id", "eq", slot["id"]),
-                    ("roll_number", "eq", cand["roll_number"]),
-                    ("file_path", "in", old_paths),
-                ],
-            )
+            import shared_state as _ss
+            tid_r = slot.get("tenant_id") or effective_tenant_id()
+            with _ss.candidate_lock("draft", tid_r, slot["id"], cand["roll_number"]):
+                ok_rpc = repo.rename_candidate_draft(
+                    slot["id"], cand["roll_number"], old, new, moved
+                )
+                if not ok_rpc:
+                    repo.upsert("code_drafts", moved, "slot_id,roll_number,file_path")
+                    try:
+                        repo.delete(
+                            "code_drafts",
+                            [
+                                ("slot_id", "eq", slot["id"]),
+                                ("roll_number", "eq", cand["roll_number"]),
+                                ("file_path", "in", old_paths),
+                            ],
+                        )
+                    except Exception:
+                        new_paths = [m["file_path"] for m in moved]
+                        try:
+                            repo.delete(
+                                "code_drafts",
+                                [
+                                    ("slot_id", "eq", slot["id"]),
+                                    ("roll_number", "eq", cand["roll_number"]),
+                                    ("file_path", "in", new_paths),
+                                ],
+                            )
+                        except Exception:
+                            pass
+                        raise
             with self._cache_lock:
                 self._summary_cache.pop(slot["id"], None)
 
@@ -7249,6 +7308,7 @@ th{{background:#f1f5f9;}}
                 "throttled": True,
                 "suppressed": True,
                 "reason": "bulk_insert_disabled",
+                "points_added": 0,
                 "is_locked": bool(cand.get("is_locked")) if isinstance(cand, dict) else False,
                 "violation_points": cand.get("violation_points", 0) if isinstance(cand, dict) else 0,
             }
@@ -7373,6 +7433,7 @@ th{{background:#f1f5f9;}}
             ):
                 return {
                     "throttled": True,
+                    "points_added": 0,
                     "is_locked": True,
                     "violation_points": fresh.get("violation_points", 0),
                 }
@@ -7390,6 +7451,7 @@ th{{background:#f1f5f9;}}
                         "throttled": True,
                         "suppressed": True,
                         "reason": "camera_proctoring_disabled",
+                        "points_added": 0,
                         "is_locked": is_locked_state,
                         "violation_points": fresh.get("violation_points", 0),
                     }
@@ -7401,6 +7463,7 @@ th{{background:#f1f5f9;}}
                         "throttled": True,
                         "suppressed": True,
                         "reason": "no_camera_hardware",
+                        "points_added": 0,
                         "is_locked": is_locked_state,
                         "violation_points": fresh.get("violation_points", 0),
                     }
@@ -7414,6 +7477,7 @@ th{{background:#f1f5f9;}}
                         "throttled": True,
                         "suppressed": True,
                         "reason": "audio_proctoring_disabled",
+                        "points_added": 0,
                         "is_locked": is_locked_state,
                         "violation_points": fresh.get("violation_points", 0),
                     }
@@ -7422,6 +7486,7 @@ th{{background:#f1f5f9;}}
                         "throttled": True,
                         "suppressed": True,
                         "reason": "slot_tts_grace",
+                        "points_added": 0,
                         "is_locked": is_locked_state,
                         "violation_points": fresh.get("violation_points", 0),
                     }
@@ -7488,6 +7553,7 @@ th{{background:#f1f5f9;}}
                 ):
                     return {
                         "throttled": True,
+                        "points_added": 0,
                         "is_locked": is_locked_state,
                         "violation_points": fresh.get("violation_points", 0),
                     }
@@ -7749,6 +7815,7 @@ th{{background:#f1f5f9;}}
                 ):
                     return {
                         "throttled": True,
+                        "points_added": 0,
                         "is_locked": is_locked_state,
                         "violation_points": fresh.get("violation_points", 0),
                     }
@@ -7831,9 +7898,39 @@ th{{background:#f1f5f9;}}
             if not client_ip:
                 client_ip = fresh.get("last_ip") or ""
 
+            keep_info_events = {
+                "EXAM_STARTED",
+                "AGENT_ONLINE",
+                "AGENT_OFFLINE",
+                "VIVA_STARTED",
+                "VIVA_ENDED",
+                "DEVICE_MAC_CHANGED",
+                "CAMERA_HARDWARE_ABSENT",
+                "BLUETOOTH_AUDIO_BLOCKED",
+                "LOGIN_SUCCESS",
+                "SESSION_EVICTED",
+                "EXAM_SUBMITTED",
+            }
+            tel_tid = slot.get("tenant_id") or effective_tenant_id()
+            if (
+                effective_points == 0
+                and effective_severity == "INFO"
+                and event_type not in keep_info_events
+                and not is_module_enabled(get_tenant_by_id(tel_tid), "store_info_telemetry")
+            ):
+                return {
+                    "recorded": False,
+                    "dropped_info": True,
+                    "event_type": event_type,
+                    "severity": effective_severity,
+                    "points": 0,
+                    "points_added": 0,
+                    "violation_points": int(fresh.get("violation_points") or 0),
+                    "is_locked": bool(fresh.get("is_locked")),
+                }
             row = {
                 "id": _id("t"),
-                "tenant_id": slot.get("tenant_id") or effective_tenant_id(),
+                "tenant_id": tel_tid,
                 "slot_id": slot["id"],
                 "roll_number": roll,
                 "event_type": event_type,
@@ -8754,6 +8851,9 @@ th{{background:#f1f5f9;}}
                         "detail": (t.get("details") or {}).get("detail", ""),
                     }
                     for t in telemetry
+                    if int(t.get("points") or 0) > 0
+                    or str(t.get("severity") or "").upper() != "INFO"
+                    or is_module_enabled(get_tenant_by_id(slot.get("tenant_id") or effective_tenant_id()), "store_info_telemetry")
                 ],
                 "timing": self.timing(slot, cand),
                 "violation_points": cand.get("violation_points", 0),
@@ -8774,7 +8874,7 @@ th{{background:#f1f5f9;}}
                 "layer2_zip_b64": str(evidence["layer2_zip_b64"]).replace("\x00", ""),
                 "metadata_json": evidence["metadata_json"],
                 "hmac_signature": str(evidence["hmac_signature"]).replace("\x00", ""),
-                "raw_container": str(evidence["raw_container"]).replace("\x00", ""),
+                "raw_container": "",
                 "submit_mode": mode_clean,
                 "submitted_by": str(submitted_by).replace("\x00", ""),
                 "status": "VERIFIED",
@@ -9068,7 +9168,7 @@ th{{background:#f1f5f9;}}
                     "layer2_zip_b64": str(evidence["layer2_zip_b64"]).replace("\x00", ""),
                     "metadata_json": evidence["metadata_json"],
                     "hmac_signature": str(evidence["hmac_signature"]).replace("\x00", ""),
-                    "raw_container": str(evidence["raw_container"]).replace("\x00", ""),
+                    "raw_container": "",
                     "submit_mode": "FORCED",
                     "submitted_by": str(graded_by).replace("\x00", ""),
                     "status": "EVALUATED",
@@ -9578,13 +9678,16 @@ th{{background:#f1f5f9;}}
         if not patch:
             return format_public_branding(tenant)
         from tenant_context import check_storage_quota as _chk_sq
-        _brand_bytes = sum(
-            len(str(v).encode("utf-8", errors="ignore"))
-            for k, v in patch.items()
-            if k in ("logo_url", "favicon_url", "login_bg_url") and isinstance(v, str) and v.startswith("data:")
-        )
-        if _brand_bytes > 0:
-            _ok_sq, _err_sq = _chk_sq(eff_tid, adding_bytes=_brand_bytes)
+        _delta_bytes = 0
+        for _bk in ("logo_url", "favicon_url", "login_bg_url"):
+            if _bk in patch:
+                _new_v = patch.get(_bk)
+                _old_v = tenant.get(_bk)
+                _new_b = len(str(_new_v).encode("utf-8", errors="ignore")) if isinstance(_new_v, str) and _new_v.startswith("data:") else 0
+                _old_b = len(str(_old_v).encode("utf-8", errors="ignore")) if isinstance(_old_v, str) and _old_v.startswith("data:") else 0
+                _delta_bytes += _new_b - _old_b
+        if _delta_bytes > 0:
+            _ok_sq, _err_sq = _chk_sq(eff_tid, adding_bytes=_delta_bytes)
             if not _ok_sq:
                 raise ServiceError(413, _err_sq)
         patch["updated_at"] = utcnow()

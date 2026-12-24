@@ -259,7 +259,11 @@ SINGLE_TENANT_FALLBACK_SLUG = (
 )
 DEFAULT_TENANT_ID = env_str("DEFAULT_TENANT_ID", "tenant-default").strip() or "tenant-default"
 RESERVED_TENANT_SLUGS = frozenset(
-    {ADMIN_SUBDOMAIN, "admin", "www", "api", "static", "mail", "status", "docs"}
+    {
+        ADMIN_SUBDOMAIN, "admin", "www", "api", "static", "mail", "status", "docs",
+        "support", "billing", "portal", "app", "platform", "superadmin", "health",
+        "metrics", "cdn", "assets",
+    }
 )
 
 PLATFORM_ADMIN_EMAIL = env_str("PLATFORM_ADMIN_EMAIL", "founder@examproctor.local").lower()
@@ -275,14 +279,34 @@ if not PLATFORM_ADMIN_PASSWORD:
         except OSError:
             pass
 
-# ---- Semester Pay-As-You-Go Billing & GST Invoices ----------------------------
-BILLING_UNIT_PAISE = max(0, env_int("BILLING_UNIT_PAISE", 10000))  # INR 100.00
-GST_RATE_BPS = max(0, env_int("GST_RATE_BPS", 1800))  # 18.00%
-DEFAULT_SEMESTER_CODE = env_str("DEFAULT_SEMESTER_CODE", "2026-ODD").upper() or "2026-ODD"
+BUSINESS_TIMEZONE = env_str("BUSINESS_TIMEZONE", "Asia/Kolkata").strip() or "Asia/Kolkata"
+BILLING_CURRENCY_CODE = env_str("BILLING_CURRENCY_CODE", "INR").strip().upper() or "INR"
+BILLING_CURRENCY_SYMBOL = env_str("BILLING_CURRENCY_SYMBOL", "₹").strip() or "₹"
+DEFAULT_COUNTRY = env_str("DEFAULT_COUNTRY", "India").strip() or "India"
+_raw_def_storage = env_str("DEFAULT_MAX_STORAGE_MB", "").strip()
+DEFAULT_MAX_STORAGE_MB = int(_raw_def_storage) if _raw_def_storage.isdigit() else None
+
+
+def compute_current_semester_code() -> str:
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        now = datetime.now(ZoneInfo(BUSINESS_TIMEZONE))
+    except Exception:
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+    return f"{now.year}-{'EVEN' if now.month <= 6 else 'ODD'}"
+
+
+BILLING_UNIT_PAISE = max(0, env_int("BILLING_UNIT_PAISE", 10000))
+GST_RATE_BPS = max(0, env_int("GST_RATE_BPS", 1800))
+DEFAULT_SEMESTER_CODE = env_str("DEFAULT_SEMESTER_CODE", compute_current_semester_code()).upper() or compute_current_semester_code()
 BRANDING_DIR = DATA_DIR / "branding"
 SELLER_LEGAL_NAME = env_str("SELLER_LEGAL_NAME", "")
 SELLER_GSTIN = env_str("SELLER_GSTIN", "").upper()
-SELLER_STATE_CODE = env_str("SELLER_STATE_CODE", "27").strip().upper() or "27"
+SELLER_STATE_CODE = env_str("SELLER_STATE_CODE", "").strip().upper()
 SELLER_ADDRESS = env_str("SELLER_ADDRESS", "")
 # Placeholder SAC code for IT/SaaS services — verify with CA before issuing live tax invoices
 SELLER_SAC_CODE = env_str("SELLER_SAC_CODE", "998315").strip() or "998315"
@@ -417,14 +441,15 @@ MAX_INTERACTIVE_SESSIONS = env_int(
     "MAX_INTERACTIVE_SESSIONS",
     max(1024, min(16384, max(_HOST_CPUS * 128, _USABLE_RAM_MB // 4))),
 )
-# Per-tenant noisy-neighbor caps (clamped <= scaled host ceilings)
+_DEFAULT_TENANT_RUNS = max(1, MAX_CONCURRENT_EXECUTIONS // 2) if MULTI_TENANT_STRICT else MAX_CONCURRENT_EXECUTIONS
+_DEFAULT_TENANT_INTERACTIVE = max(1, MAX_INTERACTIVE_SESSIONS // 2) if MULTI_TENANT_STRICT else MAX_INTERACTIVE_SESSIONS
 MAX_CONCURRENT_RUNS_PER_TENANT = min(
     MAX_CONCURRENT_EXECUTIONS,
-    max(1, env_int("MAX_CONCURRENT_RUNS_PER_TENANT", MAX_CONCURRENT_EXECUTIONS)),
+    max(1, env_int("MAX_CONCURRENT_RUNS_PER_TENANT", _DEFAULT_TENANT_RUNS)),
 )
 MAX_INTERACTIVE_PER_TENANT = min(
     MAX_INTERACTIVE_SESSIONS,
-    max(1, env_int("MAX_INTERACTIVE_PER_TENANT", MAX_INTERACTIVE_SESSIONS)),
+    max(1, env_int("MAX_INTERACTIVE_PER_TENANT", _DEFAULT_TENANT_INTERACTIVE)),
 )
 MAX_EXPORT_JOBS_PER_TENANT = max(1, env_int("MAX_EXPORT_JOBS_PER_TENANT", 2))
 MAX_CSV_ROWS_PER_UPLOAD = max(1, env_int("MAX_CSV_ROWS_PER_UPLOAD", 5000))
@@ -534,7 +559,7 @@ SANDBOX_UID_RANGE = env_int("SANDBOX_UID_RANGE", 50000)
 WORKSPACES_DIR = DATA_DIR / "workspaces"
 
 # ---- SQL engines ----------------------------------------------------------------------
-_in_docker = Path("/.dockerenv").exists() or Path("/app").exists()
+_in_docker = Path("/.dockerenv").exists() or env_bool("IN_DOCKER", False)
 MYSQL_HOST = env_str("MYSQL_HOST", "exam-mysql" if _in_docker else "127.0.0.1")
 MYSQL_PORT = env_int("MYSQL_PORT", 3306)
 MYSQL_ROOT_USER = env_str("MYSQL_ROOT_USER", "root")

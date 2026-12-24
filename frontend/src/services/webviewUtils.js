@@ -139,7 +139,7 @@ export function bundle(content, files = {}, theme = 'light', targetFile = 'index
     /url\(\s*(['"]?)([^'"():]+(?:\.png|\.jpg|\.jpeg|\.svg|\.gif|\.webp|\.bmp)(?:[?#][^'"()]*)?)\1\s*\)/gi,
     (m, q, assetRef) => {
       const resolvedUrl = findAsset(assetRef);
-      return resolvedUrl ? `url("${escapeHtml(resolvedUrl)}")` : m;
+      return resolvedUrl ? `url("${String(resolvedUrl).replace(/["\\]/g, '')}")` : m;
     },
   );
   const consoleCaptureScript = `<script data-uai-console="1">

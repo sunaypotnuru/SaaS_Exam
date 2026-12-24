@@ -19,16 +19,21 @@ export default function AnomalyTable({ rows, showSlot = false, onLock, onView, l
   const [source, setSource] = useState('ALL');
   const [q, setQ] = useState('');
   const types = useMemo(() => Array.from(new Set(rows.map((r) => r.event_type).filter(Boolean))).sort(), [rows]);
+  const sources = useMemo(() => Array.from(new Set(['BROWSER', 'AGENT', 'SERVER', 'FACULTY', 'INVIGILATOR', ...rows.map((r) => r.source).filter(Boolean)])).sort(), [rows]);
   const minIdx = SEVERITIES.indexOf(minSev);
-  const shown = rows.filter((t) => SEVERITIES.indexOf(t.severity) >= minIdx && (type === 'ALL' || t.event_type === type) && (source === 'ALL' || t.source === source)
-    && (!q || `${t.roll_number} ${t.student_name} ${t.details?.detail} ${t.event_type} ${t.exam_lab_id || ''}`.toLowerCase().includes(q.toLowerCase())));
+  const shown = rows.filter((t) => {
+    const sIdx = SEVERITIES.indexOf(String(t.severity || '').toUpperCase());
+    const sevOk = minSev === 'INFO' ? true : sIdx >= minIdx;
+    return sevOk && (type === 'ALL' || t.event_type === type) && (source === 'ALL' || t.source === source)
+      && (!q || `${t.roll_number} ${t.student_name} ${t.details?.detail} ${t.event_type} ${t.exam_lab_id || ''}`.toLowerCase().includes(q.toLowerCase()));
+  });
 
   const exportCsv = () => {
-    const blob = new Blob([toCsv(shown)], { type: 'text/csv' });
+    const blob = new Blob(['\uFEFF' + toCsv(shown)], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `anomalies_${new Date().toISOString().slice(0, 19)}.csv`;
+    a.download = `anomalies_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -41,7 +46,7 @@ export default function AnomalyTable({ rows, showSlot = false, onLock, onView, l
         <div className="f-toolbar-left">
           <select aria-label="Filter anomalies by minimum severity" value={minSev} onChange={(e) => setMinSev(e.target.value)}>{SEVERITIES.map((s) => <option key={s} value={s}>{s === 'INFO' ? 'All severities' : `${s} and above`}</option>)}</select>
           <select aria-label="Filter anomalies by event type" value={type} onChange={(e) => setType(e.target.value)}><option value="ALL">All event types</option>{types.map((t) => <option key={t}>{t}</option>)}</select>
-          <select aria-label="Filter anomalies by source" value={source} onChange={(e) => setSource(e.target.value)}><option value="ALL">All sources</option><option value="BROWSER">Browser</option><option value="AGENT">OS agent</option><option value="SERVER">Server</option><option value="FACULTY">Faculty</option><option value="INVIGILATOR">Invigilator</option></select>
+          <select aria-label="Filter anomalies by source" value={source} onChange={(e) => setSource(e.target.value)}><option value="ALL">All sources</option>{sources.map((src) => <option key={src} value={src}>{src}</option>)}</select>
         </div>
         <div className="f-toolbar-right">
           {live && <span className="f-live-dot"><i className="dot dot-on pulse" /> real-time</span>}

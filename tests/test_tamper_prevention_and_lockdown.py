@@ -487,7 +487,8 @@ def test_workstation_ip_tracked_in_audit_and_candidates(client, fac, tamper_env)
     assert cand_info["last_ip"] == workstation_ip
 
     # 2. Candidate starts exam and submits telemetry
-    client.post("/api/student/start", headers=h)
+    start_res = client.post("/api/student/start", headers={**h, "User-Agent": desktop_ua, "X-Forwarded-For": workstation_ip})
+    assert start_res.status_code == 200, start_res.text
     client.post(
         "/api/student/telemetry",
         headers={**h, "X-Forwarded-For": workstation_ip},

@@ -756,7 +756,7 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert "const activeEval = evalRes || (info?.submission?.evaluation?.results" in drawer_jsx
     assert "isOwner && slot.status !== 'COMPLETED' && c.status === 'REGISTERED'" in cands_jsx
     assert '<SettingsPage section="subjects"' in fac_view_jsx
-    assert "key={activeSection === 'subjects' ? 'subjects' : 'cohorts'}" in settings_jsx
+    assert "key={activeSection === 'subjects' ? 'subjects' : activeSection === 'departments' ? 'departments' : 'cohorts'}" in settings_jsx
     assert "disabled={actionBusy || !msg.trim()}" in monitor_jsx
     assert "disabled={actionBusy} onClick={doExtendAll}" in monitor_jsx
     assert "slot.exam_type !== 'MCQ' && <span>SQL: {slot.sql_dialect}</span>" in slot_detail_jsx
@@ -944,6 +944,7 @@ def test_classroom_audio_grace_suppresses_neighbor_audio_anomaly(client, fac, mo
             "viva_password": "viva-1",
             "finish_password": "finish-1",
             "duration_mins": 30,
+            "enable_camera_proctoring": True,
         },
     )
     assert r_slot.status_code == 200, r_slot.text

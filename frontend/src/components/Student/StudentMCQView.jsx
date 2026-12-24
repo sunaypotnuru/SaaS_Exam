@@ -16,6 +16,15 @@ import useProctoring from '../../hooks/useProctoring';
 import { isExamFullscreen, isNativeKioskFs } from '../../utils/kioskFullscreen';
 import { installAppZoomHandler } from '../../utils/appZoom';
 import { studentApi, syncDesktopChrome, draftStore } from '../../services/api';
+import {
+  buildScopedDraftKey,
+  createSeqGuard,
+  formatSaveTime,
+  getBackoffDelayMs,
+  readScopedDraft,
+  removeScopedDraft,
+  writeScopedDraft,
+} from '../../services/draftPersistence';
 import { voiceAnnouncer } from '../../services/voice';
 import { backdropDismissHandlers } from '../../utils/backdropDismiss';
 import '../../styles/student.css';
@@ -99,40 +108,134 @@ export default function StudentMCQView({
     setMcqAlert({ text, kind, id: alertId });
     setTimeout(() => setMcqAlert((cur) => (cur?.id === alertId ? null : cur)), ttl);
   }, []);
-  const mcqBackupKey = `uai_mcq_pending_${state?.slot?.id || 'slot'}_${state?.roll_number || 'stu'}`;
+  const mcqBackupKey = useMemo(
+    () => buildScopedDraftKey('mcq', state?.slot?.id || 'slot', state?.roll_number || 'stu'),
+    [state?.slot?.id, state?.roll_number],
+  );
   const pendingMcqRef = useRef({});
+  const flushPendingMcqRef = useRef(null);
+  const mcqSeqRef = useRef(createSeqGuard());
+  const mcqRetryTimerRef = useRef(null);
+  const mcqRetryAttemptRef = useRef(0);
+  const [pendingMcqCount, setPendingMcqCount] = useState(0);
+  const [mcqSaveStatus, setMcqSaveStatus] = useState('ready');
+  const [mcqLastSaved, setMcqLastSaved] = useState(null);
+  const [mcqSaveError, setMcqSaveError] = useState('');
 
   const persistPendingMcq = useCallback((nextPending) => {
     pendingMcqRef.current = nextPending;
-    try {
-      if (Object.keys(nextPending).length > 0) {
-        draftStore.set(mcqBackupKey, JSON.stringify(nextPending));
-      } else {
-        draftStore.remove(mcqBackupKey);
-      }
-    } catch { /* ignore */ }
+    const cnt = Object.keys(nextPending).length;
+    setPendingMcqCount(cnt);
+    if (cnt > 0) {
+      writeScopedDraft(localStorage, mcqBackupKey, nextPending);
+    } else {
+      removeScopedDraft(localStorage, mcqBackupKey);
+      draftStore.remove(mcqBackupKey);
+    }
   }, [mcqBackupKey]);
 
+  const scheduleMcqRetry = useCallback((flushFn) => {
+    if (mcqRetryTimerRef.current) return;
+    const delay = getBackoffDelayMs(mcqRetryAttemptRef.current);
+    mcqRetryAttemptRef.current += 1;
+    mcqRetryTimerRef.current = setTimeout(() => {
+      mcqRetryTimerRef.current = null;
+      if (Object.keys(pendingMcqRef.current || {}).length > 0) {
+        flushFn();
+      }
+    }, delay);
+  }, []);
+
   const flushPendingMcq = useCallback(async () => {
+    if (mcqRetryTimerRef.current) {
+      clearTimeout(mcqRetryTimerRef.current);
+      mcqRetryTimerRef.current = null;
+    }
     const entries = Object.entries(pendingMcqRef.current || {});
-    if (!entries.length) return;
+    if (!entries.length) {
+      setMcqSaveError('');
+      setMcqSaveStatus((s) => (s === 'saving' ? 'saved' : s));
+      return true;
+    }
+    setMcqSaveStatus('saving');
     const remaining = { ...pendingMcqRef.current };
+    let hardErr = null;
+    let transientErr = null;
     for (const [qid, payload] of entries) {
+      const seq = payload?._seq || mcqSeqRef.current.next(qid);
       try {
         await studentApi.mcqResponse(qid, payload.selected, !!payload.marked_review);
-        delete remaining[qid];
-      } catch {
-        /* keep remaining queued */
+        if (!pendingMcqRef.current[qid] || pendingMcqRef.current[qid]._seq === seq) {
+          delete remaining[qid];
+        }
+      } catch (err) {
+        const st = err?.status;
+        if (st && [400, 403, 422].includes(st)) {
+          hardErr = err;
+        } else {
+          transientErr = err;
+        }
       }
     }
     persistPendingMcq(remaining);
-  }, [persistPendingMcq]);
+    const hasPending = Object.keys(remaining).length > 0;
+    if (!hasPending) {
+      mcqRetryAttemptRef.current = 0;
+      setMcqSaveError('');
+      setMcqSaveStatus('saved');
+      setMcqLastSaved(new Date());
+      return true;
+    }
+    if (hardErr) {
+      setMcqSaveError(hardErr.message || 'One or more answers were rejected by the server.');
+      setMcqSaveStatus('error');
+      return false;
+    }
+    setMcqSaveError(transientErr?.message || 'Answers saved locally — retrying server sync.');
+    setMcqSaveStatus('offline');
+    scheduleMcqRetry(() => { flushPendingMcqRef.current?.(); });
+    return false;
+  }, [persistPendingMcq, scheduleMcqRetry]);
 
   useEffect(() => {
-    if (connected) {
+    flushPendingMcqRef.current = flushPendingMcq;
+  }, [flushPendingMcq]);
+
+  useEffect(() => {
+    if (connected && Object.keys(pendingMcqRef.current || {}).length > 0) {
       flushPendingMcq();
     }
   }, [connected, flushPendingMcq]);
+
+  useEffect(() => {
+    const keepaliveFlush = () => {
+      const pending = Object.entries(pendingMcqRef.current || {});
+      if (!pending.length) return;
+      writeScopedDraft(localStorage, mcqBackupKey, pendingMcqRef.current);
+      pending.forEach(([qid, payload]) => {
+        studentApi.mcqResponseKeepalive(qid, payload.selected, !!payload.marked_review);
+      });
+    };
+    const onOnline = () => { flushPendingMcq(); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') keepaliveFlush(); };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('beforeunload', keepaliveFlush);
+    window.addEventListener('pagehide', keepaliveFlush);
+    window.addEventListener('ep:flush-draft', keepaliveFlush);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = setInterval(() => {
+      if (Object.keys(pendingMcqRef.current || {}).length > 0) flushPendingMcq();
+    }, 5000);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('beforeunload', keepaliveFlush);
+      window.removeEventListener('pagehide', keepaliveFlush);
+      window.removeEventListener('ep:flush-draft', keepaliveFlush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(interval);
+      if (mcqRetryTimerRef.current) clearTimeout(mcqRetryTimerRef.current);
+    };
+  }, [mcqBackupKey, flushPendingMcq]);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('uai_theme');
@@ -267,10 +370,8 @@ export default function StudentMCQView({
         setPaper(res);
         setQuestions(res.questions || []);
         const serverResponses = res.responses || {};
-        let pendingLocal = {};
-        try {
-          pendingLocal = JSON.parse(draftStore.get(mcqBackupKey) || '{}') || {};
-        } catch { pendingLocal = {}; }
+        const localEntry = readScopedDraft(localStorage, mcqBackupKey);
+        const pendingLocal = (localEntry && localEntry.data && typeof localEntry.data === 'object') ? localEntry.data : {};
         const merged = { ...serverResponses };
         for (const [qid, entry] of Object.entries(pendingLocal)) {
           if (entry && typeof entry === 'object') {
@@ -358,11 +459,13 @@ export default function StudentMCQView({
     const attemptAutoSubmit = () => {
       if (cancelled || autoSubmitRef.current) return;
       autoSubmitRef.current = true;
+      const snapshotPending = { ...(pendingMcqRef.current || {}) };
       flushPendingMcq()
         .catch(() => {})
-        .finally(() => studentApi.mcqSubmit(''))
+        .finally(() => studentApi.mcqSubmit('', Object.keys(snapshotPending).length ? snapshotPending : null))
         .then((res) => {
           if (!cancelled) {
+            removeScopedDraft(localStorage, mcqBackupKey);
             draftStore.remove(mcqBackupKey);
             if (typeof window !== 'undefined') window.dispatchEvent(new Event('uai:clean-exit'));
             onSubmittedRef.current(res);
@@ -419,7 +522,7 @@ export default function StudentMCQView({
 
   // Answer selection handler (supports both single-choice radio and multi-choice toggle)
   const handleSelectOption = useCallback(async (optionId) => {
-    if (!currentQ || state.is_locked || timeOver) return;
+    if (!currentQ || state.is_locked || state.is_paused || state.status !== 'ACTIVE' || timeOver) return;
     const normOptId = String(optionId).trim().toUpperCase();
     const nowIso = new Date().toISOString();
     const prevResponses = responsesRef.current || {};
@@ -438,7 +541,8 @@ export default function StudentMCQView({
       nextSelected = normOptId;
     }
 
-    const savePayload = { selected: nextSelected, marked_review: isMarked, updated_at: nowIso };
+    const seq = mcqSeqRef.current.next(currentQ.id);
+    const savePayload = { selected: nextSelected, marked_review: isMarked, updated_at: nowIso, _seq: seq };
     const nextResponses = {
       ...prevResponses,
       [currentQ.id]: {
@@ -449,30 +553,43 @@ export default function StudentMCQView({
     responsesRef.current = nextResponses;
     setResponses(nextResponses);
     persistPendingMcq({ ...pendingMcqRef.current, [currentQ.id]: savePayload });
+    setMcqSaveStatus('saving');
 
     try {
       await studentApi.mcqResponse(currentQ.id, nextSelected, isMarked);
-      const nextP = { ...pendingMcqRef.current };
-      delete nextP[currentQ.id];
-      persistPendingMcq(nextP);
+      if (mcqSeqRef.current.isLatest(currentQ.id, seq)) {
+        const nextP = { ...pendingMcqRef.current };
+        if (!nextP[currentQ.id] || nextP[currentQ.id]._seq === seq) delete nextP[currentQ.id];
+        persistPendingMcq(nextP);
+        if (Object.keys(nextP).length === 0) {
+          mcqRetryAttemptRef.current = 0;
+          setMcqSaveError('');
+          setMcqSaveStatus('saved');
+          setMcqLastSaved(new Date());
+        }
+      }
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 1800);
     } catch (err) {
-      console.error('Failed to auto-save MCQ response:', err);
+      const hard = err?.status && [400, 403, 422].includes(err.status);
+      setMcqSaveStatus(hard ? 'error' : 'offline');
+      setMcqSaveError(err?.message || 'Answer cached locally & will retry automatically.');
+      if (!hard) scheduleMcqRetry(() => { flushPendingMcqRef.current?.(); });
       showMcqAlert(err?.message || 'Offline/save error — answer cached locally & will retry automatically.', 'warn', 4500);
     }
-  }, [currentQ, state.is_locked, timeOver, showMcqAlert, persistPendingMcq]);
+  }, [currentQ, state.is_locked, state.is_paused, state.status, timeOver, showMcqAlert, persistPendingMcq, scheduleMcqRetry]);
 
   // Toggle Mark for Review
   const handleToggleReview = useCallback(async () => {
-    if (!currentQ || state.is_locked || timeOver) return;
+    if (!currentQ || state.is_locked || state.is_paused || state.status !== 'ACTIVE' || timeOver) return;
     const nowIso = new Date().toISOString();
     const prevResponses = responsesRef.current || {};
     const cur = prevResponses[currentQ.id] || {};
     const nextReview = !cur.marked_review;
     const selectedVal = cur.selected ?? cur.selected_options ?? (currentQ.multiple_choice ? [] : '');
 
-    const savePayload = { selected: selectedVal, marked_review: nextReview, updated_at: nowIso };
+    const seq = mcqSeqRef.current.next(currentQ.id);
+    const savePayload = { selected: selectedVal, marked_review: nextReview, updated_at: nowIso, _seq: seq };
     const nextResponses = {
       ...prevResponses,
       [currentQ.id]: {
@@ -483,28 +600,41 @@ export default function StudentMCQView({
     responsesRef.current = nextResponses;
     setResponses(nextResponses);
     persistPendingMcq({ ...pendingMcqRef.current, [currentQ.id]: savePayload });
+    setMcqSaveStatus('saving');
 
     try {
       await studentApi.mcqResponse(currentQ.id, selectedVal, nextReview);
-      const nextP = { ...pendingMcqRef.current };
-      delete nextP[currentQ.id];
-      persistPendingMcq(nextP);
+      if (mcqSeqRef.current.isLatest(currentQ.id, seq)) {
+        const nextP = { ...pendingMcqRef.current };
+        if (!nextP[currentQ.id] || nextP[currentQ.id]._seq === seq) delete nextP[currentQ.id];
+        persistPendingMcq(nextP);
+        if (Object.keys(nextP).length === 0) {
+          mcqRetryAttemptRef.current = 0;
+          setMcqSaveError('');
+          setMcqSaveStatus('saved');
+          setMcqLastSaved(new Date());
+        }
+      }
     } catch (err) {
-      console.error('Failed to save review status:', err);
+      const hard = err?.status && [400, 403, 422].includes(err.status);
+      setMcqSaveStatus(hard ? 'error' : 'offline');
+      setMcqSaveError(err?.message || 'Review flag saved locally — will sync shortly.');
+      if (!hard) scheduleMcqRetry(() => { flushPendingMcqRef.current?.(); });
       showMcqAlert(err?.message || 'Saved locally — review flag will sync when connection resumes.', 'warn', 4000);
     }
-  }, [currentQ, state.is_locked, timeOver, showMcqAlert, persistPendingMcq]);
+  }, [currentQ, state.is_locked, state.is_paused, state.status, timeOver, showMcqAlert, persistPendingMcq, scheduleMcqRetry]);
 
   // Clear current response
   const handleClearResponse = useCallback(async () => {
-    if (!currentQ || state.is_locked || timeOver) return;
+    if (!currentQ || state.is_locked || state.is_paused || state.status !== 'ACTIVE' || timeOver) return;
     const nowIso = new Date().toISOString();
     const prevResponses = responsesRef.current || {};
     const cur = prevResponses[currentQ.id] || {};
     const isMarked = !!cur.marked_review;
     const clearVal = currentQ.multiple_choice ? [] : '';
 
-    const savePayload = { selected: clearVal, marked_review: isMarked, updated_at: nowIso };
+    const seq = mcqSeqRef.current.next(currentQ.id);
+    const savePayload = { selected: clearVal, marked_review: isMarked, updated_at: nowIso, _seq: seq };
     const nextResponses = {
       ...prevResponses,
       [currentQ.id]: {
@@ -515,17 +645,29 @@ export default function StudentMCQView({
     responsesRef.current = nextResponses;
     setResponses(nextResponses);
     persistPendingMcq({ ...pendingMcqRef.current, [currentQ.id]: savePayload });
+    setMcqSaveStatus('saving');
 
     try {
       await studentApi.mcqResponse(currentQ.id, clearVal, isMarked);
-      const nextP = { ...pendingMcqRef.current };
-      delete nextP[currentQ.id];
-      persistPendingMcq(nextP);
+      if (mcqSeqRef.current.isLatest(currentQ.id, seq)) {
+        const nextP = { ...pendingMcqRef.current };
+        if (!nextP[currentQ.id] || nextP[currentQ.id]._seq === seq) delete nextP[currentQ.id];
+        persistPendingMcq(nextP);
+        if (Object.keys(nextP).length === 0) {
+          mcqRetryAttemptRef.current = 0;
+          setMcqSaveError('');
+          setMcqSaveStatus('saved');
+          setMcqLastSaved(new Date());
+        }
+      }
     } catch (err) {
-      console.error('Failed to clear response:', err);
+      const hard = err?.status && [400, 403, 422].includes(err.status);
+      setMcqSaveStatus(hard ? 'error' : 'offline');
+      setMcqSaveError(err?.message || 'Cleared locally — will sync shortly.');
+      if (!hard) scheduleMcqRetry(() => { flushPendingMcqRef.current?.(); });
       showMcqAlert(err?.message || 'Cleared locally — will sync when connection resumes.', 'warn', 4000);
     }
-  }, [currentQ, state.is_locked, timeOver, showMcqAlert, persistPendingMcq]);
+  }, [currentQ, state.is_locked, state.is_paused, state.status, timeOver, showMcqAlert, persistPendingMcq, scheduleMcqRetry]);
 
   // Escape key closes MCQ submit modal cleanly
   useEffect(() => {
@@ -550,6 +692,7 @@ export default function StudentMCQView({
     try {
       await flushPendingMcq();
       const res = await studentApi.mcqSubmit(finishPw);
+      removeScopedDraft(localStorage, mcqBackupKey);
       draftStore.remove(mcqBackupKey);
       setShowSubmitModal(false);
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('uai:clean-exit'));
@@ -646,8 +789,8 @@ export default function StudentMCQView({
     inputText: isDark ? '#f3f4f6' : '#0f172a',
     timerBg: timerUrgent ? 'rgba(239, 68, 68, 0.2)' : (isDark ? '#16151b' : '#f1f5f9'),
     timerBorder: timerUrgent ? '#ef4444' : (isDark ? '#26252e' : '#cbd5e1'),
-    timerColor: timerUrgent ? '#ef4444' : (isDark ? '#60a5fa' : '#0284c7'),
-    accent: isDark ? '#3b82f6' : '#0284c7',
+    timerColor: timerUrgent ? '#dc2626' : (isDark ? '#60a5fa' : '#0369a1'),
+    accent: isDark ? '#3b82f6' : '#0369a1',
   };
 
   if (loading && !paper) {
@@ -943,15 +1086,45 @@ export default function StudentMCQView({
                       ☑ Multiple Choice (Select all that apply)
                     </span>
                   ) : (
-                    <span style={{ fontSize: '.75rem', color: '#64748b', background: isDark ? 'rgba(255, 255, 255, 0.05)' : '#f1f5f9', padding: '2px 8px', borderRadius: 4, fontWeight: 500 }}>
+                    <span style={{ fontSize: '.75rem', color: isDark ? '#cbd5e1' : '#334155', background: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9', padding: '2px 8px', borderRadius: 4, fontWeight: 500 }}>
                       ◉ Single Choice
                     </span>
                   )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  {savedToast && (
-                    <span style={{ fontSize: '.75rem', color: '#10b981', display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600, background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: 4 }}>
-                      <Check size={12} /> Auto-Saved
+                  <button
+                    type="button"
+                    onClick={() => flushPendingMcq()}
+                    aria-live="polite"
+                    style={{
+                      fontSize: '.75rem',
+                      color: mcqSaveStatus === 'error' ? '#b91c1c' : mcqSaveStatus === 'offline' ? '#b45309' : isDark ? '#6ee7b7' : '#047857',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontWeight: 600,
+                      background: mcqSaveStatus === 'error' ? 'rgba(220, 38, 38, 0.12)' : mcqSaveStatus === 'offline' ? 'rgba(217, 119, 6, 0.12)' : 'rgba(16, 185, 129, 0.12)',
+                      border: 'none',
+                      padding: '4px 10px',
+                      minHeight: 24,
+                      borderRadius: 4,
+                      cursor: pendingMcqCount > 0 || mcqSaveStatus === 'error' ? 'pointer' : 'default',
+                    }}
+                    title={mcqSaveError || 'Answer sync status'}
+                  >
+                    {mcqSaveStatus === 'saving'
+                      ? 'Saving…'
+                      : mcqSaveStatus === 'error'
+                        ? 'Save failed — Retry'
+                        : mcqSaveStatus === 'offline'
+                          ? `Offline — Saved locally (${pendingMcqCount} pending)`
+                          : mcqSaveStatus === 'saved' || savedToast
+                            ? <><Check size={12} /> Saved{mcqLastSaved ? ` ${formatSaveTime(mcqLastSaved)}` : ''}</>
+                            : 'Ready'}
+                  </button>
+                  {mcqSaveError && (
+                    <span role="alert" style={{ fontSize: '.74rem', color: '#b91c1c', fontWeight: 600 }}>
+                      {mcqSaveError}
                     </span>
                   )}
                   <span style={{ fontSize: '.8rem', color: '#10b981', fontWeight: 600 }}>

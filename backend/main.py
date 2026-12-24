@@ -1516,6 +1516,7 @@ class MCQResponseReq(_StrictReqModel):
 
 class MCQSubmitReq(_StrictReqModel):
     password: Optional[str] = ""
+    responses: Optional[Dict[str, Any]] = None
 
 
 class AcademicYearsReq(_StrictReqModel):
@@ -3113,6 +3114,24 @@ def student_mcq_submit(
                     {"detail": f"{actor_desc} authorized MCQ submission"},
                     source="SERVER",
                 )
+
+        if req.responses and isinstance(req.responses, dict):
+            for qid, rval in list(req.responses.items())[:500]:
+                if not isinstance(qid, str) or not qid.strip() or not isinstance(rval, dict):
+                    continue
+                sel_val = rval.get("selected")
+                mr_val = bool(rval.get("marked_review", False))
+                try:
+                    service.save_student_mcq_response(
+                        fresh_slot,
+                        fresh_cand,
+                        qid.strip()[:120],
+                        selected=sel_val if isinstance(sel_val, (str, list)) or sel_val is None else None,
+                        marked_review=mr_val,
+                    )
+                except Exception:
+                    pass
+            fresh_cand = service.get_candidate(fresh_slot["id"], ctx.cand["roll_number"], fresh=True) or fresh_cand
 
         sub = service.submit_student_mcq_exam(
             fresh_slot["id"],
@@ -4844,7 +4863,8 @@ def agent_snapshot_upload(
     slot = service.get_slot(slot_id, use_cache=False)
     if not slot or slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
         raise HTTPException(403, "Examination slot has ended.")
-    _require_module(slot.get("tenant_id") or current_tenant_id(), "camera_proctoring")
+    if not bool(slot.get("enable_camera_proctoring", False)):
+        raise HTTPException(403, "Camera proctoring is disabled for this examination slot.")
     cand = service.get_candidate(slot["id"], roll, fresh=True)
     if not cand:
         raise HTTPException(404, "Candidate not found for snapshot.")
@@ -4923,7 +4943,8 @@ def student_snapshot_upload(
     fresh_slot = service.get_slot(user.slot["id"], use_cache=False) or user.slot
     if fresh_slot.get("status") in ("COMPLETED", "ARCHIVED", "DELETED"):
         raise HTTPException(403, "Examination slot has ended.")
-    _require_module(fresh_slot.get("tenant_id") or current_tenant_id(), "camera_proctoring")
+    if not bool(fresh_slot.get("enable_camera_proctoring", False)):
+        raise HTTPException(403, "Camera proctoring is disabled for this examination slot.")
     roll = user.cand["roll_number"].strip().upper()
     fresh_cand = service.get_candidate(fresh_slot["id"], roll, fresh=True) or user.cand
     if fresh_cand.get("status") in ("SUBMITTED", "COMPLETED", "TERMINATED", "EVICTED", "REMOVED"):
@@ -6939,18 +6960,22 @@ def slot_lock_all(slot_id: str, req: ReasonReq, user=Depends(faculty_auth)):
     reason = (req.reason or "Locked by invigilator (All workstations)").strip()
     cands = repo.select("candidates", {"slot_id": slot["id"]})
     locked = 0
+    errors: List[Dict[str, str]] = []
     for c in cands:
         if c.get("status") == "ACTIVE" and not c.get("is_locked"):
-            service.set_lock(slot_id, c["roll_number"], True, user, reason)
-            locked += 1
+            try:
+                service.set_lock(slot_id, c["roll_number"], True, user, reason)
+                locked += 1
+            except Exception as exc:
+                errors.append({"roll_number": str(c.get("roll_number") or ""), "error": str(exc)})
     service.audit(
         user["email"],
         user["role"],
         "LOCK_ALL_WORKSTATIONS",
         slot["id"],
-        details={"locked_count": locked, "reason": reason},
+        details={"locked_count": locked, "error_count": len(errors), "reason": reason},
     )
-    return {"success": True, "locked_count": locked}
+    return {"success": True, "locked_count": locked, "errors": errors}
 
 
 @app.post("/api/faculty/slots/{slot_id}/candidates/bulk-import")
@@ -7142,8 +7167,10 @@ def cand_evidence(slot_id: str, roll: str, user=Depends(faculty_editor)):
         user["email"], user["role"], "EVIDENCE_DOWNLOADED", slot["id"], roll.upper()
     )
     safe_roll = re.sub(r"[^A-Za-z0-9._\-@]", "_", roll)[:40]
+    from evidence_packager import reconstruct_raw_container
+
     return Response(
-        content=rows[0]["raw_container"],
+        content=reconstruct_raw_container(rows[0]),
         media_type="text/x-python",
         headers={
             "Content-Disposition": f'attachment; filename="final_exam_submission_{safe_roll}.py"'
@@ -7481,19 +7508,19 @@ def all_telemetry(
     safe_lim = max(1, min(int(limit or 500), 1000))
     safe_off = max(0, int(offset or 0))
     if user.get("role") in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT"):
-        import concurrent.futures
-        import contextvars
-        ctx_slots = contextvars.copy_context()
-        ctx_rows = contextvars.copy_context()
         eff_tid_tel = effective_tenant_id()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            f_slots = pool.submit(ctx_slots.run, service.list_slots, user)
-            f_rows = pool.submit(ctx_rows.run, service.telemetry, None, None, safe_lim + safe_off, since, min_severity, None)
-            slots = {s["id"]: s for s in f_slots.result()}
-            rows = [
-                r for r in f_rows.result()
-                if r.get("slot_id") in slots and (not r.get("tenant_id") or r.get("tenant_id") == eff_tid_tel)
-            ]
+        slots = {s["id"]: s for s in service.list_slots(user)}
+        rows = service.telemetry(
+            None,
+            since=since,
+            min_severity=min_severity,
+            limit=safe_lim + safe_off,
+            filter_slot_ids=list(slots.keys()),
+        )
+        rows = [
+            r for r in rows
+            if r.get("slot_id") in slots and (not r.get("tenant_id") or r.get("tenant_id") == eff_tid_tel)
+        ]
     else:
         slots = {s["id"]: s for s in service.list_slots(user=user)}
         rows = service.telemetry(
@@ -7776,7 +7803,7 @@ def _csv(rows: List[List[Any]]) -> str:
     w = csv.writer(buf)
     for r in rows:
         w.writerow([_sanitize_csv_cell(v) for v in r])
-    return buf.getvalue()
+    return "\ufeff" + buf.getvalue()
 
 
 def _results_rows(slot_id: str) -> List[List[Any]]:
@@ -7840,7 +7867,7 @@ def results_csv(slot_id: str, user=Depends(faculty_editor)):
     _assert_slot_access(slot, user)
     return Response(
         content=_csv(_results_rows(slot["id"])),
-        media_type="text/csv",
+        media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{slot["exam_lab_id"]}_results.csv"'
         },
@@ -8063,9 +8090,11 @@ def _build_export_zip_file(slot_id: str) -> str:
                         mcq_payload or json.dumps({"evaluation": s.get("evaluation") or {}}, indent=2),
                     )
                 else:
+                    from evidence_packager import reconstruct_raw_container
+
                     zf.writestr(
                         f"{folder}/final_exam_submission_{s['roll_number']}.py",
-                        s["raw_container"],
+                        reconstruct_raw_container(s),
                     )
                     try:
                         with zipfile.ZipFile(
@@ -8767,13 +8796,15 @@ def _student_row(d: Dict[str, Any], default_year: Optional[str] = None) -> Dict[
             else:
                 year = fallback_default
     pw_explicit = str(d.get("password") or d.get("default_password") or "").strip()
-    pw = pw_explicit or (f"exam{roll[-5:]}" if len(roll) >= 5 else "exam2026")
+    pw = pw_explicit or secrets.token_urlsafe(9)
 
     # Hash password without strict validation for bulk imports (but log warning if weak)
     # MEDIUM-002: Faculty should use strong passwords when creating individual students
     clean_name = " ".join(str(d.get("full_name") or d.get("name") or "").split())
     has_pic = "profile_pic_b64" in d and d["profile_pic_b64"] is not None
     pic_val = validate_profile_pic_b64(d["profile_pic_b64"]) if has_pic else None
+    if pic_val:
+        _require_module(current_tenant_id(), "student_avatars")
     return {
         "roll_number": roll,
         "full_name": (clean_name or roll)[:120],
@@ -9319,12 +9350,23 @@ def faculty_users(
     eff_tid = effective_tenant_id()
     rows = repo.select("faculty_users", {"tenant_id": eff_tid}, order=[("created_at", False), ("id", False)])
     page_rows = _paginate_list(rows, response, limit=limit, offset=offset, max_limit=500)
-    avatar_map = _get_faculty_avatars_bulk([r.get("email") or "" for r in page_rows], tenant_id=eff_tid)
+    is_priv_staff = user.get("role") in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT")
+    avatar_map = _get_faculty_avatars_bulk([r.get("email") or "" for r in page_rows], tenant_id=eff_tid) if is_priv_staff else {}
     out = []
     for r in page_rows:
-        item = {k: v for k, v in r.items() if k != "password_hash"}
-        em = str(item.get("email") or "").strip().lower()
-        item["profile_pic_b64"] = avatar_map[em] if em in avatar_map else (item.get("profile_pic_b64") or "")
+        if is_priv_staff:
+            item = {k: v for k, v in r.items() if k != "password_hash"}
+            em = str(item.get("email") or "").strip().lower()
+            item["profile_pic_b64"] = avatar_map[em] if em in avatar_map else (item.get("profile_pic_b64") or "")
+        else:
+            item = {
+                "id": r.get("id"),
+                "email": r.get("email"),
+                "full_name": r.get("full_name"),
+                "role": r.get("role"),
+                "department": r.get("department") or "",
+                "is_active": bool(r.get("is_active", True)),
+            }
         out.append(item)
     return {"users": out}
 

@@ -185,10 +185,20 @@ export default function TenantOnboardingEditor({
     setNotice('');
     setSaving(true);
     try {
+      const upRaw = String(form.unit_price_paise ?? '').trim();
+      const gstRaw = String(form.gst_rate_bps ?? '').trim();
+      if (upRaw === '' || !Number.isFinite(Number(upRaw)) || Number(upRaw) < 0) {
+        setErr('Unit price (paise) must be a valid non-negative number.');
+        return;
+      }
+      if (gstRaw === '' || !Number.isFinite(Number(gstRaw)) || Number(gstRaw) < 0 || Number(gstRaw) > 10000) {
+        setErr('GST rate (bps) must be between 0 and 10000 (0% to 100%).');
+        return;
+      }
       const payload = {
         ...form,
-        unit_price_paise: Number(form.unit_price_paise || 0),
-        gst_rate_bps: Number(form.gst_rate_bps || 0),
+        unit_price_paise: Math.round(Number(upRaw)),
+        gst_rate_bps: Math.round(Number(gstRaw)),
         seat_quota: numOrNull(form.seat_quota),
         max_students: numOrNull(form.max_students),
         max_faculty: numOrNull(form.max_faculty),
@@ -225,9 +235,13 @@ export default function TenantOnboardingEditor({
         password: adminForm.password,
       });
       setAdminForm({ full_name: '', email: '', department: 'Administration', designation: 'College Exam Administrator', password: '' });
-      const r = await platformApi.listAdmins(initialTenant.id);
-      setAdmins(r?.admins || []);
       setNotice('College ADMIN account created and locked to this subdomain.');
+      try {
+        const r = await platformApi.listAdmins(initialTenant.id);
+        setAdmins(r?.admins || []);
+      } catch (reErr) {
+        setErr(`Admin created, but list refresh failed: ${reErr?.message || 'error'}`);
+      }
     } catch (ex) {
       setErr(ex?.message || 'Unable to create admin.');
     }
@@ -411,6 +425,11 @@ export default function TenantOnboardingEditor({
                     {groups.map((grp) => (
                       <div key={grp} className="ep-mod-card">
                         <div className="ep-mod-grp">{grp}</div>
+                        {grp === 'Storage & Media Controls' && (
+                          <div className="f-muted" style={{ fontSize: '.72rem', marginBottom: 8 }}>
+                            Image capture & history toggles default OFF for new colleges. Changes apply to new slots created/edited afterward.
+                          </div>
+                        )}
                         {catalog.filter((m) => m.group === grp).map((m) => (
                           <label key={m.key} className="ep-mod-row">
                             <input type="checkbox" checked={!!mods[m.key]} onChange={(e) => setMods((p) => ({ ...p, [m.key]: e.target.checked }))} />

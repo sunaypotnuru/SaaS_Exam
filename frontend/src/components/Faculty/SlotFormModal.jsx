@@ -19,16 +19,21 @@ const buildAutoTitle = (subjectName, examType) => (
     : ''
 );
 
-// Secure password generation with fallback for insecure/non-crypto environments
 const randomPw = (prefix) => {
-  try {
-    if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
-      const array = new Uint8Array(8);
-      window.crypto.getRandomValues(array);
-      return prefix + Array.from(array, b => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const out = [];
+  const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+  const buf = new Uint8Array(32);
+  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+    while (out.length < 8) {
+      window.crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && out.length < 8; i += 1) {
+        if (buf[i] < limit) out.push(alphabet[buf[i] % alphabet.length]);
+      }
     }
-  } catch { /* ignore fallback */ }
-  return prefix + Math.random().toString(36).slice(2, 10);
+    return prefix + out.join('');
+  }
+  return prefix + String(Date.now().toString(36)).slice(-8);
 };
 
 export default function SlotFormModal({ slot, user, onClose, onSaved }) {
@@ -43,6 +48,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
   const allowAudio = feats.audio_proctoring !== false;
   const allowViva = feats.viva_pause !== false;
   const defaultType = slot?.exam_type || (!allowCoding && allowMcq ? 'MCQ' : 'LAB');
+  const defaultSqlDialect = allowSqlMysql ? 'mysql' : allowSqlPg ? 'postgresql' : allowSqlSqlite ? 'sqlite' : 'sqlite';
   const brandPrefix = ((branding?.short_name || 'EXAM').trim() || 'EXAM');
   const defaultExamId = `${brandPrefix}-`;
 
@@ -80,12 +86,12 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
     duration_mins: slot?.duration_mins || (slot?.exam_type === 'MCQ' ? 60 : 180),
     num_sets: slot?.num_sets || 4,
     allowed_languages: slot?.allowed_languages || [],
-    sql_dialect: slot?.sql_dialect || 'mysql',
+    sql_dialect: slot?.sql_dialect || defaultSqlDialect,
     require_agent: slot?.require_agent ?? true,
     block_vm: slot?.block_vm ?? true,
     auto_lock: slot?.auto_lock ?? true,
     max_violations: slot?.max_violations || 10,
-    enable_camera_proctoring: allowCamera ? (slot?.enable_camera_proctoring ?? true) : false,
+    enable_camera_proctoring: allowCamera ? (slot?.enable_camera_proctoring ?? false) : false,
     audio_proctoring: slot?.audio_proctoring ?? false,
     allow_file_create: slot?.allow_file_create ?? true,
     allow_code_completion: slot?.allow_code_completion ?? true,
@@ -218,13 +224,14 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
         duration_mins: Number(f.duration_mins) || (f.exam_type === 'MCQ' ? 60 : 180),
         num_sets: Number(f.num_sets) || 4,
         late_entry_mins: Number(f.late_entry_mins) || 0,
-        max_violations: Number(f.max_violations) || 10,
+        max_violations: f.max_violations === '' || f.max_violations == null ? 10 : Math.max(1, Number(f.max_violations)),
         negative_factor: isNaN(Number(f.negative_factor)) ? 0.25 : Number(f.negative_factor),
         scheduled_start: schedStart,
       };
       let res;
       if (!allowAudio) body.audio_proctoring = false;
       if (!allowCamera) body.enable_camera_proctoring = false;
+      if (!allowViva) body.allow_viva_pause = false;
       if (editing) {
         delete body.exam_lab_id; delete body.auto_enroll;
         const wasVivaDisabled = slot?.allow_viva_pause === false || slot?.exam_type === 'MCQ';
@@ -243,8 +250,10 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
             return;
           }
         }
+        const liveFields = ['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'enable_camera_proctoring', 'audio_proctoring', 'require_agent', 'block_vm', 'late_entry_mins', 'assigned_invigilators'];
+        if (body.exam_type !== 'MCQ') liveFields.push('allow_code_completion');
         const payload = live
-          ? Object.fromEntries(['faculty_in_charge', 'room', 'instructions', 'max_violations', 'auto_lock', 'enable_camera_proctoring', 'audio_proctoring', 'require_agent', 'block_vm', 'late_entry_mins', 'allow_code_completion', 'assigned_invigilators'].map((k) => [k, body[k]]))
+          ? Object.fromEntries(liveFields.map((k) => [k, body[k]]))
           : body;
         res = await facultyApi.updateSlot(slot.id, payload);
         toast('Exam slot updated.', 'success');
@@ -516,7 +525,7 @@ export default function SlotFormModal({ slot, user, onClose, onSaved }) {
           <Field label="Auto-lock threshold (violation points)" hint={!f.auto_lock ? 'Enable Auto-lock on threshold above for this limit to lock automatically.' : undefined}>
             <input type="number" min={1} max={1000} disabled={!f.auto_lock} style={!f.auto_lock ? { opacity: 0.6 } : undefined} value={f.max_violations} onChange={set('max_violations')} onFocus={(e) => e.target.select()} onBlur={handleNumBlur('max_violations', 10, 1, 1000)} />
           </Field>
-          <Toggle checked={allowCamera && f.enable_camera_proctoring} onChange={set('enable_camera_proctoring')} disabled={!allowCamera} label={`Camera Proctoring (Webcam & Face Monitor)${!allowCamera ? ' (Locked)' : ''}`} hint={!allowCamera ? 'Module disabled by platform administrator.' : 'Default ON. Captures webcam snapshots and flags blocked lenses on systems with a camera. Desktops with no camera attached are never penalized.'} />
+          <Toggle checked={allowCamera && f.enable_camera_proctoring} onChange={set('enable_camera_proctoring')} disabled={!allowCamera} label={`Camera Proctoring (Webcam & Face Monitor)${!allowCamera ? ' (Locked)' : ''}`} hint={!allowCamera ? 'Module disabled by platform administrator.' : 'Off by default (saves database storage). Captures webcam snapshots and flags blocked lenses on systems with a camera. Desktops with no camera attached are never penalized.'} />
           <Toggle checked={allowAudio && f.audio_proctoring} onChange={set('audio_proctoring')} disabled={!allowAudio} label={`Audio Recognition (Speech Detection)${!allowAudio ? ' (Locked)' : ''}`} hint={!allowAudio ? 'Module disabled by platform administrator.' : 'Detect sustained candidate speech via microphone (temporarily pauses automatically during system & faculty voice warnings). Off by default.'} />
           {f.exam_type === 'LAB' && (
             <>

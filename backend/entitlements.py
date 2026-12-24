@@ -67,9 +67,27 @@ ENTITLEMENT_CATALOG: List[Dict[str, str]] = [
     },
     {
         "key": "camera_proctoring",
-        "group": "Proctoring & Integrity",
+        "group": "Storage & Media Controls",
         "label": "Camera Proctoring & Snapshots",
-        "description": "Webcam capture, periodic snapshot uploads, and faculty snapshot inspection.",
+        "description": "Webcam capture, periodic snapshot uploads, and faculty snapshot inspection. Defaults OFF for new colleges; changes apply to new slots created/edited afterward.",
+    },
+    {
+        "key": "code_history_snapshots",
+        "group": "Storage & Media Controls",
+        "label": "Code History Snapshots (60s)",
+        "description": "Stores periodic code_snapshots playback rows in the database. Defaults OFF; live drafts and final submissions stay preserved regardless.",
+    },
+    {
+        "key": "student_avatars",
+        "group": "Storage & Media Controls",
+        "label": "Student Profile Avatars (DB)",
+        "description": "Allows storing base64 student profile pictures in the database directory. Defaults OFF to keep DB footprint lean.",
+    },
+    {
+        "key": "store_info_telemetry",
+        "group": "Storage & Media Controls",
+        "label": "Store 0-pt INFO Telemetry",
+        "description": "Persists noisy 0-point INFO events inside security_telemetry and final submission metadata. Defaults OFF; all WARN/HIGH anomalies stay recorded.",
     },
     {
         "key": "audio_proctoring",
@@ -129,6 +147,9 @@ ENTITLEMENT_CATALOG: List[Dict[str, str]] = [
 
 ALL_ENTITLEMENT_KEYS: FrozenSet[str] = frozenset(item["key"] for item in ENTITLEMENT_CATALOG)
 ENTITLEMENT_LABELS: Dict[str, str] = {item["key"]: item["label"] for item in ENTITLEMENT_CATALOG}
+NEW_TENANT_DEFAULT_FALSE_KEYS: FrozenSet[str] = frozenset(
+    {"camera_proctoring", "code_history_snapshots", "student_avatars", "store_info_telemetry"}
+)
 ENTITLEMENT_RUNTIME_NOTES: Dict[str, str] = {
     "ai_ml_python": (
         "Python 3 AI/ML packages (NumPy, Pandas, SciPy, Scikit-Learn, PyTorch, TensorFlow) "
@@ -139,8 +160,11 @@ ENTITLEMENT_RUNTIME_NOTES: Dict[str, str] = {
 
 
 def default_entitlements_all_enabled() -> Dict[str, bool]:
-    """Legacy/migrated tenants default to all modules enabled so nothing breaks."""
     return {k: True for k in ENTITLEMENT_LABELS}
+
+
+def default_entitlements_for_new_tenant() -> Dict[str, bool]:
+    return {k: (k not in NEW_TENANT_DEFAULT_FALSE_KEYS) for k in ENTITLEMENT_LABELS}
 
 
 ENTITLEMENT_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -148,22 +172,22 @@ ENTITLEMENT_PRESETS: Dict[str, Dict[str, Any]] = {
         "label": "MCQ Only",
         "description": "Ideal for objective theory assessments without coding sandboxes.",
         "modules": {
-            k: (k in {"mcq_exams", "camera_proctoring", "transcript_publishing", "bulk_student_import", "api_audit_viewer", "custom_branding"})
+            k: (k in {"mcq_exams", "transcript_publishing", "bulk_student_import", "api_audit_viewer", "custom_branding"})
             for k in ENTITLEMENT_LABELS
         },
     },
     "coding_standard": {
         "label": "Coding Lab Standard",
-        "description": "Coding + MCQ + SQLite/MySQL + proctoring + similarity + exports (no GPU/Postgres).",
+        "description": "Coding + MCQ + SQLite/MySQL + similarity + exports (media/storage extras OFF by default).",
         "modules": {
-            k: (k not in {"gpu_cuda", "sql_postgres", "audio_proctoring"})
+            k: (k not in {"gpu_cuda", "sql_postgres", "audio_proctoring"} | NEW_TENANT_DEFAULT_FALSE_KEYS)
             for k in ENTITLEMENT_LABELS
         },
     },
     "full_suite": {
         "label": "Full AI/ML + SQL Suite",
-        "description": "All 17 modules including PostgreSQL, MariaDB, GPU/CUDA, proctoring, and custom branding.",
-        "modules": default_entitlements_all_enabled(),
+        "description": "All compute modules including PostgreSQL, MariaDB, GPU/CUDA, and custom branding (media/history toggles default OFF until opted in).",
+        "modules": default_entitlements_for_new_tenant(),
     },
 }
 
@@ -177,14 +201,19 @@ def parse_entitlements(raw: Any, default_if_empty: bool = True) -> Dict[str, boo
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except Exception:
-            return base
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Corrupt tenant entitlements JSON; failing closed: %s", exc)
+            return {k: False for k in ENTITLEMENT_LABELS}
     if not isinstance(parsed, dict):
+        return {k: False for k in ENTITLEMENT_LABELS}
+    if not parsed:
         return base
-    # If non-empty dict is stored, missing keys fall back to default_if_empty (True for legacy safety)
     for k in ENTITLEMENT_LABELS:
         if k in parsed:
             base[k] = bool(parsed[k])
+        elif k in NEW_TENANT_DEFAULT_FALSE_KEYS:
+            base[k] = False
     return base
 
 
@@ -233,7 +262,15 @@ def is_contract_expired(tenant: Optional[Dict[str, Any]], today: Optional[_dt.da
         end_dt = _dt.date.fromisoformat(raw_end[:10])
     except ValueError:
         return False
-    ref = today or _dt.date.today()
+    if today is not None:
+        ref = today
+    else:
+        try:
+            from zoneinfo import ZoneInfo
+            from config import BUSINESS_TIMEZONE
+            ref = _dt.datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+        except Exception:
+            ref = _dt.date.today()
     return ref > end_dt
 
 

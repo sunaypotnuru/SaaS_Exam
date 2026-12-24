@@ -83,7 +83,8 @@ test('Phase 1 frontend hardening invariants (jitter, blob invoice print, Linux c
   assert.match(wizCode, /max_storage_mb:\s*'2048'/);
   assert.match(wizCode, /GST rate must be between 0% and 100%/);
   const stuView = readSrc('components/Student/StudentView.jsx');
-  assert.match(stuView, /PDF files cannot be created as writable code files/);
+  const dpCode = readSrc('services/draftPersistence.js');
+  assert.match(dpCode, /PDF files cannot be created as writable code files/);
   assert.match(stuView, /File and folder deletion is disabled for this exam slot/);
 });
 
@@ -205,4 +206,93 @@ test('Prompt 6 Turnstile default-OFF invariants and removal of raw ?token= build
   const ts = readSrc('components/Common/TurnstileWidget.jsx');
   assert.match(ts, /if \(!enabled \|\| !siteKey\) return null;/);
   assert.match(ts, /aria-live="polite"/);
+});
+
+test('Prompt 9 draftPersistence helpers (scoped localStorage, FIFO queue, seq guard, backoff, path validation)', async () => {
+  const dp = await import('../src/services/draftPersistence.js');
+  assert.equal(dp.getBackoffDelayMs(0), 1500);
+  assert.equal(dp.getBackoffDelayMs(1), 3000);
+  assert.equal(dp.getBackoffDelayMs(2), 6000);
+  assert.equal(dp.getBackoffDelayMs(3), 12000);
+  assert.equal(dp.getBackoffDelayMs(9), 30000);
+
+  const mem = new Map();
+  const fakeStorage = {
+    get length() { return mem.size; },
+    key(i) { return Array.from(mem.keys())[i] ?? null; },
+    getItem(k) { return mem.has(k) ? mem.get(k) : null; },
+    setItem(k, v) { mem.set(k, String(v)); },
+    removeItem(k) { mem.delete(k); },
+  };
+  const keyA = dp.buildScopedDraftKey('ide', 'slot-1', 'roll01', 'uai.10.0.11.155.sslip.io');
+  const keyB = dp.buildScopedDraftKey('mcq', 'slot-1', 'roll02', 'uai.10.0.11.155.sslip.io');
+  assert.notEqual(keyA, keyB);
+  assert.equal(dp.writeScopedDraft(fakeStorage, keyA, { 'main.py': 'print(1)' }, 12345), true);
+  assert.equal(dp.writeScopedDraft(fakeStorage, keyB, { q1: 'A' }, 67890), true);
+  assert.deepEqual(dp.readScopedDraft(fakeStorage, keyA), { saved_at: 12345, data: { 'main.py': 'print(1)' } });
+  dp.removeScopedDraft(fakeStorage, keyA);
+  assert.equal(dp.readScopedDraft(fakeStorage, keyA), null);
+  assert.deepEqual(dp.readScopedDraft(fakeStorage, keyB)?.data, { q1: 'A' });
+  dp.clearAllScopedDrafts(fakeStorage);
+  assert.equal(fakeStorage.length, 0);
+
+  const order = [];
+  const runFifo = dp.createFifoRunner();
+  const p1 = runFifo(async () => {
+    order.push('a-start');
+    await new Promise((r) => setTimeout(r, 15));
+    order.push('a-end');
+    return 'a';
+  });
+  const p2 = runFifo(async () => {
+    order.push('b-start');
+    order.push('b-end');
+    return 'b';
+  });
+  assert.deepEqual(await Promise.all([p1, p2]), ['a', 'b']);
+  assert.deepEqual(order, ['a-start', 'a-end', 'b-start', 'b-end']);
+
+  const guard = dp.createSeqGuard();
+  const s1 = guard.next('q1');
+  const s2 = guard.next('q1');
+  assert.equal(guard.isLatest('q1', s1), false);
+  assert.equal(guard.isLatest('q1', s2), true);
+  guard.clear('q1');
+  assert.equal(guard.isLatest('q1', s2), false);
+
+  assert.equal(dp.validateWorkspacePath('main.py'), null);
+  assert.equal(dp.validateWorkspacePath('dir/sub.py'), null);
+  assert.ok(dp.validateWorkspacePath('COM0.py'));
+  assert.ok(dp.validateWorkspacePath('LPT0.py'));
+  assert.ok(dp.validateWorkspacePath('CONIN$.txt'));
+  assert.ok(dp.validateWorkspacePath('CONOUT$.txt'));
+  assert.ok(dp.validateWorkspacePath('bad./main.py'));
+  assert.ok(dp.validateWorkspacePath('bad /main.py'));
+  assert.ok(dp.validateWorkspacePath('a'.repeat(70) + '.py', { maxLength: 64 }));
+  assert.ok(dp.validateWorkspacePath('paper.pdf'));
+});
+
+test('Prompt 9 StudentView, StudentMCQView, and DB-heavy toggle UI invariants', () => {
+  const sv = readSrc('components/Student/StudentView.jsx');
+  assert.ok(!sv.includes('savePromiseRef'), 'savePromiseRef must be fully replaced by saveQueueRef');
+  assert.match(sv, /saveQueueRef/);
+  assert.match(sv, /Rename aborted: could not save/);
+  assert.match(sv, /role="tree"/);
+  assert.match(sv, /role="treeitem"/);
+  assert.match(sv, /tree-indent-guide/);
+  assert.match(sv, /folder-dirty/);
+  assert.match(sv, /aria-label="Select Language or Starter Template"/);
+  assert.match(sv, /Save failed — Retry/);
+  assert.match(sv, /Offline — Saved locally \(Retrying\)/);
+  assert.match(sv, /Download Backup/);
+
+  const mcq = readSrc('components/Student/StudentMCQView.jsx');
+  assert.match(mcq, /createSeqGuard/);
+  assert.match(mcq, /mcqResponseKeepalive/);
+  assert.match(mcq, /role="alert"/);
+
+  const wiz = readSrc('components/PlatformAdmin/AddCollegeWizard.jsx');
+  assert.match(wiz, /defOff\s*=\s*new Set\(\['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry'\]\)/);
+  const slotForm = readSrc('components/Faculty/SlotFormModal.jsx');
+  assert.match(slotForm, /Off by default \(saves database storage\)/);
 });

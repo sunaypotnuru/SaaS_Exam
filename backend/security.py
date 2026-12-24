@@ -218,7 +218,10 @@ def validate_upload_file(
     if len(filename) > max_filename_len:
         raise ValueError(f"Filename too long (max {max_filename_len} characters)")
 
-    # 2. Null byte check (path traversal attempt)
+    if content is None:
+        content = ""
+    elif isinstance(content, (bytes, bytearray)):
+        content = content.decode("utf-8", errors="ignore")
     if "\x00" in filename or "\x00" in content:
         raise ValueError("Invalid file content detected (null bytes not allowed)")
 
@@ -227,7 +230,8 @@ def validate_upload_file(
         raise ValueError("Invalid characters in filename")
 
     # 4. Validate filename doesn't attempt path traversal
-    if ".." in filename or filename.startswith("/") or filename.startswith("\\"):
+    _norm_parts = filename.replace("\\", "/").split("/")
+    if any(part == ".." for part in _norm_parts) or filename.startswith("/") or filename.startswith("\\"):
         raise ValueError("Invalid filename (path traversal not allowed)")
 
     # 4a. Trailing dot/space check (Windows filesystem aliasing)
@@ -259,9 +263,10 @@ def validate_upload_file(
         "LPT8",
         "LPT9",
     }
-    base_name = os.path.splitext(os.path.basename(filename))[0].upper()
-    if base_name in reserved_names:
-        raise ValueError(f"Filename '{filename}' uses a reserved system name")
+    for _seg in filename.replace("\\", "/").split("/"):
+        _seg_base = os.path.splitext(_seg.strip())[0].upper()
+        if _seg_base in reserved_names or _seg_base in {"CONIN$", "CONOUT$", "COM0", "LPT0"}:
+            raise ValueError(f"Filename '{filename}' uses a reserved system name")
 
     # 5. Extension validation
     ext = os.path.splitext(filename)[1].lower()
@@ -297,11 +302,12 @@ def _hash_password_raw(password: str) -> str:
 
 
 def _verify_password_raw(password: str, stored: str) -> bool:
+    dummy_iters = max(600_000, _PBKDF2_ITERATIONS)
     if not stored or password is None:
         if _ARGON2_HASHER is not None:
             _ARGON2_HASHER.hash("dummy-timing-guard")
         else:
-            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", dummy_iters)
         return False
 
     if stored.startswith("$argon2"):
@@ -315,7 +321,7 @@ def _verify_password_raw(password: str, stored: str) -> bool:
     try:
         algo, iters, salt, digest = stored.split("$", 3)
         if algo != "pbkdf2_sha256":
-            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", dummy_iters)
             return False
 
         calc = hashlib.pbkdf2_hmac(
@@ -323,7 +329,7 @@ def _verify_password_raw(password: str, stored: str) -> bool:
         ).hex()
         return hmac.compare_digest(calc, digest)
     except (ValueError, UnicodeDecodeError, UnicodeEncodeError):
-        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", dummy_iters)
         return False
 
 
@@ -668,9 +674,16 @@ class AccountLockout:
                 self._lockout_until.pop(k, None)
 
     def _redis_keys(self, roll: str) -> Tuple[str, str]:
+        tid = ""
+        try:
+            from tenant_context import current_tenant_id
+            tid = current_tenant_id() or ""
+        except Exception:
+            tid = ""
+        scoped = roll if "|" in roll or not tid else f"{tid}|{roll}"
         return (
-            f"ep:lock:fail:{self.max_failures}:{self.lockout_seconds}:{roll}",
-            f"ep:lock:until:{self.max_failures}:{self.lockout_seconds}:{roll}",
+            f"ep:lock:fail:{self.max_failures}:{self.lockout_seconds}:{scoped}",
+            f"ep:lock:until:{self.max_failures}:{self.lockout_seconds}:{scoped}",
         )
 
     def _get_redis(self) -> Any:
@@ -1065,9 +1078,13 @@ def decrypt_slot_pin(stored: Optional[str]) -> str:
         return s
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    raw = base64.urlsafe_b64decode(s[len(_SLOT_PIN_PREFIX):].encode("ascii"))
-    nonce, ct = raw[:12], raw[12:]
-    return AESGCM(_get_slot_pin_key()).decrypt(nonce, ct, None).decode("utf-8")
+    try:
+        raw = base64.urlsafe_b64decode(s[len(_SLOT_PIN_PREFIX):].encode("ascii"))
+        nonce, ct = raw[:12], raw[12:]
+        return AESGCM(_get_slot_pin_key()).decrypt(nonce, ct, None).decode("utf-8")
+    except Exception as exc:
+        logger.warning("Failed to decrypt stored slot PIN (key rotated or corrupted): %s", type(exc).__name__)
+        return ""
 
 
 def create_download_ticket(
@@ -1127,7 +1144,7 @@ def verify_download_ticket(
         hashlib.sha256,
     ).digest()
     expected_sig_b64 = base64.urlsafe_b64encode(expected_sig).rstrip(b"=").decode("ascii")
-    if not hmac.compare_digest(sig_b64, expected_sig_b64):
+    if not sig_b64.isascii() or not hmac.compare_digest(sig_b64, expected_sig_b64):
         return None
     try:
         pad = "=" * ((4 - len(b64) % 4) % 4)
