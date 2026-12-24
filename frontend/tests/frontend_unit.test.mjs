@@ -141,9 +141,10 @@ test('frontend index.html, robots.txt, and favicon.svg enforce noindex offline a
   assert.match(idxHtml, /<html lang="en">/);
   assert.match(idxHtml, /noindex,\s*nofollow/);
   assert.ok(!/maximum-scale=1|user-scalable=no/i.test(idxHtml), 'Viewport must allow 200% zoom');
-  assert.match(idxHtml, /href="\/favicon\.svg"/);
+  assert.match(idxHtml, /href="\/favicon\.(?:png|svg)"/);
   const robots = fs.readFileSync(path.join(root, 'public', 'robots.txt'), 'utf8');
   assert.match(robots, /Disallow:\s*\//);
+  assert.ok(fs.existsSync(path.join(root, 'public', 'favicon.png')));
   assert.ok(fs.existsSync(path.join(root, 'public', 'favicon.svg')));
 });
 

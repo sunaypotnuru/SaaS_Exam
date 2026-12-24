@@ -104,6 +104,13 @@ export default function PublicSiteApp() {
   const [lightbox, setLightbox] = useState(null);
 
   useEffect(() => {
+    document.documentElement.classList.add('ps-scroll-mode');
+    return () => {
+      document.documentElement.classList.remove('ps-scroll-mode');
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     publicSiteApi.getWebsite()
       .then((res) => {
@@ -181,6 +188,7 @@ export default function PublicSiteApp() {
   const pbrand = data.platform_branding || {};
   const brandName = pbrand.platform_name || 'ExamProctor';
   const hero = cfg.hero || {};
+  const sec = cfg.sections || {};
   const heroAsset = assets[hero.hero_asset_id];
   const activeRoute = NAV_ITEMS.some(([p]) => p === path) ? path : '/';
 
@@ -230,7 +238,7 @@ export default function PublicSiteApp() {
           </nav>
 
           <button type="button" className="ps-nav-cta desktop-only" onClick={() => navigate('/contact')}>
-            Request Walkthrough <ArrowRight size={15} />
+            {cfg.nav_cta_label || 'Request Walkthrough'} <ArrowRight size={15} />
           </button>
 
           <button
@@ -256,7 +264,7 @@ export default function PublicSiteApp() {
             </button>
           ))}
           <button type="button" className="ps-nav-cta" style={{ marginTop: 6, justifyContent: 'center' }} onClick={() => navigate('/contact')}>
-            Request Walkthrough
+            {cfg.nav_cta_label || 'Request Walkthrough'}
           </button>
         </nav>
       </header>
@@ -302,8 +310,8 @@ export default function PublicSiteApp() {
                         <span>{cfg.brand_tagline}</span>
                       </div>
                     )}
-                    <div className="ps-float-badge one"><CheckCircle2 size={15} style={{ color: '#0f766e' }} /> Auto-save protected</div>
-                    <div className="ps-float-badge two"><Shield size={15} style={{ color: '#1d4ed8' }} /> Isolated college portals</div>
+                    {hero.badge_one && <div className="ps-float-badge one"><CheckCircle2 size={15} style={{ color: '#0f766e' }} /> {hero.badge_one}</div>}
+                    {hero.badge_two && <div className="ps-float-badge two"><Shield size={15} style={{ color: '#1d4ed8' }} /> {hero.badge_two}</div>}
                   </div>
                 </div>
               </div>
@@ -313,7 +321,7 @@ export default function PublicSiteApp() {
               <div className="ps-container">
                 <Reveal reduced={reduced}>
                   <div className="ps-section-head">
-                    <h2>Why colleges choose {brandName}</h2>
+                    <h2>{sec.highlights_title || `Why colleges choose ${brandName}`}</h2>
                     <p>{cfg.brand_summary}</p>
                   </div>
                 </Reveal>
@@ -333,8 +341,8 @@ export default function PublicSiteApp() {
               <div className="ps-container">
                 <Reveal reduced={reduced}>
                   <div className="ps-section-head">
-                    <h2>Tour every portal in 3D</h2>
-                    <p>Step through the actual student, faculty, grading, administration, and recovery screens side by side.</p>
+                    <h2>{sec.carousel_title || 'Tour every portal in 3D'}</h2>
+                    <p>{sec.carousel_subtitle || 'Step through the actual student, faculty, grading, administration, and recovery screens side by side.'}</p>
                   </div>
                 </Reveal>
                 <ShowcaseCarousel slides={cfg.carousel_slides || []} assets={assets} animation={anim} reduced={reduced} />
@@ -345,8 +353,8 @@ export default function PublicSiteApp() {
               <div className="ps-container">
                 <Reveal reduced={reduced}>
                   <div className="ps-section-head">
-                    <h2>Designed for calm exam days</h2>
-                    <p>Clear explanations paired with real portal screens so faculty, exam cells, and leadership know what to expect.</p>
+                    <h2>{sec.showcase_title || 'Designed for calm exam days'}</h2>
+                    <p>{sec.showcase_subtitle || 'Clear explanations paired with real portal screens so faculty, exam cells, and leadership know what to expect.'}</p>
                   </div>
                 </Reveal>
                 <div className="ps-showcase-list">
@@ -363,8 +371,8 @@ export default function PublicSiteApp() {
               <div className="ps-container">
                 <Reveal reduced={reduced}>
                   <div className="ps-section-head">
-                    <h2>Connected colleges &amp; institutions</h2>
-                    <p>Built to keep every campus portal separate, branded, and ready on exam morning.</p>
+                    <h2>{sec.partners_title || 'Connected colleges & institutions'}</h2>
+                    <p>{sec.partners_subtitle || 'Built to keep every campus portal separate, branded, and ready on exam morning.'}</p>
                   </div>
                 </Reveal>
                 <PartnerMarquee
@@ -389,12 +397,12 @@ export default function PublicSiteApp() {
                   gap: 14,
                   justifyItems: 'center',
                 }}>
-                  <h2 style={{ margin: 0, fontSize: 'clamp(1.5rem, 2.8vw, 2.15rem)' }}>Ready to run smoother exams this semester?</h2>
+                  <h2 style={{ margin: 0, fontSize: 'clamp(1.5rem, 2.8vw, 2.15rem)' }}>{sec.cta_heading || 'Ready to run smoother exams this semester?'}</h2>
                   <p style={{ margin: 0, color: '#e2e8f0', maxWidth: '58ch' }}>
                     {cfg.pricing_note?.body}
                   </p>
                   <button type="button" className="ps-btn-secondary" onClick={() => navigate('/contact')}>
-                    Schedule a Campus Demo <ArrowRight size={16} />
+                    {sec.cta_button_label || 'Schedule a Campus Demo'} <ArrowRight size={16} />
                   </button>
                 </div>
               </div>
@@ -406,9 +414,9 @@ export default function PublicSiteApp() {
           <section className="ps-section">
             <div className="ps-container">
               <div className="ps-section-head">
-                <span className="ps-eyebrow">Platform Walkthrough</span>
-                <h1>Every screen built for clarity under exam pressure</h1>
-                <p>Explore how students, faculty, invigilators, and college administrators collaborate safely.</p>
+                <span className="ps-eyebrow">{sec.platform_eyebrow || 'Platform Walkthrough'}</span>
+                <h1>{sec.platform_title || 'Every screen built for clarity under exam pressure'}</h1>
+                <p>{sec.platform_subtitle || 'Explore how students, faculty, invigilators, and college administrators collaborate safely.'}</p>
               </div>
               <div className="ps-showcase-list" id="student">
                 {(cfg.showcase_blocks || []).map((blk, idx) => (
@@ -419,8 +427,8 @@ export default function PublicSiteApp() {
               </div>
               <div id="formats" style={{ marginTop: 64 }}>
                 <div className="ps-section-head">
-                  <h2>Supported Languages, Databases &amp; Exam Formats</h2>
-                  <p>Everything ships ready to run offline on campus networks with zero per-machine setup.</p>
+                  <h2>{sec.formats_title || 'Supported Languages, Databases & Exam Formats'}</h2>
+                  <p>{sec.formats_subtitle || 'Everything ships ready to run offline on campus networks with zero per-machine setup.'}</p>
                 </div>
                 <div className="ps-cards-3">
                   {(cfg.supported_formats || []).map((grp, gi) => (
@@ -441,9 +449,9 @@ export default function PublicSiteApp() {
           <section className="ps-section">
             <div className="ps-container">
               <div className="ps-section-head">
-                <span className="ps-eyebrow">Simple Rollout</span>
-                <h1>From onboarding to final marks in four clear steps</h1>
-                <p>No complicated IT migrations. Spin up your college portal and run a practice exam the same week.</p>
+                <span className="ps-eyebrow">{sec.how_eyebrow || 'Simple Rollout'}</span>
+                <h1>{sec.how_title || 'From onboarding to final marks in four clear steps'}</h1>
+                <p>{sec.how_subtitle || 'No complicated IT migrations. Spin up your college portal and run a practice exam the same week.'}</p>
               </div>
               <div className="ps-steps-grid">
                 {(cfg.how_it_works || []).map((st, idx) => (
@@ -465,9 +473,9 @@ export default function PublicSiteApp() {
           <section className="ps-section" id="privacy">
             <div className="ps-container">
               <div className="ps-section-head">
-                <span className="ps-eyebrow">Trust &amp; Governance</span>
-                <h1>Built to protect exam fairness and campus privacy</h1>
-                <p>Plain-English safeguards designed for academic controllers, department heads, and university IT teams.</p>
+                <span className="ps-eyebrow">{sec.security_eyebrow || 'Trust & Governance'}</span>
+                <h1>{sec.security_title || 'Built to protect exam fairness and campus privacy'}</h1>
+                <p>{sec.security_subtitle || 'Plain-English safeguards designed for academic controllers, department heads, and university IT teams.'}</p>
               </div>
               <div className="ps-cards-3" id="governance">
                 {(cfg.security_points || []).map((pt, idx) => (

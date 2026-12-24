@@ -1429,33 +1429,35 @@ export default function StudentApp() {
           paused={!!state?.is_paused || !!state?.is_locked}
         />
       )}
-      <Suspense fallback={_STU_LAZY_FALLBACK}>
-        {isMCQ ? (
-          <StudentMCQView
-            state={state}
-            setState={setState}
-            connected={connected}
-            agentOnline={agentOnline}
-            messages={messages}
-            setMessages={setMessages}
-            anomalyHistory={mergedAnomalyHistory}
-            onRefreshAnomalies={refreshAnomalies}
-            onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
-          />
-        ) : (
-          <StudentView
-            state={state}
-            setState={setState}
-            connected={connected}
-            agentOnline={agentOnline}
-            messages={messages}
-            setMessages={setMessages}
-            anomalyHistory={mergedAnomalyHistory}
-            onRefreshAnomalies={refreshAnomalies}
-            onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
-          />
-        )}
-      </Suspense>
+      <ErrorBoundary>
+        <Suspense fallback={_STU_LAZY_FALLBACK}>
+          {isMCQ ? (
+            <StudentMCQView
+              state={state}
+              setState={setState}
+              connected={connected}
+              agentOnline={agentOnline}
+              messages={messages}
+              setMessages={setMessages}
+              anomalyHistory={mergedAnomalyHistory}
+              onRefreshAnomalies={refreshAnomalies}
+              onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
+            />
+          ) : (
+            <StudentView
+              state={state}
+              setState={setState}
+              connected={connected}
+              agentOnline={agentOnline}
+              messages={messages}
+              setMessages={setMessages}
+              anomalyHistory={mergedAnomalyHistory}
+              onRefreshAnomalies={refreshAnomalies}
+              onSubmitted={(res) => { setSubmission(res); applyPatch({ status: 'SUBMITTED' }); announceExamCompleteOnce(); }}
+            />
+          )}
+        </Suspense>
+      </ErrorBoundary>
     </>
   );
 }

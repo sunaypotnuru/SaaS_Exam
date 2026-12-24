@@ -1,3 +1,12 @@
+html.ps-scroll-mode,
+html.ps-scroll-mode body,
+html.ps-scroll-mode #root {
+  height: auto !important;
+  min-height: 100%;
+  overflow-x: clip;
+  overflow-y: auto !important;
+}
+
 .ps-root {
   --ps-bg: #f8fafc;
   --ps-surface: #ffffff;
@@ -282,8 +291,7 @@
     0 12px 28px -12px rgba(29, 78, 216, 0.28);
   transform-style: preserve-3d;
   transform: rotateX(var(--tilt-rx, 4deg)) rotateY(var(--tilt-ry, -8deg)) translateZ(0);
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ps-hero-card-3d.no-3d {

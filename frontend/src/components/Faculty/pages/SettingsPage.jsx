@@ -1571,8 +1571,10 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       try { localStorage.setItem('uai_academic_years', JSON.stringify(res.years)); } catch {}
       toast('Academic cohorts updated successfully.', 'success');
       setEditingIdx(null);
+      return true;
     } catch (e) {
       toast(e.message, 'error');
+      return false;
     } finally {
       setBusy(false);
     }

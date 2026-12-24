@@ -268,9 +268,9 @@ body.theme-contrast .f-login-card .f-btn-primary:hover:not(:disabled) {
 /* ---------- buttons & inputs ---------- */
 .f-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--l-border); background: #fff; color: #1e293b; font-size: .84rem; font-weight: 650; text-decoration: none; white-space: nowrap; }
 .f-btn:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
-.f-btn:disabled, .f-btn[disabled], .f-btn.banned, 
+.f-btn:disabled, .f-btn[disabled], .f-btn.banned,
 .f-icon-btn:disabled, .f-icon-btn[disabled], .f-icon-btn.banned,
-button:disabled, button[disabled], button.banned {
+.faculty-root button:disabled, .faculty-root button[disabled], .faculty-root button.banned {
   cursor: not-allowed !important;
   pointer-events: auto !important;
   opacity: 0.55 !important;

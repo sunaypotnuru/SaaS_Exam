@@ -362,7 +362,13 @@ const TerminalPanel = forwardRef(function TerminalPanel({
     runStartingRef.current = false;
     setRun(true);
     try {
-      if (onBeforeRun) await onBeforeRun();
+      if (onBeforeRun) {
+        const proceed = await onBeforeRun();
+        if (proceed === false) {
+          setRun(false);
+          return;
+        }
+      }
     } catch (e) {
       if (stopRequestedRef.current || runIdRef.current !== thisRunId) {
         if (runIdRef.current === thisRunId) setRun(false);

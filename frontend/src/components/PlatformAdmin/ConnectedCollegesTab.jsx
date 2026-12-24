@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, MapPin, Plus, Save, Trash2 } from 'lucide-react';
 import { platformApi } from '../../services/api';
 
 const moveItem = (arr, idx, dir) => {
@@ -86,14 +86,27 @@ export default function ConnectedCollegesTab({ flash }) {
         </div>
       </div>
 
+      <div style={{ marginBottom: 12 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e3a8a', fontSize: '0.72rem', fontWeight: 700 }}>
+          <MapPin size={12} /> Displayed at: Home Page (/) → Connected Colleges Sliding Marquee
+        </span>
+      </div>
+
       <div style={{ display: 'grid', gap: 10 }}>
         {partners.map((p, idx) => (
           <div key={p.id || idx} style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12, background: '#f8fafc', display: 'grid', gap: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 38, height: 32, padding: '0 6px', borderRadius: 8, background: p.accent_color || '#1D4ED8', color: '#fff', fontWeight: 700, fontSize: '0.72rem' }}>
-                  {p.short_label || 'CLG'}
-                </span>
+                {(() => {
+                  const asset = assets.find((a) => a.id === p.logo_asset_id);
+                  return asset?.url ? (
+                    <img src={asset.url} alt="" style={{ width: 34, height: 34, borderRadius: 8, objectFit: 'cover', border: '1px solid #cbd5e1', background: '#fff' }} />
+                  ) : (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 38, height: 32, padding: '0 6px', borderRadius: 8, background: p.accent_color || '#1D4ED8', color: '#fff', fontWeight: 700, fontSize: '0.72rem' }}>
+                      {p.short_label || 'CLG'}
+                    </span>
+                  );
+                })()}
                 <b>{p.name || 'Unnamed College'}</b>
                 {p.is_sample && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}>Sample / Placeholder</span>}
                 {!p.active && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: '#e2e8f0', color: '#475569' }}>Hidden</span>}

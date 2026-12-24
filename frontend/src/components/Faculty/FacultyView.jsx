@@ -100,7 +100,7 @@ function FacultyLogin({ onLogin }) {
         <ul>
           <li>Real-time anomaly radar for every exam slot</li>
           <li>Server-controlled timers, viva pause and remote lock</li>
-          <li>13 languages incl. MySQL & PostgreSQL SQL labs</li>
+          <li>16 languages incl. MySQL & PostgreSQL SQL labs</li>
           <li>HMAC-sealed evidence, auto-grading & similarity checks</li>
         </ul>
       </div>

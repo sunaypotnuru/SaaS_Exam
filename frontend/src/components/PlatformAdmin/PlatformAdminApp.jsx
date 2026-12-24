@@ -660,7 +660,7 @@ export default function PlatformAdminApp() {
 
               {page === 'tenants' && (
                 <CollegesHub
-                  key={`${selectedTid || 'all'}-${workspaceOpen ? workspaceTab : 'list'}`}
+                  key={selectedTid || 'all'}
                   tenants={tenants}
                   entCatalog={entCatalog}
                   platConfig={platConfig}

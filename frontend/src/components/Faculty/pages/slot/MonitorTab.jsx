@@ -287,6 +287,10 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       if (aLocked !== bLocked) return aLocked ? -1 : 1;
 
       // 2. Sort mode handling
+      const aDone = a.status === 'SUBMITTED';
+      const bDone = b.status === 'SUBMITTED';
+      if (aDone !== bDone) return aDone ? 1 : -1;
+
       if (sort === 'risk') {
         const rDiff = riskScore(b) - riskScore(a);
         if (rDiff !== 0) return rDiff;
@@ -297,15 +301,9 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
         if (tDiff !== 0) return tDiff;
       }
 
-      // 3. Active writing candidates appear before unstarted/submitted
       const aActive = a.status === 'ACTIVE' || a.online;
       const bActive = b.status === 'ACTIVE' || b.online;
       if (aActive !== bActive) return aActive ? -1 : 1;
-
-      // 4. Completed/submitted candidates appear at the very bottom
-      const aDone = a.status === 'SUBMITTED';
-      const bDone = b.status === 'SUBMITTED';
-      if (aDone !== bDone) return aDone ? 1 : -1;
 
       return a.roll_number.localeCompare(b.roll_number);
     });

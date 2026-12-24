@@ -1563,8 +1563,8 @@ class SupabaseBackend:
         return False
 
     def _call_rpc(self, fn_name: str, payload: Dict[str, Any]) -> Any:
-        url = f"{self.base_url}/rpc/{fn_name}"
-        r = self._http.post(url, json=payload, headers=self._headers(), timeout=15.0)
+        url = f"{self.base}/rpc/{fn_name}"
+        r = self.client.post(url, json=payload, timeout=15.0)
         if r.status_code >= 400:
             raise DatabaseError(f"RPC {fn_name} failed ({r.status_code}): {r.text[:240]}")
         if not r.content:
@@ -2935,7 +2935,10 @@ class SQLiteBackend:
                 responses = json.loads(raw_resp) if isinstance(raw_resp, str) and raw_resp else (raw_resp if isinstance(raw_resp, dict) else {})
                 if not isinstance(responses, dict):
                     responses = {}
-                responses[qid] = entry
+                if entry is None:
+                    responses.pop(qid, None)
+                else:
+                    responses[qid] = entry
                 cur.execute(
                     "UPDATE candidates SET mcq_responses = ?, updated_at = ? WHERE slot_id = ? AND roll_number = ?",
                     [json.dumps(responses), utcnow(), slot_id, clean_roll],
@@ -2983,6 +2986,15 @@ class SQLiteBackend:
             try:
                 self.conn.execute("BEGIN IMMEDIATE")
                 cur = self.conn.cursor()
+                clean_old = (old_prefix or "").strip()
+                if not clean_old:
+                    self.conn.rollback()
+                    raise DatabaseError("rename_candidate_draft requires non-empty old_prefix")
+                esc_old = clean_old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                cur.execute(
+                    "DELETE FROM code_drafts WHERE slot_id = ? AND roll_number = ? AND (file_path = ? OR file_path LIKE ? ESCAPE '\\')",
+                    [slot_id, clean_roll, clean_old, f"{esc_old}/%"],
+                )
                 for item in moves:
                     cur.execute(
                         "INSERT INTO code_drafts (id, tenant_id, slot_id, roll_number, file_path, file_content, is_directory, updated_at) "
@@ -3000,10 +3012,6 @@ class SQLiteBackend:
                             now,
                         ],
                     )
-                cur.execute(
-                    "DELETE FROM code_drafts WHERE slot_id = ? AND roll_number = ? AND (file_path = ? OR file_path LIKE ?)",
-                    [slot_id, clean_roll, old_prefix, f"{old_prefix}/%"],
-                )
                 self.conn.commit()
                 return True
             except Exception as exc:

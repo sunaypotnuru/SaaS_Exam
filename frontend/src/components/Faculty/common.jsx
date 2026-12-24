@@ -75,7 +75,7 @@ export function Sev({ s }) {
 }
 
 // ---------------------------------------------------------------- layout bits
-export function Modal({ title, subtitle, onClose, children, width = 640, footer, closeDisabled = false }) {
+export function Modal({ title, subtitle, onClose, children, width = 640, footer, closeDisabled = false, closeOnBackdrop = true }) {
   const bgRef = useRef(null);
   useEffect(() => {
     const onKey = (e) => {
@@ -89,7 +89,7 @@ export function Modal({ title, subtitle, onClose, children, width = 640, footer,
   }, [onClose, closeDisabled]);
 
   return (
-    <div ref={bgRef} className="f-modal-bg" role="dialog" aria-modal="true" {...backdropDismissHandlers(onClose, closeDisabled)}>
+    <div ref={bgRef} className="f-modal-bg" role="dialog" aria-modal="true" {...backdropDismissHandlers(closeOnBackdrop ? onClose : null, closeDisabled)}>
       <div className="f-modal" style={{ maxWidth: `min(${width}px, 94vw)`, width: '100%' }}>
         <div className="f-modal-head">
           <div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>

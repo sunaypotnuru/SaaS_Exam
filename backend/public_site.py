@@ -61,7 +61,30 @@ def _default_config() -> Dict[str, Any]:
         "published": True,
         "brand_tagline": "Secure, calm, multi-college exam operations",
         "brand_summary": "A dedicated digital examination platform built for universities and colleges running coding labs, theory assessments, and live practical exams under one roof.",
+        "nav_cta_label": "Request Walkthrough",
         "show_sample_notice": True,
+        "sections": {
+            "highlights_title": "Why colleges choose ExamProctor",
+            "carousel_title": "Tour every portal in 3D",
+            "carousel_subtitle": "Step through the actual student, faculty, grading, administration, and recovery screens side by side.",
+            "showcase_title": "Designed for calm exam days",
+            "showcase_subtitle": "Clear explanations paired with real portal screens so faculty, exam cells, and leadership know what to expect.",
+            "partners_title": "Connected colleges & institutions",
+            "partners_subtitle": "Built to keep every campus portal separate, branded, and ready on exam morning.",
+            "cta_heading": "Ready to run smoother exams this semester?",
+            "cta_button_label": "Schedule a Campus Demo",
+            "platform_eyebrow": "Platform Walkthrough",
+            "platform_title": "Every screen built for clarity under exam pressure",
+            "platform_subtitle": "Explore how students, faculty, invigilators, and college administrators collaborate safely.",
+            "formats_title": "Supported Languages, Databases & Exam Formats",
+            "formats_subtitle": "Everything ships ready to run offline on campus networks with zero per-machine setup.",
+            "how_eyebrow": "Simple Rollout",
+            "how_title": "From onboarding to final marks in four clear steps",
+            "how_subtitle": "No complicated IT migrations. Spin up your college portal and run a practice exam the same week.",
+            "security_eyebrow": "Trust & Governance",
+            "security_title": "Built to protect exam fairness and campus privacy",
+            "security_subtitle": "Plain-English safeguards designed for academic controllers, department heads, and university IT teams.",
+        },
         "animation": {
             "enable_3d": True,
             "enable_tilt": True,
@@ -80,6 +103,8 @@ def _default_config() -> Dict[str, Any]:
             "secondary_cta_href": "/platform",
             "hero_asset_id": "hero_workspace",
             "hero_asset_alt": "ExamProctor student and faculty exam workspace overview",
+            "badge_one": "Auto-save protected",
+            "badge_two": "Isolated college portals",
             "stats": [
                 {"value": "16", "label": "Languages & web previews"},
                 {"value": "3", "label": "Dedicated role portals"},
@@ -545,9 +570,13 @@ def get_site_config() -> Dict[str, Any]:
     for k in ("published", "show_sample_notice"):
         if k in raw:
             merged[k] = bool(raw[k])
-    for k in ("brand_tagline", "brand_summary"):
+    for k in ("brand_tagline", "brand_summary", "nav_cta_label"):
         if k in raw:
-            merged[k] = _clean_text(raw[k], 400 if k == "brand_summary" else 140)
+            merged[k] = _clean_text(raw[k], 400 if k == "brand_summary" else (60 if k == "nav_cta_label" else 140))
+    if isinstance(raw.get("sections"), dict):
+        for sk in merged["sections"]:
+            if sk in raw["sections"]:
+                merged["sections"][sk] = _clean_text(raw["sections"][sk], 240)
     if isinstance(raw.get("animation"), dict):
         anim = merged["animation"]
         for bk in ("enable_3d", "enable_tilt", "enable_autoplay", "enable_marquee"):
@@ -579,6 +608,14 @@ def validate_and_save_site_config(payload: Dict[str, Any]) -> Dict[str, Any]:
         cur["brand_tagline"] = _clean_text(payload["brand_tagline"], 140)
     if "brand_summary" in payload:
         cur["brand_summary"] = _clean_text(payload["brand_summary"], 400)
+    if "nav_cta_label" in payload:
+        cur["nav_cta_label"] = _clean_text(payload["nav_cta_label"], 60)
+    if isinstance(payload.get("sections"), dict):
+        sec = dict(cur.get("sections") or _default_config()["sections"])
+        for sk in _default_config()["sections"]:
+            if sk in payload["sections"]:
+                sec[sk] = _clean_text(payload["sections"][sk], 240)
+        cur["sections"] = sec
 
     if isinstance(payload.get("animation"), dict):
         src = payload["animation"]
@@ -602,6 +639,8 @@ def validate_and_save_site_config(payload: Dict[str, Any]) -> Dict[str, Any]:
             ("primary_cta_label", 60),
             ("secondary_cta_label", 60),
             ("hero_asset_alt", 180),
+            ("badge_one", 60),
+            ("badge_two", 60),
         ):
             if tk in src:
                 hero[tk] = _clean_text(src[tk], ml)
@@ -1150,6 +1189,8 @@ class WebsiteConfigUpdateReq(_StrictModel):
     show_sample_notice: Optional[bool] = None
     brand_tagline: Optional[str] = None
     brand_summary: Optional[str] = None
+    nav_cta_label: Optional[str] = None
+    sections: Optional[Dict[str, Any]] = None
     animation: Optional[Dict[str, Any]] = None
     hero: Optional[Dict[str, Any]] = None
     highlights: Optional[List[Dict[str, Any]]] = None

@@ -32,6 +32,7 @@ import {
   isValidGstinChecksum,
   pickUniquePalette,
   readFileAsDataUrl,
+  sanitizeCssUrl,
   slugIsValid,
   suggestShortName,
   suggestSlugFromName,
@@ -193,8 +194,9 @@ export default function AddCollegeWizard({
 
   const handleImageUpload = async (field, file, maxBytes) => {
     setErr('');
+    const maxEncoded = field === 'favicon_url' ? 500_000 : (field === 'login_bg_url' ? 4_000_000 : 2_500_000);
     try {
-      const dataUrl = await readFileAsDataUrl(file, maxBytes);
+      const dataUrl = await readFileAsDataUrl(file, maxBytes, maxEncoded);
       setBrand((p) => ({
         ...p,
         [field]: dataUrl,
@@ -734,7 +736,7 @@ export default function AddCollegeWizard({
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <label className="f-btn sm" style={{ cursor: 'pointer' }}>
                         <Upload size={13} /> Upload Logo
-                        <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleImageUpload('logo_url', e.target.files?.[0], 2_000_000)} />
+                        <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { handleImageUpload('logo_url', e.target.files?.[0], 2_000_000); e.target.value = ''; }} />
                       </label>
                       {brand.logo_url && <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setBrand((p) => ({ ...p, logo_url: '' }))}>Clear</button>}
                     </div>
@@ -744,7 +746,7 @@ export default function AddCollegeWizard({
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <label className="f-btn sm" style={{ cursor: 'pointer' }}>
                         <Upload size={13} /> Upload Icon
-                        <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleImageUpload('favicon_url', e.target.files?.[0], 400_000)} />
+                        <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { handleImageUpload('favicon_url', e.target.files?.[0], 400_000); e.target.value = ''; }} />
                       </label>
                       {brand.favicon_url && <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setBrand((p) => ({ ...p, favicon_url: '' }))}>Clear</button>}
                     </div>
@@ -782,7 +784,7 @@ export default function AddCollegeWizard({
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <label className="f-btn sm" style={{ cursor: 'pointer' }}>
                         <ImageIcon size={13} /> Upload Campus Photo (&le; 2.8 MB)
-                        <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => handleImageUpload('login_bg_url', e.target.files?.[0], 2_800_000)} />
+                        <input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { handleImageUpload('login_bg_url', e.target.files?.[0], 2_800_000); e.target.value = ''; }} />
                       </label>
                       {brand.login_bg_url && <button type="button" className="f-btn sm f-btn-ghost" onClick={() => setBrand((p) => ({ ...p, login_bg_url: '' }))}>Clear</button>}
                     </div>
@@ -808,7 +810,8 @@ export default function AddCollegeWizard({
                       brand.theme_colors,
                       brand.login_bg_mode,
                       brand.login_bg_url,
-                      brand.login_bg_color
+                      brand.login_bg_color,
+                      sanitizeCssUrl
                     ),
                   }}
                 >

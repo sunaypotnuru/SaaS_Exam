@@ -852,7 +852,7 @@ export default function CollegesHub({
                       pointerEvents: 'none',
                     }}
                   >
-                    {(t.short_name || t.slug).slice(0, 4).toUpperCase()}
+                    {formatShortBadge(t.short_name, t.slug)}
                   </div>
                 )}
 
@@ -925,7 +925,7 @@ export default function CollegesHub({
                 >
                   <div className="ep-theme-tile-banner" style={{ background: `linear-gradient(135deg, ${c.sidebar_bg}, ${c.primary})` }}>
                     <span style={{ fontSize: '.72rem', fontWeight: 800, background: 'rgba(0,0,0,.38)', color: '#fff', padding: '2px 8px', borderRadius: 999 }}>
-                      {(t.short_name || t.slug).slice(0, 8)}
+                      {formatShortBadge(t.short_name, t.slug)}
                     </span>
                     <span style={{ width: 15, height: 15, borderRadius: '50%', background: c.accent, border: '2px solid rgba(255,255,255,.8)' }} />
                   </div>

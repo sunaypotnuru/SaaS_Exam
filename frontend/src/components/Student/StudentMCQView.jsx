@@ -114,6 +114,7 @@ export default function StudentMCQView({
   );
   const pendingMcqRef = useRef({});
   const flushPendingMcqRef = useRef(null);
+  const mcqFlushingRef = useRef(false);
   const mcqSeqRef = useRef(createSeqGuard());
   const mcqRetryTimerRef = useRef(null);
   const mcqRetryAttemptRef = useRef(0);
@@ -151,34 +152,41 @@ export default function StudentMCQView({
       clearTimeout(mcqRetryTimerRef.current);
       mcqRetryTimerRef.current = null;
     }
+    if (mcqFlushingRef.current) return Object.keys(pendingMcqRef.current || {}).length === 0;
     const entries = Object.entries(pendingMcqRef.current || {});
     if (!entries.length) {
       setMcqSaveError('');
       setMcqSaveStatus((s) => (s === 'saving' ? 'saved' : s));
       return true;
     }
+    mcqFlushingRef.current = true;
     setMcqSaveStatus('saving');
-    const remaining = { ...pendingMcqRef.current };
     let hardErr = null;
     let transientErr = null;
-    for (const [qid, payload] of entries) {
-      const seq = payload?._seq || mcqSeqRef.current.next(qid);
-      try {
-        await studentApi.mcqResponse(qid, payload.selected, !!payload.marked_review);
-        if (!pendingMcqRef.current[qid] || pendingMcqRef.current[qid]._seq === seq) {
-          delete remaining[qid];
-        }
-      } catch (err) {
-        const st = err?.status;
-        if (st && [400, 403, 422].includes(st)) {
-          hardErr = err;
-        } else {
-          transientErr = err;
+    try {
+      for (const [qid, payload] of entries) {
+        const seq = payload?._seq || mcqSeqRef.current.next(qid);
+        try {
+          await studentApi.mcqResponse(qid, payload.selected, !!payload.marked_review);
+          const cur = pendingMcqRef.current || {};
+          if (cur[qid] && cur[qid]._seq === seq) {
+            const next = { ...cur };
+            delete next[qid];
+            persistPendingMcq(next);
+          }
+        } catch (err) {
+          const st = err?.status;
+          if (st && [400, 403, 422].includes(st)) {
+            hardErr = err;
+          } else {
+            transientErr = err;
+          }
         }
       }
+    } finally {
+      mcqFlushingRef.current = false;
     }
-    persistPendingMcq(remaining);
-    const hasPending = Object.keys(remaining).length > 0;
+    const hasPending = Object.keys(pendingMcqRef.current || {}).length > 0;
     if (!hasPending) {
       mcqRetryAttemptRef.current = 0;
       setMcqSaveError('');
@@ -315,7 +323,7 @@ export default function StudentMCQView({
   useEffect(() => {
     const tick = () => {
       const rem = computeMcqRemaining(state.timing, state.is_paused, Date.now());
-      if (timerSpanRef.current) timerSpanRef.current.textContent = fmtTimer(rem);
+      if (timerSpanRef.current) timerSpanRef.current.textContent = `${state.is_paused ? 'PAUSED ' : ''}${fmtTimer(rem)}`;
       const nextUrgent = rem < 300;
       setTimerUrgent((p) => (p === nextUrgent ? p : nextUrgent));
       const nextOver = Boolean(state.timing?.started && rem <= 0 && !state.is_paused);
@@ -690,8 +698,11 @@ export default function StudentMCQView({
     setSubmitError('');
     setSubmitting(true);
     try {
-      await flushPendingMcq();
-      const res = await studentApi.mcqSubmit(finishPw);
+      const flushed = await flushPendingMcq();
+      const fallbackPending = (!flushed && Object.keys(pendingMcqRef.current || {}).length > 0)
+        ? { ...pendingMcqRef.current }
+        : undefined;
+      const res = await studentApi.mcqSubmit(finishPw, fallbackPending);
       removeScopedDraft(localStorage, mcqBackupKey);
       draftStore.remove(mcqBackupKey);
       setShowSubmitModal(false);

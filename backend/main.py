@@ -319,7 +319,7 @@ async def enforce_https(request: Request, call_next):
 
     if FORCE_HTTPS:
         # Allow HTTP for health checks (monitoring systems may use HTTP)
-        if request.url.path == "/api/health":
+        if request.url.path in ("/api/health", "/api/health/live", "/api/health/ready"):
             return await call_next(request)
 
         # Allow HTTP for whitelisted peer IPs (local development)
@@ -377,7 +377,7 @@ async def request_timing_middleware(request: Request, call_next):
 
     # Resolve Host -> platform plane (`admin.<base>`) or tenant (`<slug>.<base>`)
     is_health_path = path in ("/api/health", "/api/health/live", "/api/health/ready")
-    is_crawler_static = path in ("/robots.txt", "/favicon.svg", "/favicon.ico")
+    is_crawler_static = path in ("/robots.txt", "/favicon.svg", "/favicon.ico", "/favicon.png", "/examproctor-logo.png")
     is_static_path = (
         not path.startswith("/api/")
         and not path.startswith("/ws/")
@@ -1293,6 +1293,8 @@ def faculty_auth(request: Request) -> Dict[str, Any]:
         email = str(t_payload.get("s") or "").strip().lower()
         t_extra = t_payload.get("x") or {}
         on_plat = bool(t_extra.get("plat"))
+        if on_plat != is_platform_context():
+            raise HTTPException(401, "Download ticket host mismatch.")
         lookup_tid = None if on_plat else current_tenant_id()
         rows = repo.select("faculty_users", {"tenant_id": lookup_tid, "email": email}, limit=1)
         urow = rows[0] if rows else None
@@ -1300,6 +1302,8 @@ def faculty_auth(request: Request) -> Dict[str, Any]:
             raise HTTPException(401, "Download ticket account is inactive.")
         if int(urow.get("token_version") or 1) != int(t_extra.get("tv") or 1):
             raise HTTPException(401, "Download ticket revoked.")
+        if t_extra.get("sv_tid") and (not on_plat or urow.get("role") != "SUPER_ADMIN"):
+            raise HTTPException(403, "Invalid support view download ticket.")
         user = {
             "id": urow.get("id") or "",
             "tenant_id": urow.get("tenant_id"),
@@ -1909,8 +1913,9 @@ async def student_login(req: StudentLogin, request: Request):
     if not chrome_ok:
         raise HTTPException(403, chrome_reason)
     ip = client_ip(request)
+    native_ok, _native_reason = is_native_examproctor_runtime(ua, request.headers)
     if is_turnstile_active() and (
-        not is_native_examproctor_runtime(ua, request.headers)
+        not native_ok
         or _app_config.TURNSTILE_APPLY_TO_NATIVE
     ):
         ts_ok, ts_reason = await verify_turnstile_token(
@@ -8581,7 +8586,8 @@ async def verify_evidence(request: Request, file: UploadFile = File(...)):
             or (not bundle_tid and MULTI_TENANT_STRICT)
         ):
             return {"valid": False, "error": "Evidence bundle belongs to a different institution."}
-        service.audit(
+        await run_in_threadpool(
+            service.audit,
             user["email"],
             user["role"],
             "EVIDENCE_VERIFIED",

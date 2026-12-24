@@ -142,7 +142,7 @@ export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, o
     if (savingRoll === c.roll_number) return;
     setSavingRoll(c.roll_number);
     const m = marks[c.roll_number];
-    const rawMarks = m?.marks !== undefined ? m.marks : c.faculty_marks;
+    const rawMarks = m?.marks !== undefined ? m.marks : (subMap[c.roll_number]?.faculty_marks ?? c.faculty_marks);
     const parsedMarks = (rawMarks === '' || rawMarks == null || isNaN(Number(rawMarks))) ? null : Number(rawMarks);
     try {
       await facultyApi.marks(slot.id, c.roll_number, parsedMarks, m?.remarks ?? subMap[c.roll_number]?.faculty_remarks ?? '');

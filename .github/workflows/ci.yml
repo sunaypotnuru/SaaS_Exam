@@ -213,7 +213,10 @@ jobs:
       - name: Install backend requirements
         run: |
           pip install --no-cache-dir -r backend/requirements.txt
-          pip install --no-cache-dir pytest-xdist pytest-cov httpx pyyaml hypothesis
+          pip install --no-cache-dir pytest-xdist pytest-cov httpx pyyaml hypothesis ruff
+
+      - name: Run Python lint (ruff F,E9)
+        run: python -m ruff check --select F,E9 backend scripts/seed_public_site.py tests/test_prompt13_public_site.py
 
       - name: Install platform-specific desktop test tooling (Windows)
         if: runner.os == 'Windows'
@@ -896,7 +899,13 @@ jobs:
           done
           sha256sum ExamProctor-x64.msi ExamProctorSetup-x64.exe ExamProctorFaculty-x64.msi ExamProctorFacultySetup-x64.exe ExamProctor*.pkg ExamProctor*.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          APP_VER="1.0.${{ github.run_number }}" COMMIT_SHA="${{ github.sha }}" RUN_ID="${{ github.run_id }}" RUN_NUM="${{ github.run_number }}" python3 - <<'PY'
+          REF_NAME="${{ github.ref_name }}"
+          if [[ "$REF_NAME" == v* ]]; then
+            APP_VER="${REF_NAME#v}"
+          else
+            APP_VER="1.0.${{ github.run_number }}"
+          fi
+          APP_VER="$APP_VER" COMMIT_SHA="${{ github.sha }}" RUN_ID="${{ github.run_id }}" RUN_NUM="${{ github.run_number }}" python3 - <<'PY'
           import datetime, hashlib, json, os, pathlib
           ver = os.environ["APP_VER"]
           files = {}
@@ -989,7 +998,7 @@ jobs:
     name: Pipeline Summary & Quality Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [detect-changes, frontend-build-test, backend-matrix-test, docker-build-verify, package-release-assets]
+    needs: [detect-changes, frontend-build-test, backend-matrix-test, docker-build-verify, package-release-assets, publish-github-release]
     if: always()
 
     steps:

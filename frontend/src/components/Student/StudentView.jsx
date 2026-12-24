@@ -1402,7 +1402,6 @@ export default function StudentView({
         rejectedSaveRef.current.delete(from);
       }
       fileRevRef.current.clear(from);
-      persistDirtyLocal(nextDirtyRef);
       const movedContent = contentsRef.current[from] ?? '';
       const nextContentsRef = { ...contentsRef.current, [cleanTo]: movedContent };
       delete nextContentsRef[from];
@@ -1413,6 +1412,7 @@ export default function StudentView({
         delete nextDirtyRef[from];
       }
       dirtyRef.current = nextDirtyRef;
+      persistDirtyLocal(nextDirtyRef);
       if (previewSourceFile === from) setPreviewSourceFile(cleanTo);
       if (lastCodeTabRef.current === from) lastCodeTabRef.current = cleanTo;
       setContents((c) => { const n = { ...c, [cleanTo]: movedContent }; delete n[from]; return n; });
