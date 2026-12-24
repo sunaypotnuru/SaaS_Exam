@@ -291,3 +291,30 @@ def ticket_pop(kind: str, token: str) -> Optional[Dict[str, Any]]:
     except Exception as exc:
         _mark_redis_failure(exc)
         return None
+
+
+def debounce_acquire(kind: str, key: str, ttl_seconds: int = 60) -> Optional[bool]:
+    cli = get_redis_client()
+    if cli is None or not key:
+        return None
+    rk = f"ep:dbnc:{kind}:{key}"
+    try:
+        return bool(cli.set(rk, "1", nx=True, ex=max(1, int(ttl_seconds))))
+    except Exception as exc:
+        _mark_redis_failure(exc)
+        return None
+
+
+def redis_health_status() -> Dict[str, Any]:
+    url = _current_redis_url()
+    if not url:
+        return {"configured": False, "connected": False, "status": "not_configured"}
+    cli = get_redis_client()
+    if cli is None:
+        return {"configured": True, "connected": False, "status": "unavailable"}
+    try:
+        pong = bool(cli.ping())
+        return {"configured": True, "connected": pong, "status": "connected" if pong else "unavailable"}
+    except Exception as exc:
+        _mark_redis_failure(exc, url)
+        return {"configured": True, "connected": False, "status": "unavailable"}

@@ -236,28 +236,52 @@
 }
 .csel-pill .csel-chev { color: currentColor; opacity: 0.78; }
 
+.faculty-root .f-btn.f-btn-primary:disabled {
+  background: #e2e8f0;
+  color: #334155;
+  border-color: #cbd5e1;
+  opacity: 1 !important;
+  filter: none;
+}
 .csel-menu {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
-  min-width: 100%;
+  position: fixed;
+  min-width: 140px;
   width: max-content;
-  max-width: min(360px, 90vw);
+  max-width: min(360px, 92vw);
   background: #ffffff;
   border: 1px solid #dbe3ee;
   border-radius: 11px;
-  box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.24), 0 2px 8px rgba(15, 23, 42, 0.06);
-  z-index: 1600;
+  box-shadow: 0 22px 48px -12px rgba(15, 23, 42, 0.28), 0 4px 12px rgba(15, 23, 42, 0.08);
+  z-index: 3200;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
   animation: epDropIn 0.12s ease-out;
 }
-.csel-menu.up {
-  top: auto;
-  bottom: calc(100% + 5px);
+.csel-portal-menu {
+  background: #ffffff;
+  border: 1px solid #dbe3ee;
+  border-radius: 11px;
+  box-shadow: 0 22px 48px -12px rgba(15, 23, 42, 0.28), 0 4px 12px rgba(15, 23, 42, 0.08);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  animation: epDropIn 0.12s ease-out;
 }
-.csel-menu.right {
-  left: auto;
-  right: 0;
+.csel-menu.csel-portal-menu {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.csel-opt.danger {
+  color: #b91c1c;
+}
+.csel-opt.danger:hover:not(:disabled),
+.csel-opt.danger.active {
+  background: #fee2e2;
+  color: #991b1b;
 }
 @keyframes epDropIn {
   from { opacity: 0; transform: translateY(-4px) scale(0.985); }

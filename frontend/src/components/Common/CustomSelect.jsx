@@ -1,10 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
+import { computeFloatingPosition } from './floatingPosition';
 
-/**
- * Accessible custom dropdown menu with search, swatches, subtitles, badges,
- * keyboard navigation, and automatic upward/downward placement.
- */
 export default function CustomSelect({
   value,
   onChange,
@@ -13,8 +11,8 @@ export default function CustomSelect({
   disabled = false,
   searchable,
   searchPlaceholder = 'Search…',
-  variant = 'default', // 'default' | 'dark' | 'pill'
-  pillColors, // { bg, color, border } when variant === 'pill'
+  variant = 'default',
+  pillColors,
   className = '',
   style,
   ariaLabel,
@@ -22,13 +20,15 @@ export default function CustomSelect({
   name,
   emptyText = 'No matches found',
   menuMinWidth,
-  align = 'left', // 'left' | 'right'
+  align = 'left',
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
-  const [openUp, setOpenUp] = useState(false);
+  const [floatPos, setFloatPos] = useState(null);
   const rootRef = useRef(null);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
   const searchRef = useRef(null);
   const listRef = useRef(null);
 
@@ -57,57 +57,86 @@ export default function CustomSelect({
     );
   }, [normalized, query]);
 
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const estW = Math.max(menuMinWidth || 0, menuRef.current?.offsetWidth || 0, variant === 'pill' ? 156 : rect.width);
+    const estH = menuRef.current?.offsetHeight || Math.min(290, (filtered.length || 1) * 38 + (showSearch ? 46 : 14));
+    const computed = computeFloatingPosition(rect, estW, estH, align, 5);
+    setFloatPos(computed);
+  }, [align, filtered.length, menuMinWidth, showSearch, variant]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, filtered.length, updatePosition]);
+
   useEffect(() => {
     if (!open) return undefined;
     const onDown = (e) => {
-      if (rootRef.current && !rootRef.current.contains(e.target)) {
+      if (rootRef.current?.contains(e.target)) return;
+      if (menuRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onScroll = (e) => {
+      if (menuRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onResize = () => updatePosition();
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
-    const onScrollOrResize = () => {
-      if (!rootRef.current) return;
-      const r = rootRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - r.bottom;
-      setOpenUp(spaceBelow < 270 && r.top > 270);
-    };
-    onScrollOrResize();
     document.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onScrollOrResize);
-    window.addEventListener('scroll', onScrollOrResize, true);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onScrollOrResize);
-      window.removeEventListener('scroll', onScrollOrResize, true);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
-    if (open) {
-      const idx = Math.max(
-        0,
-        filtered.findIndex((o) => String(o.value) === String(value ?? ''))
-      );
-      setActiveIdx(idx);
-      if (showSearch) {
-        setTimeout(() => searchRef.current?.focus(), 20);
-      }
-    } else {
-      setQuery('');
+    if (open && showSearch) {
+      const tid = setTimeout(() => searchRef.current?.focus(), 20);
+      return () => clearTimeout(tid);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    return undefined;
+  }, [open, showSearch]);
+
+  const openMenu = () => {
+    const idx = Math.max(0, normalized.findIndex((o) => String(o.value) === String(value ?? '')));
+    setActiveIdx(idx);
+    setQuery('');
+    setOpen(true);
+  };
+
+  const closeMenu = () => {
+    setOpen(false);
+    setQuery('');
+    setFloatPos(null);
+  };
 
   const toggle = (e) => {
     e?.stopPropagation?.();
     if (disabled) return;
-    setOpen((v) => !v);
+    if (open) closeMenu();
+    else openMenu();
   };
 
   const commit = (opt, e) => {
     e?.stopPropagation?.();
     if (!opt || opt.disabled) return;
     onChange?.(opt.value);
-    setOpen(false);
+    closeMenu();
+    triggerRef.current?.focus();
   };
 
   const onKeyDown = (e) => {
@@ -117,6 +146,7 @@ export default function CustomSelect({
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus();
       }
       return;
     }
@@ -129,7 +159,7 @@ export default function CustomSelect({
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIdx((i) => Math.min(filtered.length - 1, i + 1));
+      setActiveIdx((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIdx((i) => Math.max(0, i - 1));
@@ -157,6 +187,8 @@ export default function CustomSelect({
         }
       : style;
 
+  const listMaxH = floatPos ? Math.max(96, floatPos.maxHeight - (showSearch ? 46 : 12)) : 248;
+
   return (
     <div
       ref={rootRef}
@@ -165,12 +197,13 @@ export default function CustomSelect({
     >
       {name && <input type="hidden" name={name} value={value ?? ''} />}
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel && selected ? `${selected.label} — ${ariaLabel}` : ariaLabel}
         className="csel-trigger"
         style={triggerStyle}
         onClick={toggle}
@@ -193,11 +226,18 @@ export default function CustomSelect({
         <ChevronDown size={variant === 'pill' ? 13 : 15} className="csel-chev" />
       </button>
 
-      {open && (
+      {open && typeof document !== 'undefined' && createPortal(
         <div
-          className={`csel-menu${openUp ? ' up' : ''}${align === 'right' ? ' right' : ''}`}
-          style={menuMinWidth ? { minWidth: menuMinWidth } : undefined}
+          ref={menuRef}
+          className={`csel-menu csel-portal-menu${floatPos?.openUp ? ' up' : ''}`}
+          style={{
+            ...(floatPos?.style || { position: 'fixed', top: -9999, left: -9999, zIndex: 3200 }),
+            ...(menuMinWidth ? { minWidth: menuMinWidth } : {}),
+            visibility: floatPos ? 'visible' : 'hidden',
+          }}
           role="listbox"
+          aria-label={ariaLabel || placeholder}
+          onClick={(e) => e.stopPropagation()}
           onKeyDown={onKeyDown}
         >
           {showSearch && (
@@ -216,7 +256,7 @@ export default function CustomSelect({
               />
             </div>
           )}
-          <div className="csel-list" ref={listRef}>
+          <div className="csel-list" ref={listRef} style={{ maxHeight: listMaxH }}>
             {filtered.length === 0 ? (
               <div className="csel-empty">{emptyText}</div>
             ) : (
@@ -256,7 +296,8 @@ export default function CustomSelect({
               })
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

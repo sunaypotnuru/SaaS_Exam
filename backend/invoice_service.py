@@ -651,7 +651,7 @@ def render_invoice_html(inv: Dict[str, Any], payments: Optional[List[Dict[str, A
         bank_lines.append(f"<div><strong>IFSC:</strong> {e(inv.get('seller_bank_ifsc'))}</div>")
     if inv.get("seller_bank_upi"):
         bank_lines.append(f"<div><strong>UPI:</strong> {e(inv.get('seller_bank_upi'))}</div>")
-    bank_html = "".join(bank_lines) or "<div class='muted'>Configure supplier bank details in Platform Billing Settings (NEFT / RTGS / IMPS).</div>"
+    bank_html = "".join(bank_lines) or "<div class='muted'>Configure supplier bank details in Platform Settings &rarr; Supplier &amp; Bank Details (NEFT / RTGS / IMPS).</div>"
     pay_list = payments if payments is not None else list_invoice_payments(str(inv.get("id") or ""), tenant_id=str(inv.get("tenant_id") or ""))
     pay_html = ""
     if pay_list:
@@ -668,6 +668,20 @@ def render_invoice_html(inv: Dict[str, Any], payments: Optional[List[Dict[str, A
             f"<tbody>{prows}</tbody></table>"
         )
     rc_label = "Yes" if inv.get("reverse_charge") else "No"
+    try:
+        from platform_api import get_platform_branding
+
+        pb = get_platform_branding()
+        plat_name = pb.get("platform_name") or "ExamProctor"
+        plat_logo = pb.get("logo_url") or ""
+    except Exception:
+        plat_name = "ExamProctor"
+        plat_logo = ""
+    logo_html = (
+        f"<img src='{e(plat_logo)}' alt='' style='max-height:38px;max-width:140px;object-fit:contain;margin-bottom:6px;display:block;' />"
+        if plat_logo
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -697,8 +711,9 @@ def render_invoice_html(inv: Dict[str, Any], payments: Optional[List[Dict[str, A
   {watermark}
   <div class="row">
     <div>
+      {logo_html}
       <h1 style="margin:0;font-size:22px;">TAX INVOICE</h1>
-      <div class="muted">SAC: {e(inv.get('sac_code'))} · Reverse Charge: {rc_label}</div>
+      <div class="muted">{e(plat_name)} · SAC: {e(inv.get('sac_code'))} · Reverse Charge: {rc_label}</div>
     </div>
     <div style="text-align:right;">
       <div><strong>{e(inv.get('invoice_number'))}</strong></div>
@@ -726,7 +741,7 @@ def render_invoice_html(inv: Dict[str, Any], payments: Optional[List[Dict[str, A
     </thead>
     <tbody>
       <tr>
-        <td>ExamProctor SaaS Examination Platform — Semester {e(inv.get('semester_code'))}</td>
+        <td>{e(plat_name)} SaaS Examination Platform — Semester {e(inv.get('semester_code'))}</td>
         <td class="num">{int(inv.get('billable_students') or 0)}</td>
         <td class="num">{_inr(int(inv.get('unit_price_paise') or 0))}</td>
         <td class="num">{_inr(int(inv.get('base_amount_paise') or 0))}</td>

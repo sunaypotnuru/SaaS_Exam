@@ -1111,25 +1111,35 @@ def _set_faculty_avatar(email: str, raw_pic: Any, tenant_id: Optional[str] = Non
 
 
 def _log_support_view_access(user: Dict[str, Any], target_tid: str, method: str, path: str) -> None:
-    """Log read-only SUPER_ADMIN Support View access (always log exports/evidence/detail; throttle high-freq polls)."""
     if not target_tid:
         return
     always_log = any(
         tok in path
-        for tok in ("/export", "/evidence", "/transcript", "/verify-evidence", "/similarity", "/audit", "/submissions")
+        for tok in ("/export", "/evidence", "/transcript", "/verify-evidence", "/similarity", "/submissions")
     )
-    now = time.monotonic()
-    key = (str(user.get("email") or ""), target_tid, f"{method}:{path}")
+    actor = str(user.get("email") or "platform-admin").strip().lower()
     if not always_log:
-        with _support_view_audit_lock:
-            last = _support_view_audit_ts.get(key, 0.0)
-            if now - last < 60.0:
-                return
-            if len(_support_view_audit_ts) > 5000:
-                _support_view_audit_ts.clear()
-            _support_view_audit_ts[key] = now
+        debounced: Optional[bool] = None
+        try:
+            import shared_state
+
+            debounced = shared_state.debounce_acquire("sv", f"{actor}|{target_tid}", 60)
+        except Exception:
+            debounced = None
+        if debounced is False:
+            return
+        if debounced is None:
+            now = time.monotonic()
+            key = (actor, target_tid, "SV")
+            with _support_view_audit_lock:
+                last = _support_view_audit_ts.get(key, 0.0)
+                if now - last < 60.0:
+                    return
+                if len(_support_view_audit_ts) > 5000:
+                    _support_view_audit_ts.clear()
+                _support_view_audit_ts[key] = now
     service.audit(
-        user.get("email", "platform-admin"),
+        actor,
         "SUPER_ADMIN",
         "SUPPORT_VIEW_READ",
         "",
@@ -5807,7 +5817,8 @@ async def faculty_login(req: FacultyLogin, request: Request):
         FACULTY_TOKEN_HOURS * 3600,
     )
     ua_low = (request.headers.get("user-agent") or "").lower()
-    await run_in_threadpool(service.audit, email, user["role"], "FACULTY_LOGIN", "", "", None, ip)
+    login_action = "SUPER_ADMIN_LOGIN" if user["role"] == "SUPER_ADMIN" and not user.get("tenant_id") else "FACULTY_LOGIN"
+    await run_in_threadpool(service.audit, email, user["role"], login_action, "", "", None, ip)
     avatar = await run_in_threadpool(_get_faculty_avatar, email, user.get("profile_pic_b64") or "", token_tid)
     return {
         "token": token,
@@ -5851,7 +5862,8 @@ def faculty_logout(user=Depends(faculty_auth)):
                 {"id": rows[0]["id"]},
             )
             _invalidate_faculty_cache(email, tenant_id=user_tid)
-    service.audit(email, user.get("role", "FACULTY"), "FACULTY_LOGOUT")
+    logout_action = "PLATFORM_ADMIN_LOGOUT" if user.get("role") == "SUPER_ADMIN" and user.get("tenant_id") is None else "FACULTY_LOGOUT"
+    service.audit(email, user.get("role", "FACULTY"), logout_action)
     return {"success": True}
 
 
@@ -9663,6 +9675,8 @@ def update_faculty_profile(req: Dict[str, Any], user=Depends(faculty_auth)):
             upd["department"] = new_dept
     pic_changed = False
     if "profile_pic_b64" in req and req["profile_pic_b64"] is not None:
+        if user_tid is not None and str(req["profile_pic_b64"] or "").strip():
+            _require_module(user_tid, "student_avatars")
         _set_faculty_avatar(user["email"], req["profile_pic_b64"], tenant_id=user_tid)
         pic_changed = True
     if upd:

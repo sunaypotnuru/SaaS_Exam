@@ -5984,6 +5984,10 @@ th{{background:#f1f5f9;}}
             raise ServiceError(404, "Student directory profile not found.")
         upd: Dict[str, Any] = {"updated_at": utcnow()}
         if profile_pic_b64 is not None:
+            if str(profile_pic_b64 or "").strip():
+                ok_mod, err_mod = check_entitlement(eff_tid, "student_avatars")
+                if not ok_mod:
+                    raise ServiceError(403, (err_mod or {}).get("detail") or "Avatar uploads are disabled for this institution.")
             upd["profile_pic_b64"] = validate_profile_pic_b64(profile_pic_b64)
         repo.update("academic_students", upd, {"tenant_id": eff_tid, "roll_number": clean_roll})
         self.invalidate_student_pic_cache([clean_roll], tenant_id=eff_tid)
@@ -9665,15 +9669,22 @@ th{{background:#f1f5f9;}}
     # ------------------------------------------------------------------ branding
     def get_branding(self, tenant_id: str = "") -> Dict[str, Any]:
         if not tenant_id and is_platform_context() and not current_support_tenant_id():
+            from platform_api import get_platform_branding
+
+            pb = get_platform_branding()
+            pname = pb["platform_name"]
+            psub = pb["console_subtitle"]
             return {
                 "tenant_id": "",
                 "slug": "admin",
-                "institution_name": "ExamProctor Platform",
-                "display_name": "ExamProctor Platform",
-                "portal_title": "ExamProctor — Super Admin Console",
-                "short_name": "EP",
-                "logo_url": "",
-                "favicon_url": "",
+                "institution_name": pname,
+                "display_name": pname,
+                "platform_name": pname,
+                "console_subtitle": psub,
+                "portal_title": f"{pname} — {psub}",
+                "short_name": pname[:2].upper(),
+                "logo_url": pb["logo_url"],
+                "favicon_url": pb["favicon_url"],
                 "theme_colors": {},
                 "login_bg_mode": "default",
                 "login_bg_url": "",

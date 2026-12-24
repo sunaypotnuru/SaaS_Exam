@@ -114,7 +114,9 @@ export function BrandingProvider({ children }) {
   useEffect(() => {
     const isPlatform = typeof window !== 'undefined' && (window.location.hostname || '').toLowerCase().startsWith('admin.');
     if (isPlatform) {
-      document.title = 'ExamProctor — Founder & Super Admin Console';
+      const pname = (branding?.platform_name || branding?.display_name || 'ExamProctor').trim();
+      const psub = (branding?.console_subtitle || 'Super Admin Console').trim();
+      document.title = `${pname} — ${psub}`;
       return;
     }
     const title = branding?.portal_title || DEFAULT_BRANDING.portal_title;
@@ -126,7 +128,7 @@ export function BrandingProvider({ children }) {
         ? (shortName ? `${shortName} · ExamProctor Faculty` : 'ExamProctor Faculty')
         : (shortName ? `${shortName} · ExamProctor` : title),
     });
-  }, [branding?.portal_title, branding?.short_name]);
+  }, [branding?.portal_title, branding?.short_name, branding?.platform_name, branding?.display_name, branding?.console_subtitle]);
 
   // Apply per-tenant theme color CSS variables dynamically
   useEffect(() => {
@@ -152,6 +154,7 @@ export function BrandingProvider({ children }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
+    const isPlatform = (window.location.hostname || '').toLowerCase().startsWith('admin.');
     const icon = (branding?.favicon_url || branding?.logo_url || '').trim();
     let iconEl = document.querySelector('link[rel="icon"]');
     if (icon) {
@@ -162,6 +165,14 @@ export function BrandingProvider({ children }) {
       }
       iconEl.setAttribute('href', icon);
       iconEl.removeAttribute('type');
+    } else if (isPlatform) {
+      if (!iconEl) {
+        iconEl = document.createElement('link');
+        iconEl.setAttribute('rel', 'icon');
+        document.head.appendChild(iconEl);
+      }
+      iconEl.setAttribute('href', '/favicon.svg');
+      iconEl.setAttribute('type', 'image/svg+xml');
     } else if (iconEl) {
       iconEl.remove();
     }

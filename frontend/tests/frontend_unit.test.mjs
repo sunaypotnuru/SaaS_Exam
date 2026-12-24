@@ -103,9 +103,23 @@ test('themePalettes module executes cleanly with valid contrast hexes and duplic
 
 test('Prompt 2/3/4 frontend security, idle-timeout, SEO, A11y, and bank-transfer invariants', () => {
   const paCode = readSrc('components/PlatformAdmin/PlatformAdminApp.jsx');
+  const settingsCode = readSrc('components/PlatformAdmin/SettingsPage.jsx');
+  const billingCode = readSrc('components/PlatformAdmin/BillingInvoicesPage.jsx');
+  const collegesCode = readSrc('components/PlatformAdmin/CollegesHub.jsx');
+  const healthCode = readSrc('components/PlatformAdmin/HealthDiagnosticsPage.jsx');
+  const auditCode = readSrc('components/PlatformAdmin/AuditLogPage.jsx');
+  const cselCode = readSrc('components/Common/CustomSelect.jsx');
   assert.match(paCode, /uai:faculty-unauthorized/);
-  assert.match(paCode, /Configure supplier bank details below/);
-  assert.match(paCode, /\^\[A-Z\]\{4\}0\[A-Z0-9\]\{6\}\$/);
+  assert.match(settingsCode, /Configure supplier bank details below/);
+  assert.match(settingsCode, /\^\[A-Z\]\{4\}0\[A-Z0-9\]\{6\}\$/);
+  assert.match(billingCode, /Configure in Settings/);
+  assert.match(billingCode, /sandbox=""/);
+  assert.match(collegesCode, /Compare Themes/);
+  assert.match(collegesCode, /Back to All Colleges/);
+  assert.match(healthCode, /View Raw JSON/);
+  assert.match(auditCode, /Support View/);
+  assert.match(auditCode, /\\ufeff/);
+  assert.match(cselCode, /createPortal\(/);
   const facCode = readSrc('components/Faculty/FacultyView.jsx');
   assert.match(facCode, /uai:faculty-unauthorized/);
   assert.match(facCode, /setBootError\(ev\?\.detail/);

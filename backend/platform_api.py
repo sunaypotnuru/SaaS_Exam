@@ -294,6 +294,76 @@ class PlatformAdminCreateReq(_StrictModel):
     password: str
 
 
+_PLATFORM_BRANDING_KEY = "platform_branding"
+DEFAULT_PLATFORM_NAME = "ExamProctor"
+DEFAULT_CONSOLE_SUBTITLE = "Super Admin Console"
+
+
+def get_platform_branding() -> Dict[str, str]:
+    out = {
+        "platform_name": DEFAULT_PLATFORM_NAME,
+        "console_subtitle": DEFAULT_CONSOLE_SUBTITLE,
+        "logo_url": "",
+        "favicon_url": "",
+    }
+    try:
+        rows = repo.select("system_settings", {"key": _PLATFORM_BRANDING_KEY}, limit=1)
+        if rows and rows[0].get("value"):
+            import json as _json
+
+            parsed = _json.loads(rows[0]["value"])
+            if isinstance(parsed, dict):
+                pn = str(parsed.get("platform_name") or "").strip()[:80]
+                cs = str(parsed.get("console_subtitle") or "").strip()[:120]
+                if pn:
+                    out["platform_name"] = pn
+                if cs:
+                    out["console_subtitle"] = cs
+                out["logo_url"] = str(parsed.get("logo_url") or "").strip()
+                out["favicon_url"] = str(parsed.get("favicon_url") or "").strip()
+    except Exception:
+        pass
+    return out
+
+
+def save_platform_branding(payload: Dict[str, Any]) -> Dict[str, str]:
+    import json as _json
+    from tenant_context import MAX_FAVICON_URL_CHARS, MAX_LOGO_URL_CHARS, validate_safe_image_url
+
+    cur = get_platform_branding()
+    if "platform_name" in payload:
+        pn = str(payload.get("platform_name") or "").strip()[:80]
+        if not pn:
+            raise ValueError("Platform name cannot be empty.")
+        if any(ch in pn for ch in ("<", ">", "\r", "\n", "\x00")):
+            raise ValueError("Platform name contains disallowed characters.")
+        cur["platform_name"] = pn
+    if "console_subtitle" in payload:
+        cs = str(payload.get("console_subtitle") or "").strip()[:120]
+        if not cs:
+            cs = DEFAULT_CONSOLE_SUBTITLE
+        if any(ch in cs for ch in ("<", ">", "\r", "\n", "\x00")):
+            raise ValueError("Console subtitle contains disallowed characters.")
+        cur["console_subtitle"] = cs
+    if "logo_url" in payload:
+        cur["logo_url"] = validate_safe_image_url(payload.get("logo_url"), "logo_url", MAX_LOGO_URL_CHARS)
+    if "favicon_url" in payload:
+        cur["favicon_url"] = validate_safe_image_url(payload.get("favicon_url"), "favicon_url", MAX_FAVICON_URL_CHARS)
+    repo.upsert(
+        "system_settings",
+        {"key": _PLATFORM_BRANDING_KEY, "value": _json.dumps(cur), "updated_at": utcnow()},
+        on_conflict="key",
+    )
+    return cur
+
+
+class PlatformBrandingUpdateReq(_StrictModel):
+    platform_name: Optional[str] = None
+    console_subtitle: Optional[str] = None
+    logo_url: Optional[str] = None
+    favicon_url: Optional[str] = None
+
+
 class PlatformAdminUpdateReq(_StrictModel):
     full_name: Optional[str] = None
     is_active: Optional[bool] = None
@@ -324,6 +394,8 @@ def _enrich_tenant(t: Dict[str, Any]) -> Dict[str, Any]:
 
 @router.get("/health")
 def platform_health(user=Depends(_platform_guard)):
+    from shared_state import redis_health_status
+
     now_ts = time.time()
     monitor_stale = (
         presence.monitor_last_tick > 0 and (now_ts - presence.monitor_last_tick) > 30.0
@@ -334,6 +406,7 @@ def platform_health(user=Depends(_platform_guard)):
     except Exception:
         db_ok = False
     data_writable = os.path.isdir(DATA_DIR) and os.access(DATA_DIR, os.W_OK)
+    redis_info = redis_health_status()
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
@@ -341,6 +414,7 @@ def platform_health(user=Depends(_platform_guard)):
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,
+        "redis": redis_info,
         "monitor": "stale" if monitor_stale else "healthy",
         "monitor_last_tick": presence.monitor_last_tick or None,
         "dropped_events": hub.dropped_events,
@@ -351,6 +425,36 @@ def platform_health(user=Depends(_platform_guard)):
         "languages": sandbox.available_languages(),
         "time": utcnow(),
     }
+
+
+@router.get("/branding")
+def get_platform_console_branding(user=Depends(_platform_guard)):
+    return {"branding": get_platform_branding()}
+
+
+@router.put("/branding")
+def put_platform_console_branding(req: PlatformBrandingUpdateReq, user=Depends(_platform_guard)):
+    payload = req.model_dump(exclude_unset=True)
+    try:
+        saved = save_platform_branding(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    from exam_service import service
+
+    service.audit(
+        user["email"],
+        "SUPER_ADMIN",
+        "PLATFORM_BRANDING_UPDATED",
+        "",
+        "system_settings",
+        {
+            "platform_name": saved["platform_name"],
+            "console_subtitle": saved["console_subtitle"],
+            "has_logo": bool(saved["logo_url"]),
+            "has_favicon": bool(saved["favicon_url"]),
+        },
+    )
+    return {"branding": saved}
 
 
 @router.get("/config")
@@ -449,19 +553,24 @@ def list_platform_admins(
         if not r.get("tenant_id")
     ]
     rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")))
+    active_count = sum(1 for r in rows if bool(r.get("is_active", True)))
     safe = [
         {
             "id": r.get("id"),
             "email": r.get("email"),
             "full_name": r.get("full_name"),
             "is_active": bool(r.get("is_active", True)),
+            "is_sole_active": bool(r.get("is_active", True)) and active_count <= 1,
             "token_version": int(r.get("token_version") or 1),
             "last_login_at": r.get("last_login_at"),
             "created_at": r.get("created_at"),
         }
         for r in rows
     ]
-    return {"admins": _paginate_list(safe, response, limit=limit, offset=offset, max_limit=200)}
+    return {
+        "admins": _paginate_list(safe, response, limit=limit, offset=offset, max_limit=200),
+        "active_count": active_count,
+    }
 
 
 @router.post("/admins")
@@ -518,18 +627,29 @@ def create_platform_admin(req: PlatformAdminCreateReq, user=Depends(_platform_gu
 def update_platform_admin(
     admin_id: str, req: PlatformAdminUpdateReq, user=Depends(_platform_guard)
 ):
+    from shared_state import candidate_lock
+
     rows = repo.select("faculty_users", {"id": admin_id}, limit=1)
     if not rows or rows[0].get("tenant_id") is not None or rows[0].get("role") != "SUPER_ADMIN":
         raise HTTPException(404, "Platform SUPER_ADMIN account not found.")
     target = rows[0]
     patch: Dict[str, Any] = {}
+    bump_tv = False
     if req.full_name is not None:
         clean_name = req.full_name.strip()[:120]
         if not clean_name:
             raise HTTPException(400, "full_name cannot be empty.")
         patch["full_name"] = clean_name
-    if req.is_active is False and bool(target.get("is_active", True)):
-        with _PLATFORM_ADMIN_LOCK:
+    if req.password is not None:
+        try:
+            patch["password_hash"] = hash_password(req.password, validate_strength=True)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        patch["password_changed_at"] = utcnow()
+        bump_tv = True
+    deactivating = req.is_active is False and bool(target.get("is_active", True))
+    if deactivating:
+        with _PLATFORM_ADMIN_LOCK, candidate_lock("plat_admin", "__plat__", "global", "admins", ttl_seconds=10.0, wait_seconds=5.0):
             active_plat = [
                 r for r in repo.select("faculty_users", {"role": "SUPER_ADMIN"})
                 if not r.get("tenant_id") and bool(r.get("is_active", True))
@@ -540,19 +660,15 @@ def update_platform_admin(
             patch["token_version"] = int(target.get("token_version") or 1) + 1
             patch["updated_at"] = utcnow()
             repo.update("faculty_users", patch, {"id": admin_id})
-    elif req.is_active is True:
-        patch["is_active"] = True
-    if req.password is not None:
-        try:
-            patch["password_hash"] = hash_password(req.password, validate_strength=True)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
-        patch["password_changed_at"] = utcnow()
-        patch["token_version"] = int(target.get("token_version") or 1) + 1
-    if not patch:
-        return {"admin": {"id": target["id"], "email": target["email"], "is_active": bool(target.get("is_active", True))}}
-    patch["updated_at"] = utcnow()
-    repo.update("faculty_users", patch, {"id": admin_id})
+    else:
+        if req.is_active is True:
+            patch["is_active"] = True
+        if bump_tv:
+            patch["token_version"] = int(target.get("token_version") or 1) + 1
+        if not patch:
+            return {"admin": {"id": target["id"], "email": target["email"], "is_active": bool(target.get("is_active", True))}}
+        patch["updated_at"] = utcnow()
+        repo.update("faculty_users", patch, {"id": admin_id})
     import main as _main
     _main._invalidate_faculty_cache(target["email"], None)
     from exam_service import service
