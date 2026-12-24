@@ -363,6 +363,7 @@ CREATE TABLE IF NOT EXISTS public.code_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_code_snapshots_tenant_owner ON public.code_snapshots(tenant_id, slot_id, roll_number, created_at);
 CREATE INDEX IF NOT EXISTS idx_code_snapshots_slot ON public.code_snapshots(slot_id);
+CREATE INDEX IF NOT EXISTS idx_code_snapshots_slot_roll ON public.code_snapshots(slot_id, roll_number);
 
 -- -----------------------------------------------------------------------------
 -- Security telemetry (append-only evidence)
