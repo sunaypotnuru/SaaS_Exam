@@ -152,7 +152,7 @@ def test_student_directory_rbac_and_5col_csv(client, monkeypatch):
     r_csv = client.get("/api/faculty/students/export.csv", headers={**_auth(fac_tok), "Host": host_a})
     assert r_csv.status_code == 200, r_csv.text
     lines = [ln for ln in r_csv.text.splitlines() if ln.strip()]
-    assert lines[0] == "ID,Roll Number,Name,Email ID,Division"
+    assert lines[0] == "\ufeffID,Roll Number,Name,Email ID,Division"
     assert "'=HYPERLINK" in lines[1] or "\"'=HYPERLINK" in lines[1]
 
     # FACULTY is blocked from mutating/template/password endpoints

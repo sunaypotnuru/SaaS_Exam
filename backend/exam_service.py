@@ -1079,72 +1079,77 @@ class ExamService:
 
     # ------------------------------------------------------------------ seeding
     def seed(self) -> None:
-        # 1. Ensure default tenant row exists
         if not repo.select("tenants", {"slug": SINGLE_TENANT_FALLBACK_SLUG}, limit=1):
-            repo.insert(
-                "tenants",
-                {
-                    "id": DEFAULT_TENANT_ID,
-                    "slug": SINGLE_TENANT_FALLBACK_SLUG,
-                    "display_name": "",
-                    "portal_title": "Online Examination System",
-                    "short_name": "EXAM",
-                    "status": "ACTIVE",
-                    "plan_type": "PAYG",
-                    "active_semester_code": DEFAULT_SEMESTER_CODE,
-                    "created_at": utcnow(),
-                    "updated_at": utcnow(),
-                },
-            )
-            invalidate_tenant_cache(DEFAULT_TENANT_ID, SINGLE_TENANT_FALLBACK_SLUG)
+            try:
+                repo.insert(
+                    "tenants",
+                    {
+                        "id": DEFAULT_TENANT_ID,
+                        "slug": SINGLE_TENANT_FALLBACK_SLUG,
+                        "display_name": "",
+                        "portal_title": "Online Examination System",
+                        "short_name": "EXAM",
+                        "status": "ACTIVE",
+                        "plan_type": "PAYG",
+                        "active_semester_code": DEFAULT_SEMESTER_CODE,
+                        "created_at": utcnow(),
+                        "updated_at": utcnow(),
+                    },
+                )
+                invalidate_tenant_cache(DEFAULT_TENANT_ID, SINGLE_TENANT_FALLBACK_SLUG)
+            except ConflictError:
+                pass
         def_tenant = repo.select("tenants", {"slug": SINGLE_TENANT_FALLBACK_SLUG}, limit=1)[0]
         def_tid = def_tenant["id"]
 
-        # 2. Seed Platform Founder SUPER_ADMIN (tenant_id = NULL)
         if not repo.select("faculty_users", {"email": PLATFORM_ADMIN_EMAIL, "tenant_id": None}, limit=1):
-            repo.insert(
-                "faculty_users",
-                {
-                    "id": _id("fac"),
-                    "tenant_id": None,
-                    "email": PLATFORM_ADMIN_EMAIL,
-                    "password_hash": hash_password(
-                        PLATFORM_ADMIN_PASSWORD, validate_strength=False
-                    ),
-                    "full_name": PLATFORM_ADMIN_NAME,
-                    "role": "SUPER_ADMIN",
-                    "department": "Platform",
-                    "is_active": True,
-                    "token_version": 1,
-                    "created_by": "SYSTEM",
-                    "created_at": utcnow(),
-                },
-            )
-            print(f"[SEED] Platform SUPER_ADMIN {PLATFORM_ADMIN_EMAIL} created")
+            try:
+                repo.insert(
+                    "faculty_users",
+                    {
+                        "id": _id("fac"),
+                        "tenant_id": None,
+                        "email": PLATFORM_ADMIN_EMAIL,
+                        "password_hash": hash_password(
+                            PLATFORM_ADMIN_PASSWORD, validate_strength=False
+                        ),
+                        "full_name": PLATFORM_ADMIN_NAME,
+                        "role": "SUPER_ADMIN",
+                        "department": "Platform",
+                        "is_active": True,
+                        "token_version": 1,
+                        "created_by": "SYSTEM",
+                        "created_at": utcnow(),
+                    },
+                )
+                print(f"[SEED] Platform SUPER_ADMIN {PLATFORM_ADMIN_EMAIL} created")
+            except ConflictError:
+                pass
 
-        # 3. Seed default tenant college ADMIN only when explicitly allowed (SEED_DEFAULT_ADMIN).
-        # In MULTI_TENANT_STRICT mode, defaults to False so deleting the seeded default ADMIN persists across restarts.
         if SEED_DEFAULT_ADMIN and not repo.select("faculty_users", {"email": SUPER_ADMIN_EMAIL, "tenant_id": def_tid}, limit=1):
-            repo.insert(
-                "faculty_users",
-                {
-                    "id": _id("fac"),
-                    "tenant_id": def_tid,
-                    "email": SUPER_ADMIN_EMAIL,
-                    "password_hash": hash_password(
-                        SUPER_ADMIN_PASSWORD, validate_strength=False
-                    ),
-                    "full_name": SUPER_ADMIN_NAME,
-                    "role": "ADMIN",
-                    "department": "Computer Science & AI",
-                    "can_publish_transcripts": True,
-                    "is_active": True,
-                    "token_version": 1,
-                    "created_by": "SYSTEM",
-                    "created_at": utcnow(),
-                },
-            )
-            print(f"[SEED] Default tenant ADMIN {SUPER_ADMIN_EMAIL} created")
+            try:
+                repo.insert(
+                    "faculty_users",
+                    {
+                        "id": _id("fac"),
+                        "tenant_id": def_tid,
+                        "email": SUPER_ADMIN_EMAIL,
+                        "password_hash": hash_password(
+                            SUPER_ADMIN_PASSWORD, validate_strength=False
+                        ),
+                        "full_name": SUPER_ADMIN_NAME,
+                        "role": "ADMIN",
+                        "department": "Computer Science & AI",
+                        "can_publish_transcripts": True,
+                        "is_active": True,
+                        "token_version": 1,
+                        "created_by": "SYSTEM",
+                        "created_at": utcnow(),
+                    },
+                )
+                print(f"[SEED] Default tenant ADMIN {SUPER_ADMIN_EMAIL} created")
+            except ConflictError:
+                pass
         if not SEED_DEMO_DATA:
             return
         if repo.count("academic_subjects", {"tenant_id": def_tid}) == 0:
@@ -2363,7 +2368,7 @@ class ExamService:
 
     def delete_slot(self, slot_id: str, actor: Dict[str, Any]) -> Dict[str, Any]:
         if actor and actor.get("role") not in ("FACULTY", "EXAM_DEPT", "ADMIN"):
-            raise ServiceError(403, "Only slot owners or college Admin can delete/archive slots.")
+            raise ServiceError(403, "Only the slot owner can delete or archive this slot.")
         slot = self.require_slot(slot_id)
         with self.slot_lock_for(slot["id"]):
             slot = self.require_slot(slot["id"])
@@ -2428,7 +2433,7 @@ class ExamService:
                 try:
                     sql_engines.drop_candidate_everywhere(slot["id"], r, tenant_id=slot_tid)
                 except Exception as exc:
-                    print(f"[SQL CLEANUP WARNING] {slot['id']}/{r}: {exc}")
+                    logger.warning(f"[SQL CLEANUP WARNING] {slot['id']}/{r}: {exc}")
 
         import threading
 
@@ -4269,6 +4274,13 @@ class ExamService:
         actor: Dict[str, Any],
         mode: str = "random",
         quiet: bool = False,
+    ) -> int:
+        slot = self.require_slot(slot_id)
+        with self.slot_lock_for(slot["id"]):
+            return self._shuffle_sets_locked(slot["id"], actor, mode=mode, quiet=quiet)
+
+    def _shuffle_sets_locked(
+        self, slot_id: str, actor: Dict[str, Any], mode: str = "random", quiet: bool = False
     ) -> int:
         slot = self.require_slot(slot_id)
         self._assert_actor_slot_access(slot, actor, require_owner=True, action_hint="shuffle_sets")
@@ -6115,20 +6127,24 @@ th{{background:#f1f5f9;}}
 
         now = time.time()
         ticket = secrets.token_urlsafe(32)
-        with self._ticket_lock:
-            # Sweep expired tickets
-            expired = [k for k, v in self._launch_tickets.items() if float(v.get("exp", 0)) < now]
-            for k in expired:
-                self._launch_tickets.pop(k, None)
-            self._launch_tickets[ticket] = {
-                "tenant_id": slot.get("tenant_id") or effective_tenant_id(),
-                "slot_id": slot["id"],
-                "exam_lab_id": slot.get("exam_lab_id") or "",
-                "exam_title": slot.get("exam_title") or "",
-                "roll_number": clean_roll,
-                "ip": ip,
-                "exp": now + 60.0,
-            }
+        ticket_rec = {
+            "tenant_id": slot.get("tenant_id") or effective_tenant_id(),
+            "slot_id": slot["id"],
+            "exam_lab_id": slot.get("exam_lab_id") or "",
+            "exam_title": slot.get("exam_title") or "",
+            "roll_number": clean_roll,
+            "ip": ip,
+            "exp": now + 60.0,
+        }
+        import shared_state as _ss
+
+        stored_remote = _ss.ticket_set("launch", ticket, ticket_rec, ttl_seconds=65)
+        if not stored_remote:
+            with self._ticket_lock:
+                expired = [k for k, v in self._launch_tickets.items() if float(v.get("exp", 0)) < now]
+                for k in expired:
+                    self._launch_tickets.pop(k, None)
+                self._launch_tickets[ticket] = ticket_rec
         return {
             "ticket": ticket,
             "expires_in": 60,
@@ -6145,11 +6161,15 @@ th{{background:#f1f5f9;}}
         if not tok:
             raise ServiceError(400, "Launch ticket is required.")
         now = time.time()
-        with self._ticket_lock:
-            record = self._launch_tickets.pop(tok, None)
-            expired_b = [k for k, v in self._bootstrap_tokens.items() if float(v.get("exp", 0)) < now]
-            for k in expired_b:
-                self._bootstrap_tokens.pop(k, None)
+        import shared_state as _ss
+
+        record = _ss.ticket_pop("launch", tok)
+        if record is None:
+            with self._ticket_lock:
+                record = self._launch_tickets.pop(tok, None)
+                expired_b = [k for k, v in self._bootstrap_tokens.items() if float(v.get("exp", 0)) < now]
+                for k in expired_b:
+                    self._bootstrap_tokens.pop(k, None)
 
         if not record or float(record.get("exp", 0)) < now:
             raise ServiceError(401, "Launch ticket is invalid or expired. Click Launch Exam again.")
@@ -6191,15 +6211,17 @@ th{{background:#f1f5f9;}}
             new_epoch = int(ai.get("session_epoch") or 0) + 1
             ai["session_epoch"] = new_epoch
             self._update_candidate(slot["id"], cand["roll_number"], {"agent_info": ai})
-        with self._ticket_lock:
-            self._bootstrap_tokens[bootstrap_token] = {
-                "tenant_id": slot.get("tenant_id") or cur_tid,
-                "slot_id": slot["id"],
-                "roll_number": cand["roll_number"],
-                "vm_hint": clean_vm,
-                "ip": cur_ip or rec_ip,
-                "exp": now + 60.0,
-            }
+        boot_rec = {
+            "tenant_id": slot.get("tenant_id") or cur_tid,
+            "slot_id": slot["id"],
+            "roll_number": cand["roll_number"],
+            "vm_hint": clean_vm,
+            "ip": cur_ip or rec_ip,
+            "exp": now + 60.0,
+        }
+        if not _ss.ticket_set("bootstrap", bootstrap_token, boot_rec, ttl_seconds=65):
+            with self._ticket_lock:
+                self._bootstrap_tokens[bootstrap_token] = boot_rec
         return {
             "slot_id": slot["id"],
             "exam_lab_id": slot.get("exam_lab_id") or "",
@@ -6225,11 +6247,15 @@ th{{background:#f1f5f9;}}
         if not tok:
             raise ServiceError(400, "Bootstrap token is required.")
         now = time.time()
-        with self._ticket_lock:
-            expired_b = [k for k, v in self._bootstrap_tokens.items() if float(v.get("exp", 0)) < now]
-            for k in expired_b:
-                self._bootstrap_tokens.pop(k, None)
-            rec = self._bootstrap_tokens.pop(tok, None)
+        import shared_state as _ss
+
+        rec = _ss.ticket_pop("bootstrap", tok)
+        if rec is None:
+            with self._ticket_lock:
+                expired_b = [k for k, v in self._bootstrap_tokens.items() if float(v.get("exp", 0)) < now]
+                for k in expired_b:
+                    self._bootstrap_tokens.pop(k, None)
+                rec = self._bootstrap_tokens.pop(tok, None)
         if not rec or float(rec.get("exp", 0)) < now:
             raise ServiceError(401, "Kiosk bootstrap token expired or invalid.")
         rec_ip = str(rec.get("ip") or "").strip()
@@ -8480,6 +8506,8 @@ th{{background:#f1f5f9;}}
             cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
             if not cand:
                 raise ServiceError(404, "Candidate not found.")
+            if cand.get("is_locked") and actor and actor.get("role") == "INVIGILATOR":
+                raise ServiceError(403, "Invigilators cannot reset a locked candidate session.")
             old = cand.get("active_session_id")
             agent_info = dict(cand.get("agent_info") or {})
             agent_info["evacuated"] = False
@@ -9036,6 +9064,10 @@ th{{background:#f1f5f9;}}
                     start = parse_ts(cand.get("start_time"))
                     if start:
                         paused_secs = int(cand.get("paused_total_secs") or 0)
+                        if cand.get("is_paused") and cand.get("pause_started_at"):
+                            ps = parse_ts(cand.get("pause_started_at"))
+                            if ps is not None:
+                                paused_secs += max(0, int((_now() - ps).total_seconds()))
                         elapsed_mins = int(max(0.0, (_now() - start).total_seconds() - paused_secs) / 60)
                         needed = max(
                             5, elapsed_mins - int(slot.get("duration_mins", 180)) + 5
@@ -9723,11 +9755,22 @@ th{{background:#f1f5f9;}}
             {"tenant_id": eff_tid, "roll_number": clean_roll},
             limit=1,
         )
-        cands = repo.select(
-            "candidates",
-            {"tenant_id": eff_tid, "roll_number": clean_roll},
-            limit=200,
-        )
+        cands: List[Dict[str, Any]] = []
+        _off = 0
+        while True:
+            _batch = repo.select(
+                "candidates",
+                {"tenant_id": eff_tid, "roll_number": clean_roll},
+                order=[("id", False)],
+                limit=500,
+                offset=_off,
+            )
+            if not _batch:
+                break
+            cands.extend(_batch)
+            if len(_batch) < 500:
+                break
+            _off += len(_batch)
         if not stu_rows and not cands:
             raise ServiceError(404, "Student record not found.")
         stu_pub: Dict[str, Any] = {}
@@ -9799,11 +9842,22 @@ th{{background:#f1f5f9;}}
             {"tenant_id": eff_tid, "roll_number": clean_roll},
             limit=1,
         )
-        cands = repo.select(
-            "candidates",
-            {"tenant_id": eff_tid, "roll_number": clean_roll},
-            limit=200,
-        )
+        cands: List[Dict[str, Any]] = []
+        _off = 0
+        while True:
+            _batch = repo.select(
+                "candidates",
+                {"tenant_id": eff_tid, "roll_number": clean_roll},
+                order=[("id", False)],
+                limit=500,
+                offset=_off,
+            )
+            if not _batch:
+                break
+            cands.extend(_batch)
+            if len(_batch) < 500:
+                break
+            _off += len(_batch)
         if not stu_rows and not cands:
             raise ServiceError(404, "Student record not found.")
         now = utcnow()
@@ -9853,8 +9907,8 @@ th{{background:#f1f5f9;}}
                     if snap_dir.is_dir():
                         shutil.rmtree(snap_dir, ignore_errors=False)
                         disk_removed += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(f"[DPDP SNAPSHOT CLEANUP] {eff_tid}/{sid}/{clean_roll}: {exc}")
                 with self._cache_lock:
                     self._summary_cache.pop(sid, None)
         self.invalidate_student_pic_cache([clean_roll])

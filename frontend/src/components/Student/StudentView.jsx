@@ -3064,14 +3064,14 @@ export default function StudentView({
           </button>
           <span title="Editor Font Size" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <button
-              style={{ background: 'transparent', border: '1px solid var(--d-border, rgba(148,163,184,0.35))', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
+              style={{ background: 'transparent', border: '1px solid var(--d-border, rgba(148,163,184,0.35))', color: 'inherit', borderRadius: '3px', padding: '0 6px', minWidth: '24px', minHeight: '24px', fontSize: '10px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
               onClick={() => setFontSize((s) => Math.max(11, s - 1))}
             >
               A-
             </button>
             <span style={{ minWidth: '28px', textAlign: 'center' }}>{fontSize}px</span>
             <button
-              style={{ background: 'transparent', border: '1px solid var(--d-border, rgba(148,163,184,0.35))', color: 'inherit', borderRadius: '3px', padding: '0 5px', fontSize: '10px', cursor: 'pointer' }}
+              style={{ background: 'transparent', border: '1px solid var(--d-border, rgba(148,163,184,0.35))', color: 'inherit', borderRadius: '3px', padding: '0 6px', minWidth: '24px', minHeight: '24px', fontSize: '10px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
               onClick={() => setFontSize((s) => Math.min(22, s + 1))}
             >
               A+

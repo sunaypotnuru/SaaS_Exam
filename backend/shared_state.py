@@ -256,3 +256,38 @@ def candidate_lock(
                 cli.eval(_RELEASE_LOCK_LUA, 1, rk, token)
             except Exception:
                 pass
+
+
+def ticket_set(kind: str, token: str, payload: Dict[str, Any], ttl_seconds: int = 60) -> bool:
+    cli = get_redis_client()
+    if cli is None or not token:
+        return False
+    try:
+        rk = f"ep:tkt:{kind}:{token}"
+        cli.set(rk, json.dumps(payload), ex=max(5, int(ttl_seconds)))
+        return True
+    except Exception as exc:
+        _mark_redis_failure(exc)
+        return False
+
+
+def ticket_pop(kind: str, token: str) -> Optional[Dict[str, Any]]:
+    cli = get_redis_client()
+    if cli is None or not token:
+        return None
+    rk = f"ep:tkt:{kind}:{token}"
+    try:
+        if hasattr(cli, "getdel"):
+            raw = cli.getdel(rk)
+        else:
+            pipe = cli.pipeline()
+            pipe.get(rk)
+            pipe.delete(rk)
+            raw = pipe.execute()[0]
+        if not raw:
+            return None
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception as exc:
+        _mark_redis_failure(exc)
+        return None

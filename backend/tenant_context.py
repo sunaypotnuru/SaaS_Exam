@@ -164,10 +164,32 @@ def is_valid_tenant_slug(slug: str) -> bool:
 
 
 _tenant_cache_epoch: int = 0
+_tenant_remote_epoch: Optional[int] = None
+
+
+def _sync_remote_tenant_epoch() -> None:
+    global _tenant_remote_epoch, _tenant_cache_epoch
+    try:
+        import shared_state
+
+        remote = shared_state.cache_gen_get("__tenant__")
+    except Exception:
+        remote = None
+    if remote is None:
+        return
+    with _tenant_cache_lock:
+        if _tenant_remote_epoch is None:
+            _tenant_remote_epoch = remote
+        elif remote != _tenant_remote_epoch:
+            _tenant_remote_epoch = remote
+            _tenant_cache_epoch += 1
+            _tenant_by_id.clear()
+            _tenant_by_slug.clear()
+            _tenant_by_domain.clear()
 
 
 def invalidate_tenant_cache(tenant_id: str = "", slug: str = "") -> None:
-    global _tenant_cache_epoch
+    global _tenant_cache_epoch, _tenant_remote_epoch
     with _tenant_cache_lock:
         _tenant_cache_epoch += 1
         if tenant_id:
@@ -180,12 +202,22 @@ def invalidate_tenant_cache(tenant_id: str = "", slug: str = "") -> None:
             _tenant_by_domain.clear()
         else:
             _tenant_by_domain.clear()
+    try:
+        import shared_state
+
+        bumped = shared_state.cache_gen_bump("__tenant__")
+        if bumped is not None:
+            with _tenant_cache_lock:
+                _tenant_remote_epoch = bumped
+    except Exception:
+        pass
 
 
 def get_tenant_by_id(tenant_id: str) -> Optional[Dict[str, Any]]:
     tid = (tenant_id or "").strip()
     if not tid:
         return None
+    _sync_remote_tenant_epoch()
     now = time.monotonic()
     with _tenant_cache_lock:
         hit = _tenant_by_id.get(tid)
@@ -208,6 +240,7 @@ def get_tenant_by_slug(slug: str) -> Optional[Dict[str, Any]]:
     clean = (slug or "").strip().lower()
     if not clean:
         return None
+    _sync_remote_tenant_epoch()
     now = time.monotonic()
     with _tenant_cache_lock:
         hit = _tenant_by_slug.get(clean)
@@ -230,6 +263,7 @@ def get_tenant_by_custom_domain(hostname: str) -> Optional[Dict[str, Any]]:
     clean = (hostname or "").strip().lower()
     if not clean:
         return None
+    _sync_remote_tenant_epoch()
     now = time.monotonic()
     with _tenant_cache_lock:
         hit = _tenant_by_domain.get(clean)

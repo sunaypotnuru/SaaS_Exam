@@ -9,21 +9,8 @@ import { detectPlatform, facultyApi, syncDesktopChrome } from '../../services/ap
 import useFacultySocket from '../../hooks/useFacultySocket';
 import { backdropDismissHandlers } from '../../utils/backdropDismiss';
 import { compressImageToDataUrl } from '../../utils/imageUpload';
+import { PREFIX_OPTIONS, DEFAULT_DESIGNATIONS, DEFAULT_DEPARTMENTS } from './facultyDefaults';
 import '../../styles/student.css';
-
-const PREFIX_OPTIONS = ['', 'Dr.', 'Prof.', 'Assoc. Prof.', 'Asst. Prof.', 'Mr.', 'Ms.', 'Mrs.'];
-
-const DEFAULT_DESIGNATIONS = [
-  'Professor', 'Associate Professor', 'Assistant Professor', 'Dean & Professor', 'Dean',
-  'Head of Department (HOD)', 'Lecturer', 'Visiting Faculty', 'Lab Instructor', 'Lab Assistant', 'Invigilator',
-];
-
-const DEFAULT_DEPARTMENTS = [
-  'Computer Science & Engineering', 'Information Technology', 'School of Design',
-  'Computer Science & AI', 'Data Science & Analytics', 'Cybersecurity & Networks',
-  'Software Engineering', 'Electronics & Communication Engineering',
-  'School of Business & Management', 'School of Liberal Arts & Sciences',
-];
 
 function fmtWhen(iso) {
   if (!iso) return 'TBA';

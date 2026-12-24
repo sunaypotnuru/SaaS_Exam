@@ -817,7 +817,7 @@ export default function UnlockPortal() {
                             Offline CLI / Terminal Recovery
                           </span>
                           <span className="rec-badge-pill" style={{ background: '#d1fae5', color: '#065f46' }}>
-                            WIN / MAC / LINUX
+                            WIN / MAC
                           </span>
                         </div>
                         <p style={{ margin: '3px 0 0', fontSize: '.78rem', color: '#64748b', lineHeight: 1.4 }}>

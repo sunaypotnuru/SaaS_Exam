@@ -20,6 +20,8 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
   const toast = useToast();
   const isCompleted = slot?.status === 'COMPLETED';
   const hasCandidates = Number(slot?.total_candidates || 0) > 0;
+  const startedOrSubmitted = Number(slot?.active_candidates || 0) > 0 || Number(slot?.submitted_candidates || 0) > 0;
+  const willArchive = isCompleted || startedOrSubmitted;
   const requiresArchivePrompt = isCompleted || hasCandidates;
 
   const [step, setStep] = useState(requiresArchivePrompt ? 1 : 2);
@@ -46,13 +48,17 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
     <Modal
       title={
         step === 1
-          ? `Download Complete Exam Records — ${slot.exam_lab_id}`
-          : `Permanently Delete Exam Slot — ${slot.exam_lab_id}`
+          ? `Download Exam Records — ${slot.exam_lab_id}`
+          : willArchive
+            ? `Archive Exam Slot — ${slot.exam_lab_id}`
+            : `Delete Draft Exam Slot — ${slot.exam_lab_id}`
       }
       subtitle={
         step === 1
-          ? 'Recommended before permanently clearing slot data and freeing Supabase storage'
-          : 'Final confirmation to permanently delete this slot and reclaim database space'
+          ? 'Recommended before archiving or deleting this slot'
+          : willArchive
+            ? 'Slot will be soft-archived: records, audit_log, and billing history are preserved'
+            : 'Unstarted draft slot will be permanently deleted (audit_log retains the deletion event)'
       }
       onClose={onClose}
       closeDisabled={busy || dlBusy}
@@ -101,7 +107,7 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
               disabled={!canDelete || busy}
               onClick={onConfirmDelete}
             >
-              <Trash2 size={15} /> {busy ? 'Deleting & Freeing Space…' : 'Permanently Delete & Free Space'}
+              <Trash2 size={15} /> {busy ? (willArchive ? 'Archiving…' : 'Deleting…') : (willArchive ? 'Archive Slot' : 'Permanently Delete Draft')}
             </button>
           </>
         )
@@ -112,9 +118,11 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
           <div className="f-alert" style={{ background: '#fffbeb', borderColor: '#fef3c7', color: '#92400e', marginBottom: 0 }}>
             <AlertTriangle size={20} style={{ flexShrink: 0 }} />
             <div>
-              <b>Warning: Permanent Storage Reclamation</b>
+              <b>{willArchive ? 'Notice: Soft-Archive (Audit & Billing Protected)' : 'Warning: Permanent Draft Deletion'}</b>
               <div style={{ fontSize: '0.82rem', marginTop: 3 }}>
-                Deleting this slot will permanently purge all candidate submissions, code drafts, HMAC signatures, security telemetry logs, and SQL databases from Supabase and the server.
+                {willArchive
+                  ? 'Because this exam is completed or has started/submitted candidates, the server will soft-archive it (hidden from default lists) and preserve submissions, audit_log, and semester_billing_ledger rows.'
+                  : 'Unstarted drafts with zero billing entries are permanently deleted from the database, workspaces, and snapshots. If any billing ledger entry exists, the server automatically soft-archives the slot instead. audit_log always retains the event.'}
               </div>
             </div>
           </div>
@@ -216,6 +224,7 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
                   <button
                     type="button"
                     className="f-btn"
+                    disabled={busy || dlBusy}
                     onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.xlsx`, `${slot.exam_lab_id}_results.xlsx`).catch((e) => toast(e.message, 'error'))}
                     style={{ flex: 1, justifyContent: 'center', fontSize: '0.78rem' }}
                   >
@@ -224,6 +233,7 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
                   <button
                     type="button"
                     className="f-btn"
+                    disabled={busy || dlBusy}
                     onClick={() => facultyApi.downloadFile(`/faculty/slots/${slot.id}/results.csv`, `${slot.exam_lab_id}_results.csv`).catch((e) => toast(e.message, 'error'))}
                     style={{ flex: 1, justifyContent: 'center', fontSize: '0.78rem' }}
                   >
@@ -248,20 +258,27 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
             </div>
           ) : null}
 
-          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b91c1c', fontWeight: 700, fontSize: '0.9rem', marginBottom: 6 }}>
-              <ShieldAlert size={18} /> Permanent Deletion Confirmation
+          <div style={{ background: willArchive ? '#fffbeb' : '#fef2f2', border: `1px solid ${willArchive ? '#fde68a' : '#fecaca'}`, borderRadius: 10, padding: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: willArchive ? '#92400e' : '#b91c1c', fontWeight: 700, fontSize: '0.9rem', marginBottom: 6 }}>
+              <ShieldAlert size={18} /> {willArchive ? 'Soft-Archive Confirmation' : 'Permanent Deletion Confirmation'}
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#7f1d1d', margin: 0, lineHeight: 1.5 }}>
-              This action triggers an atomic <code>CASCADE DELETE</code> in Supabase:
-            </p>
-            <ul style={{ fontSize: '0.8rem', color: '#991b1b', margin: '8px 0 0 0', paddingLeft: 20, lineHeight: 1.5 }}>
-              <li>All <b>{slot.total_candidates || 0} candidate records</b> and active sessions</li>
-              <li>All <b>sealed submissions & HMAC-SHA256 evidence packages</b></li>
-              <li>All <b>code drafts & file workspaces</b></li>
-              <li>All <b>security telemetry logs & proctoring violation events</b></li>
-              <li>All isolated <b>MySQL / PostgreSQL / SQLite student lab databases</b></li>
-            </ul>
+            {willArchive ? (
+              <ul style={{ fontSize: '0.8rem', color: '#78350f', margin: '6px 0 0 0', paddingLeft: 20, lineHeight: 1.5 }}>
+                <li>Hides <b>{slot.exam_lab_id}</b> from the default active slots list</li>
+                <li><b>Retained:</b> all candidate records, submissions, HMAC evidence, code drafts, telemetry, <code>audit_log</code>, and <code>semester_billing_ledger</code> entries</li>
+              </ul>
+            ) : (
+              <>
+                <p style={{ fontSize: '0.82rem', color: '#7f1d1d', margin: 0, lineHeight: 1.5 }}>
+                  If unstarted and unbilled, the following records are permanently removed:
+                </p>
+                <ul style={{ fontSize: '0.8rem', color: '#991b1b', margin: '8px 0 0 0', paddingLeft: 20, lineHeight: 1.5 }}>
+                  <li>All <b>{slot.total_candidates || 0} enrolled candidate records</b> and question sets</li>
+                  <li>Draft workspaces, snapshot folders, and sandbox SQL databases</li>
+                  <li><b>Retained:</b> immutable <code>audit_log</code> event (and if any billing entry exists, the server automatically soft-archives instead so <code>semester_billing_ledger</code> stays intact)</li>
+                </ul>
+              </>
+            )}
           </div>
 
           {requiresArchivePrompt && (

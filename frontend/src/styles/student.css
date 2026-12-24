@@ -173,8 +173,8 @@ body.theme-contrast .stu-login-bg .stu-btn-primary:hover:not(:disabled) {
 .stu-btn-warning { background: #d97706; color: #fff; } .stu-btn-warning:hover:not(:disabled) { background: #b45309; }
 .stu-btn-danger { background: #dc2626 !important; color: #ffffff !important; border: 1px solid #b91c1c !important; } .stu-btn-danger:hover:not(:disabled) { background: #b91c1c !important; }
 .stu-btn-ghost { background: #f1f5f9; border-color: var(--d-border); color: #334155; } .stu-btn-ghost:hover:not(:disabled) { background: #e2e8f0; }
-.stu-mini { display: inline-flex; align-items: center; gap: 4px; background: #f1f5f9; color: #334155; border: 1px solid var(--d-border); border-radius: 4px; padding: 3px 9px; font-size: .72rem; font-weight: 600; margin-left: 6px; }
-.stu-mini.success { background: #059669; border-color: #059669; color: #fff; } .stu-mini.danger { background: #b91c1c; border-color: #dc2626; color: #fff; }
+.stu-mini { display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: #f1f5f9; color: #334155; border: 1px solid var(--d-border); border-radius: 4px; padding: 3px 9px; min-height: 24px; min-width: 24px; font-size: .72rem; font-weight: 600; margin-left: 6px; }
+.stu-mini.success { background: #047857; border-color: #047857; color: #fff; } .stu-mini.danger { background: #b91c1c; border-color: #dc2626; color: #fff; }
 .stu-seal { display: inline-flex; padding: 16px; border-radius: 50%; background: rgba(16,185,129,.12); color: #10b981; margin: 18px 0 12px; }
 .stu-kv { background: #f8fafc; border: 1px solid var(--d-border); border-radius: 10px; padding: 14px 16px; text-align: left; margin: 18px 0; display: grid; gap: 6px; font-size: .84rem; color: #0f172a; }
 .stu-kv div { display: flex; justify-content: space-between; gap: 12px; } .stu-kv span { color: var(--d-muted); }
@@ -1186,12 +1186,15 @@ body.theme-light .sample-card-sec pre {
 .question-action-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #e2e8f0;
   border-radius: 4px;
   padding: 3px 8px;
+  min-height: 24px;
+  min-width: 24px;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;

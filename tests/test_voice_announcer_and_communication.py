@@ -880,7 +880,9 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     # 6. Remaining UI polish checks: None prefix option, MCQ MessagesPanel drawer,
     # zero window.prompt dialogs, and background export-job archive polling.
     settings_jsx = (root / "frontend" / "src" / "components" / "Faculty" / "pages" / "SettingsPage.jsx").read_text(encoding="utf-8")
-    assert "const PREFIX_OPTIONS = [''," in settings_jsx
+    faculty_defaults = (root / "frontend" / "src" / "components" / "Faculty" / "facultyDefaults.js").read_text(encoding="utf-8")
+    assert "export const PREFIX_OPTIONS = [''," in faculty_defaults
+    assert "from '../facultyDefaults'" in settings_jsx
     assert "p || 'None'" in settings_jsx or "|| 'None'" in settings_jsx
     assert "MessagesPanel" in student_mcq
     api_js = (root / "frontend" / "src" / "services" / "api.js").read_text(encoding="utf-8")

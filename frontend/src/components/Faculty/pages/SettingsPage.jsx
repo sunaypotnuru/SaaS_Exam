@@ -15,35 +15,7 @@ import { playFacultyAnomalyBeep } from '../../../utils/facultyAudio';
 import ExamLogo from '../../Common/ExamLogo';
 import { useBranding } from '../../../hooks/useBranding';
 import SubjectsPage from './SubjectsPage';
-
-const PREFIX_OPTIONS = ['', 'Dr.', 'Prof.', 'Assoc. Prof.', 'Asst. Prof.', 'Mr.', 'Ms.', 'Mrs.'];
-
-const DEFAULT_DESIGNATIONS = [
-  'Professor',
-  'Associate Professor',
-  'Assistant Professor',
-  'Dean & Professor',
-  'Dean',
-  'Head of Department (HOD)',
-  'Lecturer',
-  'Visiting Faculty',
-  'Lab Instructor',
-  'Lab Assistant',
-  'Invigilator',
-];
-
-const DEFAULT_DEPARTMENTS = [
-  'Computer Science & Engineering',
-  'Information Technology',
-  'School of Design',
-  'Computer Science & AI',
-  'Data Science & Analytics',
-  'Cybersecurity & Networks',
-  'Software Engineering',
-  'Electronics & Communication Engineering',
-  'School of Business & Management',
-  'School of Liberal Arts & Sciences',
-];
+import { PREFIX_OPTIONS, DEFAULT_DESIGNATIONS, DEFAULT_DEPARTMENTS, DEFAULT_YEARS } from '../facultyDefaults';
 
 function getStoredDesignations() {
   try {
@@ -1557,7 +1529,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
   const load = useCallback(() => {
     facultyApi.academicYears()
       .then((r) => {
-        const list = r.years || ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+        const list = r.years || DEFAULT_YEARS;
         setYears(list);
         try { localStorage.setItem('uai_academic_years', JSON.stringify(list)); } catch {}
       })
@@ -1657,7 +1629,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
       confirmText: 'Reset Cohorts',
       confirmStyle: 'warning',
       storageKey: null,
-      onConfirm: () => saveYears(['1st Year', '2nd Year', '3rd Year', '4th Year']),
+      onConfirm: () => saveYears(DEFAULT_YEARS),
     });
   };
 

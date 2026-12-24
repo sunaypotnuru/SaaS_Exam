@@ -275,7 +275,7 @@ def package_draft_files(
 
     metadata["container_marker"] = str(uuid.uuid4())
     metadata = _strip_null(metadata)
-    metadata_json = json.dumps(metadata, indent=2).replace("\x00", "")
+    metadata_json = json.dumps(metadata, indent=2, sort_keys=True).replace("\x00", "")
     marker_uuid = metadata["container_marker"]
 
     body = _render_evidence_body(layer1_text, zip_b64, metadata, metadata_json)
@@ -360,7 +360,7 @@ def reconstruct_raw_container(submission: Dict[str, Any]) -> str:
     metadata.setdefault("assigned_set", submission.get("assigned_set", ""))
     metadata.setdefault("exam_lab_id", submission.get("exam_lab_id", ""))
     metadata.setdefault("total_files", submission.get("total_files", 0))
-    metadata_json = json.dumps(metadata, indent=2).replace("\x00", "")
+    metadata_json = json.dumps(metadata, indent=2, sort_keys=True).replace("\x00", "")
     body = _render_evidence_body(
         str(submission.get("layer1_preview") or ""),
         str(submission.get("layer2_zip_b64") or ""),

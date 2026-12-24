@@ -765,7 +765,7 @@ export default function StudentMCQView({
     headerBg: isDark ? '#111015' : '#ffffff',
     headerBorder: isDark ? '#26252e' : '#e2e8f0',
     text: isDark ? '#f3f4f6' : '#0f172a',
-    muted: isDark ? '#9496a1' : '#64748b',
+    muted: isDark ? '#9496a1' : '#475569',
     border: isDark ? '#26252e' : '#e2e8f0',
     cardBg: isDark ? '#111015' : '#ffffff',
     panel: isDark ? '#111015' : '#ffffff',
@@ -789,7 +789,7 @@ export default function StudentMCQView({
     inputText: isDark ? '#f3f4f6' : '#0f172a',
     timerBg: timerUrgent ? 'rgba(239, 68, 68, 0.2)' : (isDark ? '#16151b' : '#f1f5f9'),
     timerBorder: timerUrgent ? '#ef4444' : (isDark ? '#26252e' : '#cbd5e1'),
-    timerColor: timerUrgent ? '#dc2626' : (isDark ? '#60a5fa' : '#0369a1'),
+    timerColor: timerUrgent ? '#b91c1c' : (isDark ? '#60a5fa' : '#0369a1'),
     accent: isDark ? '#3b82f6' : '#0369a1',
   };
 
@@ -856,8 +856,8 @@ export default function StudentMCQView({
           padding: '6px 14px',
           borderRadius: 20,
           background: state.is_paused ? 'rgba(217, 119, 6, 0.14)' : mcqColors.timerBg,
-          border: `1px solid ${state.is_paused ? '#d97706' : mcqColors.timerBorder}`,
-          color: state.is_paused ? '#d97706' : mcqColors.timerColor,
+          border: `1px solid ${state.is_paused ? '#b45309' : mcqColors.timerBorder}`,
+          color: state.is_paused ? '#b45309' : mcqColors.timerColor,
           fontWeight: 700,
           fontSize: '1rem',
           letterSpacing: '0.04em',
@@ -925,7 +925,7 @@ export default function StudentMCQView({
                 borderRadius: 999,
                 fontSize: '.68rem',
                 fontWeight: 700,
-                background: unreadMsgs > 0 ? '#ef4444' : (isDark ? '#334155' : '#e2e8f0'),
+                background: unreadMsgs > 0 ? '#dc2626' : (isDark ? '#334155' : '#e2e8f0'),
                 color: unreadMsgs > 0 ? '#ffffff' : mcqColors.text,
               }}>
                 {unreadMsgs > 0 ? unreadMsgs : messages.length}
@@ -965,7 +965,7 @@ export default function StudentMCQView({
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              background: '#059669',
+              background: '#047857',
               color: '#ffffff',
               border: 'none',
               padding: '8px 16px',
@@ -1040,7 +1040,7 @@ export default function StudentMCQView({
                           borderRadius: 6,
                           border: isSecActive ? `2px solid ${mcqColors.accent}` : `1px solid ${mcqColors.border}`,
                           background: isSecActive ? (isDark ? 'rgba(59, 130, 246, 0.18)' : '#eff6ff') : (isDark ? '#16151b' : '#ffffff'),
-                          color: isSecActive ? (isDark ? '#60a5fa' : '#2563eb') : mcqColors.text,
+                          color: isSecActive ? (isDark ? '#60a5fa' : '#1e40af') : mcqColors.text,
                           fontWeight: isSecActive ? 700 : 500,
                           fontSize: '.82rem',
                           cursor: 'pointer',
@@ -1052,7 +1052,7 @@ export default function StudentMCQView({
                       >
                         <Layers size={13} />
                         <span>{sec.name}</span>
-                        <span style={{ fontSize: '.74rem', opacity: 0.85, background: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)', padding: '1px 6px', borderRadius: 4 }}>
+                        <span style={{ fontSize: '.74rem', background: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)', padding: '1px 6px', borderRadius: 4 }}>
                           {ansCount}/{sec.count} {sec.max_attempt ? `(Any ${sec.max_attempt})` : ''}
                         </span>
                       </button>
@@ -1077,12 +1077,12 @@ export default function StudentMCQView({
                     </span>
                   )}
                   {currentQ.choice_group && (
-                    <span style={{ fontSize: '.75rem', color: '#db2777', background: 'rgba(219, 39, 119, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+                    <span style={{ fontSize: '.75rem', color: isDark ? '#f472b6' : '#be185d', background: 'rgba(219, 39, 119, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
                       OR Group: {currentQ.choice_group}
                     </span>
                   )}
                   {currentQ.multiple_choice ? (
-                    <span style={{ fontSize: '.75rem', color: '#0284c7', background: 'rgba(2, 132, 199, 0.1)', border: '1px solid rgba(2, 132, 199, 0.3)', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
+                    <span style={{ fontSize: '.75rem', color: isDark ? '#7dd3fc' : '#0369a1', background: 'rgba(2, 132, 199, 0.1)', border: '1px solid rgba(2, 132, 199, 0.3)', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
                       ☑ Multiple Choice (Select all that apply)
                     </span>
                   ) : (
@@ -1131,12 +1131,12 @@ export default function StudentMCQView({
                     +{currentQ.points || 1} Mark{(currentQ.points || 1) > 1 ? 's' : ''}
                   </span>
                   {paper?.negative_marking && (
-                    <span style={{ fontSize: '.8rem', color: '#f87171', fontWeight: 600 }}>
+                    <span style={{ fontSize: '.8rem', color: isDark ? '#fca5a5' : '#b91c1c', fontWeight: 600 }}>
                       -{currentQ.negative_points || (Number(currentQ.points || 1) * Number(paper.negative_factor || 0.25))} Mark
                     </span>
                   )}
                   {currentResp.marked_review && (
-                    <span style={{ background: '#8b5cf6', color: '#fff', fontSize: '.72rem', padding: '2px 8px', borderRadius: 10, fontWeight: 600 }}>
+                    <span style={{ background: '#6d28d9', color: '#fff', fontSize: '.72rem', padding: '2px 8px', borderRadius: 10, fontWeight: 600 }}>
                       Marked for Review
                     </span>
                   )}
@@ -1262,7 +1262,7 @@ export default function StudentMCQView({
                       display: 'flex',
                       alignItems: 'center',
                       gap: 6,
-                      background: currentResp.marked_review ? '#8b5cf6' : (isDark ? '#232541' : '#f1f5f9'),
+                      background: currentResp.marked_review ? '#6d28d9' : (isDark ? '#232541' : '#f1f5f9'),
                       color: currentResp.marked_review ? '#ffffff' : (isDark ? '#e2e8f0' : '#334155'),
                       border: isDark ? 'none' : '1px solid #cbd5e1',
                       padding: '8px 14px',
@@ -1377,7 +1377,7 @@ export default function StudentMCQView({
                   cursor: 'pointer',
                   border: paletteFilter === k ? `1px solid ${mcqColors.accent}` : `1px solid ${mcqColors.border}`,
                   background: paletteFilter === k ? (isDark ? 'rgba(59, 130, 246, 0.25)' : '#eff6ff') : 'transparent',
-                  color: paletteFilter === k ? (isDark ? '#60a5fa' : '#2563eb') : mcqColors.muted,
+                  color: paletteFilter === k ? (isDark ? '#60a5fa' : '#1d4ed8') : mcqColors.muted,
                   whiteSpace: 'nowrap'
                 }}
               >
@@ -1448,13 +1448,13 @@ export default function StudentMCQView({
               let bg = isDark ? '#232541' : '#e2e8f0'; // default not visited
               let color = isDark ? '#cbd5e1' : '#475569';
               if (isMarked) {
-                bg = '#8b5cf6';
+                bg = '#6d28d9';
                 color = '#ffffff';
               } else if (isSelected) {
-                bg = '#10b981';
+                bg = '#047857';
                 color = '#ffffff';
               } else if (hasVisited) {
-                bg = '#ef4444';
+                bg = '#dc2626';
                 color = '#ffffff';
               }
 
@@ -1525,7 +1525,7 @@ export default function StudentMCQView({
               style={{
                 width: '100%',
                 padding: '10px 0',
-                background: '#059669',
+                background: '#047857',
                 color: '#fff',
                 border: 'none',
                 borderRadius: 6,
@@ -1573,7 +1573,7 @@ export default function StudentMCQView({
             color: mcqColors.text
           }}>
             <h3 style={{ margin: '0 0 10px', fontSize: '1.25rem', color: mcqColors.text, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Send size={20} color="#059669" /> Confirm Final Submission
+              <Send size={20} color="#047857" /> Confirm Final Submission
             </h3>
             <p style={{ fontSize: '.88rem', color: mcqColors.muted, margin: '0 0 16px', lineHeight: 1.5 }}>
               Are you sure you want to end your examination? Once submitted, your answers cannot be altered.
@@ -1594,8 +1594,8 @@ export default function StudentMCQView({
             }}>
               <div>Total Questions: <b>{totalCount}</b></div>
               <div>Answered: <b style={{ color: '#047857' }}>{answeredCount}</b></div>
-              <div>Unattempted: <b style={{ color: '#dc2626' }}>{totalCount - answeredCount}</b></div>
-              <div>Marked Review: <b style={{ color: '#8b5cf6' }}>{markedCount}</b></div>
+              <div>Unattempted: <b style={{ color: isDark ? '#fca5a5' : '#b91c1c' }}>{totalCount - answeredCount}</b></div>
+              <div>Marked Review: <b style={{ color: isDark ? '#c4b5fd' : '#6d28d9' }}>{markedCount}</b></div>
             </div>
 
             {/* Section Breakdown in Submit Modal */}
@@ -1622,7 +1622,7 @@ export default function StudentMCQView({
             )}
 
             {submitError && (
-              <div style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #ef4444', color: '#dc2626', padding: '8px 12px', borderRadius: 6, fontSize: '.85rem', marginBottom: 14 }}>
+              <div style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #dc2626', color: isDark ? '#fca5a5' : '#991b1b', padding: '8px 12px', borderRadius: 6, fontSize: '.85rem', marginBottom: 14 }}>
                 {submitError}
               </div>
             )}
@@ -1701,7 +1701,7 @@ export default function StudentMCQView({
                   style={{
                     padding: '8px 18px',
                     borderRadius: 6,
-                    background: '#059669',
+                    background: '#047857',
                     border: 'none',
                     color: '#ffffff',
                     fontWeight: 600,

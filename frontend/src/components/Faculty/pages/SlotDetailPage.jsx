@@ -200,7 +200,7 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
   const doDelete = async () => {
     deletingRef.current = true;
     setDeleting(true);
-    const r = await act(() => facultyApi.deleteSlot(slot.id), () => 'Slot deleted.', { skipReload: true });
+    const r = await act(() => facultyApi.deleteSlot(slot.id), (res) => (res?.archived ? 'Slot archived (records & billing retained).' : 'Slot deleted.'), { skipReload: true });
     if (r) {
       go('slots');
     } else {

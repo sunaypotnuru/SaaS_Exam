@@ -6452,8 +6452,7 @@ def clone_slot(slot_id: str, req: CloneReq, user=Depends(faculty_editor)):
 def delete_slot(slot_id: str, user=Depends(faculty_editor)):
     slot = service.require_slot(slot_id)
     _assert_slot_access(slot, user, require_owner=True, action_hint="delete_slot")
-    service.delete_slot(slot["id"], user)
-    return {"success": True}
+    return service.delete_slot(slot["id"], user)
 
 
 @app.get("/api/faculty/slots/{slot_id}/candidates")
@@ -8344,9 +8343,24 @@ async def create_export_job(slot_id: str, request: Request):
             )
         now_ex = time.time()
         for _ek in [k for k, v in _export_jobs.items() if (now_ex - float(v.get("created_ts") or 0)) > 1800 and v.get("status") != "BUILDING"]:
-            _export_jobs.pop(_ek, None)
+            _ev = _export_jobs.pop(_ek, None)
+            _ep = (_ev or {}).get("file_path")
+            if _ep and os.path.exists(_ep):
+                try:
+                    os.unlink(_ep)
+                except OSError:
+                    pass
+            _shared_state.job_delete("export", _ek)
         while len(_export_jobs) >= 100:
-            _export_jobs.pop(next(iter(_export_jobs)), None)
+            _evk = next(iter(_export_jobs))
+            _ev = _export_jobs.pop(_evk, None)
+            _ep = (_ev or {}).get("file_path")
+            if _ep and os.path.exists(_ep):
+                try:
+                    os.unlink(_ep)
+                except OSError:
+                    pass
+            _shared_state.job_delete("export", _evk)
         _export_jobs[job_id] = {
             "job_id": job_id,
             "tenant_id": eff_tid_exp,
@@ -8723,6 +8737,7 @@ def export_students_csv(year: Optional[str] = None, user=Depends(faculty_auth)):
         if s.get("is_active") is not False
     ]
     buf = io.StringIO()
+    buf.write("\ufeff")
     w = csv.writer(buf)
     w.writerow(["ID", "Roll Number", "Name", "Email ID", "Division"])
     for s in rows:
@@ -10203,7 +10218,7 @@ async def _startup():
     # Sweep orphaned temp export archives left behind by prior restarts
     exports_tmp_dir = DATA_DIR / "exports_tmp"
     if exports_tmp_dir.is_dir():
-        for old_tmp in exports_tmp_dir.glob("*.zip"):
+        for old_tmp in exports_tmp_dir.rglob("*.zip"):
             try:
                 old_tmp.unlink()
             except OSError:

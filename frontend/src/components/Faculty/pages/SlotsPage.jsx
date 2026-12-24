@@ -106,8 +106,8 @@ export default function SlotsPage({ go, user }) {
     if (!target?.id) return;
     setDeleteBusy(true);
     try {
-      await facultyApi.deleteSlot(target.id);
-      toast('Exam slot deleted successfully', 'success');
+      const res = await facultyApi.deleteSlot(target.id);
+      toast(res?.archived ? 'Exam slot archived (records & billing retained)' : 'Exam slot deleted successfully', 'success');
       setDeletingSlot(null);
       reload();
     } catch (err) {

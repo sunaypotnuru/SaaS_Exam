@@ -397,6 +397,7 @@ def generate_draft_invoice(
             for r in ledger_rows
         )
         base_paise = ledger_base
+        unit_paise = ledger_base // len(ledger_rows)
         if seller_sc and buyer_sc and seller_sc.upper() == buyer_sc.upper():
             cgst = ledger_gst // 2
             sgst = ledger_gst - cgst
@@ -415,6 +416,8 @@ def generate_draft_invoice(
         }
     else:
         split = compute_gst_split(base_paise, gst_bps, seller_sc, buyer_sc)
+    validated_ifsc = validate_ifsc(bank.get("ifsc") or "")
+    validated_due = _validate_iso_date(due_date, allow_empty=True, field="due_date")
     fy = (financial_year or current_financial_year()).strip()
     inv_no = next_invoice_number(fy)
     now = utcnow()
@@ -437,7 +440,7 @@ def generate_draft_invoice(
         "seller_bank_account_name": bank.get("account_name") or "",
         "seller_bank_name": bank.get("bank_name") or "",
         "seller_bank_account_no": bank.get("account_no") or "",
-        "seller_bank_ifsc": validate_ifsc(bank.get("ifsc") or ""),
+        "seller_bank_ifsc": validated_ifsc,
         "seller_bank_branch": bank.get("branch") or "",
         "seller_bank_upi": bank.get("upi") or "",
         "buyer_legal_name": str(tenant.get("legal_name") or tenant.get("display_name") or "").strip(),
@@ -451,7 +454,7 @@ def generate_draft_invoice(
         "amount_paid_paise": 0,
         "tds_deducted_paise": 0,
         "issued_at": None,
-        "due_date": _validate_iso_date(due_date, allow_empty=True, field="due_date"),
+        "due_date": validated_due,
         "paid_at": None,
         "payment_reference": "",
         "voided_at": None,
@@ -506,6 +509,9 @@ def record_invoice_payment(
         existing_payments = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
         if any(str(p.get("utr_reference") or "").upper() == utr for p in existing_payments):
             raise ConflictError(f"UTR/reference '{utr}' has already been recorded.")
+        global_dup = repo.select("invoice_payments", {"utr_reference": utr}, columns="id", limit=1)
+        if global_dup:
+            raise ConflictError(f"UTR/reference '{utr}' has already been recorded on another invoice.")
         total_due = int(inv.get("total_amount_paise") or 0)
         prev_paid = sum(int(p.get("amount_received_paise") or 0) for p in existing_payments)
         prev_tds = sum(int(p.get("tds_deducted_paise") or 0) for p in existing_payments)
@@ -597,6 +603,8 @@ def transition_invoice(
     elif tgt == "VOID":
         if not (void_reason or "").strip():
             raise ValueError("void_reason is required when voiding an invoice.")
+        if cur in ("PAID", "PARTIALLY_PAID") and not (credit_note_ref or "").strip():
+            raise ValueError("credit_note_ref is required when voiding a PAID or PARTIALLY_PAID invoice.")
         patch["voided_at"] = now
         patch["void_reason"] = void_reason.strip()[:500]
         if (credit_note_ref or "").strip():
