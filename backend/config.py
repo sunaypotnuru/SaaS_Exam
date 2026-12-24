@@ -328,6 +328,13 @@ TURNSTILE_SECRET_KEY = env_str("TURNSTILE_SECRET_KEY", "").strip()
 TURNSTILE_APPLY_TO_NATIVE = env_bool("TURNSTILE_APPLY_TO_NATIVE", False)
 TURNSTILE_FAIL_OPEN = env_bool("TURNSTILE_FAIL_OPEN", False)
 TURNSTILE_TIMEOUT_SECONDS = max(1.0, min(15.0, env_float("TURNSTILE_TIMEOUT_SECONDS", 5.0)))
+PUBLIC_SITE_ALLOW_INDEXING = env_bool("PUBLIC_SITE_ALLOW_INDEXING", False)
+SMTP_HOST = env_str("SMTP_HOST", "").strip()
+SMTP_PORT = env_int("SMTP_PORT", 587)
+SMTP_USER = env_str("SMTP_USER", "").strip()
+SMTP_PASSWORD = env_str("SMTP_PASSWORD", "")
+SMTP_FROM = env_str("SMTP_FROM", "").strip()
+SALES_INQUIRY_TO_EMAIL = env_str("SALES_INQUIRY_TO_EMAIL", "").strip()
 
 # ---- Observability -------------------------------------------------------------
 LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower() or "text"

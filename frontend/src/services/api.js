@@ -844,8 +844,24 @@ export const facultyApi = {
   },
 };
 
+export const publicSiteApi = {
+  getWebsite: () => f('GET', '/public/website'),
+  submitContact: (body) => f('POST', '/public/contact-sales', body),
+};
+
 export const platformApi = {
   config: () => f('GET', '/platform/config'),
+  getWebsite: () => f('GET', '/platform/website'),
+  updateWebsite: (body) => f('PUT', '/platform/website', body),
+  getWebsitePartners: () => f('GET', '/platform/website/partners'),
+  updateWebsitePartners: (partners) => f('PUT', '/platform/website/partners', { partners }),
+  listWebsiteAssets: () => f('GET', '/platform/website/assets'),
+  uploadWebsiteAsset: (body) => f('POST', '/platform/website/assets', body),
+  deleteWebsiteAsset: (id) => f('DELETE', `/platform/website/assets/${enc(id)}`),
+  listWebsiteInquiries: () => f('GET', '/platform/website/inquiries'),
+  updateWebsiteInquiry: (id, status) => f('PATCH', `/platform/website/inquiries/${enc(id)}`, { status }),
+  deleteWebsiteInquiry: (id) => f('DELETE', `/platform/website/inquiries/${enc(id)}`),
+  resetWebsiteDefaults: () => f('POST', '/platform/website/reset-defaults'),
   health: () => f('GET', '/platform/health'),
   metrics: () => f('GET', '/platform/metrics'),
   getPlatformBranding: () => f('GET', '/platform/branding'),

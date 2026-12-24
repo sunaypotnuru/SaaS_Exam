@@ -314,13 +314,34 @@ def _match_subdomain_for_bases(hostname: str, bases: List[str]) -> Optional[str]
     return None
 
 
+def is_private_or_lan_host(hostname: str) -> bool:
+    h = strip_port(hostname)
+    if not h:
+        return True
+    if h in ("localhost", "127.0.0.1", "[::1]", "::1", "testserver"):
+        return True
+    if h.endswith((".sslip.io", ".nip.io", ".local", ".test", ".example", ".internal")):
+        return True
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    import ipaddress
+
+    try:
+        ip = ipaddress.ip_address(h)
+        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+    except ValueError:
+        return False
+
+
+def _is_bare_public_ip_or_local(hostname: str) -> bool:
+    if hostname in ("localhost", "127.0.0.1", "[::1]", "::1"):
+        return True
+    if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", hostname):
+        return True
+    return False
+
+
 def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
-    """
-    Resolve an HTTP Host header into `(mode, tenant_row, error_message)`:
-      * `("platform", None, "")` for `admin.<base_domain>`
-      * `("tenant", tenant_dict, "")` for `<slug>.<base_domain>` / custom domain / fallback
-      * `("not_found", None, reason)` for unknown/reserved/malformed hosts
-    """
     hostname = strip_port(host_header)
     if not hostname:
         if not MULTI_TENANT_STRICT:
@@ -343,6 +364,11 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
             if sslip_base not in candidate_bases:
                 candidate_bases.append(sslip_base)
 
+    for base in candidate_bases:
+        b = base.strip().lower().strip(".")
+        if b and (hostname == b or hostname == f"www.{b}"):
+            return "public", None, ""
+
     sub = _match_subdomain_for_bases(hostname, candidate_bases)
     if sub is not None:
         if not sub:
@@ -356,7 +382,6 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
             return "not_found", None, f"No institution registered for subdomain '{sub}'."
         return "tenant", tenant, ""
 
-    # Exact custom domain lookup (for institutions using e.g. exams.mycollege.edu)
     if not _is_ip_or_local(hostname):
         custom = get_tenant_by_custom_domain(hostname)
         if custom:
@@ -364,7 +389,9 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
         if MULTI_TENANT_STRICT:
             return "not_found", None, f"Unknown host '{hostname}'."
 
-    # Localhost / IP / testserver fallback when MULTI_TENANT_STRICT=false
+    if MULTI_TENANT_STRICT and _is_bare_public_ip_or_local(hostname):
+        return "public", None, ""
+
     if not MULTI_TENANT_STRICT:
         tenant = get_tenant_by_slug(SINGLE_TENANT_FALLBACK_SLUG) or get_tenant_by_id(DEFAULT_TENANT_ID)
         if tenant:

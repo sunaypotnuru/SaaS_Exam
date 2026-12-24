@@ -43,8 +43,10 @@ scripts/*
 !scripts/ExamProctor_Restore_macOS.sh
 !scripts/capacity_selftest.py
 !scripts/reencrypt_slot_pins.py
+!scripts/seed_public_site.py
 release-assets/
 screenshots/
+portal-screenshots/
 markdown_files/
 .worktrees/
 MULTI_TENANT_AUDIT_REPORT.md

@@ -6,14 +6,20 @@ const StudentApp = lazyRetry(() => import('./components/Student/StudentApp'));
 const FacultyView = lazyRetry(() => import('./components/Faculty/FacultyView'));
 const UnlockPortal = lazyRetry(() => import('./components/Student/UnlockPortal'));
 const PlatformAdminApp = lazyRetry(() => import('./components/PlatformAdmin/PlatformAdminApp'));
+const PublicSiteApp = lazyRetry(() => import('./components/PublicSite/PublicSiteApp'));
 
-const isPlatformHost = () => {
-  if (typeof window === 'undefined') return false;
-  return (window.location.hostname || '').toLowerCase().startsWith('admin.');
+const getHostMode = () => {
+  if (typeof window === 'undefined') return 'tenant';
+  const meta = document.querySelector('meta[name="ep-host-mode"]')?.getAttribute('content');
+  if (meta === 'platform' || meta === 'public' || meta === 'tenant') return meta;
+  if ((window.location.hostname || '').toLowerCase().startsWith('admin.')) return 'platform';
+  return 'tenant';
 };
 
 const getRoute = () => {
-  if (isPlatformHost()) return 'platform';
+  const mode = getHostMode();
+  if (mode === 'platform') return 'platform';
+  if (mode === 'public') return 'public';
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
   if (path.startsWith('/unlock')) return 'unlock';
@@ -23,7 +29,6 @@ const getRoute = () => {
   return 'student';
 };
 
-/** Routing: admin.* -> Platform Founder Console; /faculty -> Faculty Command Center; /unlock -> Recovery; other -> Student kiosk. */
 export default function App() {
   const [route, setRoute] = useState(getRoute);
 
@@ -43,12 +48,14 @@ export default function App() {
         fallback={
           <div className="stu-center" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             <div className="spinner" style={{ width: 36, height: 36 }} />
-            <div style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: 600 }}>Loading examination portal...</div>
+            <div style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: 600 }}>Loading portal...</div>
           </div>
         }
       >
         {route === 'platform' ? (
           <PlatformAdminApp />
+        ) : route === 'public' ? (
+          <PublicSiteApp />
         ) : route === 'unlock' ? (
           <UnlockPortal />
         ) : route === 'faculty' ? (

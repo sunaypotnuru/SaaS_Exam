@@ -36,6 +36,7 @@ import {
   suggestShortName,
   suggestSlugFromName,
 } from './themePalettes';
+import { badgeFontSize, buildLoginPreviewStyle, formatShortBadge } from './platformUtils';
 
 const INSTITUTION_TYPES = [
   { value: '', label: 'Select institution type…' },
@@ -361,8 +362,8 @@ export default function AddCollegeWizard({
                 {brand.logo_url ? (
                   <img src={brand.logo_url} alt="" style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'contain', background: '#fff', border: '1px solid #e2e8f0', padding: 3 }} />
                 ) : (
-                  <div style={{ width: 44, height: 44, borderRadius: 10, background: brand.theme_colors.primary, color: '#fff', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    {(identity.short_name || createdTenant.slug).slice(0, 3)}
+                  <div style={{ width: 46, height: 46, borderRadius: 10, background: brand.theme_colors.primary, color: '#fff', fontWeight: 800, fontSize: badgeFontSize(formatShortBadge(identity.short_name, createdTenant.slug), 46), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {formatShortBadge(identity.short_name, createdTenant.slug)}
                   </div>
                 )}
                 <div>
@@ -797,33 +798,36 @@ export default function AddCollegeWizard({
 
               <div className="ep-wiz-preview-col">
                 <div className="f-section-title" style={{ marginTop: 0 }}>Live Login Preview</div>
-                <div className="ep-mini-login">
-                  <div
-                    className="ep-mini-login-left"
-                    style={{
-                      background:
-                        brand.login_bg_mode === 'image' && brand.login_bg_url
-                          ? `linear-gradient(135deg, rgba(15,23,42,.74), rgba(15,23,42,.48)), url("${String(brand.login_bg_url).replace(/["\\()]/g, '')}") center/cover no-repeat`
-                          : brand.login_bg_mode === 'color' && brand.login_bg_color
-                            ? `linear-gradient(145deg, ${brand.login_bg_color}, ${brand.login_bg_color}CC)`
-                            : `linear-gradient(145deg, ${brand.theme_colors.sidebar_bg}, ${brand.theme_colors.primary_dark}, ${brand.theme_colors.primary})`,
-                    }}
-                  >
+                <div
+                  className="ep-mini-login"
+                  style={{
+                    borderRadius: 12,
+                    overflow: 'hidden',
+                    border: '1px solid #cbd5e1',
+                    ...buildLoginPreviewStyle(
+                      brand.theme_colors,
+                      brand.login_bg_mode,
+                      brand.login_bg_url,
+                      brand.login_bg_color
+                    ),
+                  }}
+                >
+                  <div className="ep-mini-login-left" style={{ background: 'transparent' }}>
                     {brand.logo_url ? (
                       <img src={brand.logo_url} alt="" className="ep-mini-logo" />
                     ) : (
-                      <div className="ep-mini-logo-ph" style={{ background: brand.theme_colors.accent }}>
-                        {(identity.short_name || identity.slug || 'EX').slice(0, 3)}
+                      <div className="ep-mini-logo-ph" style={{ background: brand.theme_colors.accent, color: '#0f172a', fontSize: badgeFontSize(formatShortBadge(identity.short_name, identity.slug || 'EX'), 38), minWidth: 42, padding: '0 6px' }}>
+                        {formatShortBadge(identity.short_name, identity.slug || 'EX')}
                       </div>
                     )}
-                    <div className="ep-mini-name">{identity.display_name || 'Your College Name'}</div>
-                    <div className="ep-mini-title">{identity.portal_title || 'Online Examination System'}</div>
+                    <div className="ep-mini-name" style={{ textShadow: '0 1px 6px rgba(15,23,42,.35)' }}>{identity.display_name || 'Your College Name'}</div>
+                    <div className="ep-mini-title" style={{ textShadow: '0 1px 4px rgba(15,23,42,.3)' }}>{identity.portal_title || 'Online Examination System'}</div>
                   </div>
-                  <div className="ep-mini-login-right">
+                  <div className="ep-mini-login-right" style={{ background: '#ffffff', borderRadius: 10, margin: 12, padding: 12, boxShadow: '0 12px 26px -10px rgba(15,23,42,.18)' }}>
                     <div style={{ fontWeight: 800, fontSize: '.78rem', color: '#0f172a' }}>Sign in</div>
                     <div className="ep-mini-bar" />
                     <div className="ep-mini-bar" />
-                    <div className="ep-mini-btn" style={{ background: brand.theme_colors.primary }}>Sign in →</div>
+                    <div className="ep-mini-btn" style={{ background: `linear-gradient(135deg, ${brand.theme_colors.primary}, ${brand.theme_colors.primary_dark})` }}>Sign in →</div>
                   </div>
                 </div>
 

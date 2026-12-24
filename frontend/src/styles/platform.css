@@ -771,16 +771,19 @@
   flex-shrink: 0;
 }
 .ep-college-logo-ph {
-  width: 40px;
+  min-width: 40px;
   height: 40px;
+  padding: 0 5px;
   border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #fff;
   font-weight: 800;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
+  letter-spacing: -0.02em;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 .ep-status-pill {
   display: inline-flex;

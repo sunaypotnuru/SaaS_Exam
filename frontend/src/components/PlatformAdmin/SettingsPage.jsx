@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
+  Globe,
+  Inbox,
   KeyRound,
   Palette,
   Plus,
+  School,
   ShieldCheck,
   Trash2,
   Upload,
@@ -13,6 +16,9 @@ import { platformApi } from '../../services/api';
 import { useBranding } from '../../hooks/useBranding';
 import { readFileAsDataUrl } from './themePalettes';
 import { fmtTime, isBankConfigured } from './platformUtils';
+import PublicSiteCmsTab from './PublicSiteCmsTab';
+import ConnectedCollegesTab from './ConnectedCollegesTab';
+import SalesInquiriesTab from './SalesInquiriesTab';
 
 export default function SettingsPage({
   initialTab = 'branding',
@@ -138,7 +144,7 @@ export default function SettingsPage({
         </div>
       </div>
 
-      <div className="f-tabs" role="tablist" aria-label="Settings sections" style={{ marginBottom: 16 }}>
+      <div className="f-tabs" role="tablist" aria-label="Settings sections" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
         <button type="button" role="tab" aria-selected={tab === 'branding'} className={tab === 'branding' ? 'on' : ''} onClick={() => setTab('branding')}>
           <Palette size={15} /> Platform Branding
         </button>
@@ -147,6 +153,15 @@ export default function SettingsPage({
         </button>
         <button type="button" role="tab" aria-selected={tab === 'admins'} className={tab === 'admins' ? 'on' : ''} onClick={() => setTab('admins')}>
           <Users size={15} /> Admin Logins
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'website'} className={tab === 'website' ? 'on' : ''} onClick={() => setTab('website')}>
+          <Globe size={15} /> Public Website
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'partners'} className={tab === 'partners' ? 'on' : ''} onClick={() => setTab('partners')}>
+          <School size={15} /> Connected Colleges
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'inquiries'} className={tab === 'inquiries' ? 'on' : ''} onClick={() => setTab('inquiries')}>
+          <Inbox size={15} /> Sales Inquiries
         </button>
       </div>
 
@@ -437,6 +452,10 @@ export default function SettingsPage({
           </form>
         </section>
       )}
+
+      {tab === 'website' && <PublicSiteCmsTab flash={flash} />}
+      {tab === 'partners' && <ConnectedCollegesTab flash={flash} />}
+      {tab === 'inquiries' && <SalesInquiriesTab flash={flash} />}
     </>
   );
 }

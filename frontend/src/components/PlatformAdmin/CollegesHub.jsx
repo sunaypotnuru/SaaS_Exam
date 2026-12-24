@@ -37,6 +37,9 @@ import {
   DB_HEAVY_MODULES,
   STATUS_OPTS,
   STATUS_STYLE,
+  badgeFontSize,
+  buildLoginPreviewStyle,
+  formatShortBadge,
   tenantHeading,
 } from './platformUtils';
 
@@ -241,8 +244,8 @@ export default function CollegesHub({
               {activeTenant.logo_url ? (
                 <img src={activeTenant.logo_url} alt="" className="ep-college-logo" style={{ width: 42, height: 42 }} />
               ) : (
-                <div className="ep-college-logo-ph" style={{ width: 42, height: 42, background: c.primary }}>
-                  {(activeTenant.short_name || activeTenant.slug).slice(0, 3)}
+                <div className="ep-college-logo-ph" style={{ width: 42, height: 42, background: c.primary, fontSize: badgeFontSize(formatShortBadge(activeTenant.short_name, activeTenant.slug), 42) }}>
+                  {formatShortBadge(activeTenant.short_name, activeTenant.slug)}
                 </div>
               )}
               <div>
@@ -506,29 +509,56 @@ export default function CollegesHub({
 
             <section className="f-card">
               <div className="f-card-head"><h3>Live College Portal Preview</h3></div>
-              <div className="ep-mini-login" style={{ minHeight: 210 }}>
-                <div
-                  className="ep-mini-login-left"
-                  style={{
-                    background: brand.login_bg_mode === 'image' && sanitizeCssUrl(brand.login_bg_url)
-                      ? `linear-gradient(135deg, rgba(15,23,42,.74), rgba(15,23,42,.5)), url("${sanitizeCssUrl(brand.login_bg_url)}") center/cover no-repeat`
-                      : brand.login_bg_mode === 'color' && brand.login_bg_color
-                        ? `linear-gradient(145deg, ${brand.login_bg_color}, ${brand.login_bg_color}CC)`
-                        : `linear-gradient(145deg, ${brand.theme_colors?.sidebar_bg || '#0B1530'}, ${brand.theme_colors?.primary_dark || '#1D4ED8'}, ${brand.theme_colors?.primary || '#2563EB'})`,
-                  }}
-                >
+              <div
+                className="ep-mini-login"
+                style={{
+                  minHeight: 224,
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  border: '1px solid #cbd5e1',
+                  ...buildLoginPreviewStyle(
+                    brand.theme_colors,
+                    brand.login_bg_mode,
+                    brand.login_bg_url,
+                    brand.login_bg_color,
+                    sanitizeCssUrl
+                  ),
+                }}
+              >
+                <div className="ep-mini-login-left" style={{ background: 'transparent' }}>
                   {brand.logo_url ? <img src={brand.logo_url} alt="" className="ep-mini-logo" /> : (
-                    <div className="ep-mini-logo-ph" style={{ background: brand.theme_colors?.accent || '#38BDF8' }}>{(brand.short_name || activeTenant.slug).slice(0, 3)}</div>
+                    <div
+                      className="ep-mini-logo-ph"
+                      style={{
+                        background: brand.theme_colors?.accent || '#38BDF8',
+                        color: '#0f172a',
+                        fontSize: badgeFontSize(formatShortBadge(brand.short_name, activeTenant.slug), 38),
+                        minWidth: 42,
+                        padding: '0 6px',
+                      }}
+                    >
+                      {formatShortBadge(brand.short_name, activeTenant.slug)}
+                    </div>
                   )}
-                  <div className="ep-mini-name">{brand.display_name || heading}</div>
-                  <div className="ep-mini-title">{brand.portal_title}</div>
+                  <div className="ep-mini-name" style={{ textShadow: '0 1px 6px rgba(15,23,42,.35)' }}>{brand.display_name || heading}</div>
+                  <div className="ep-mini-title" style={{ textShadow: '0 1px 4px rgba(15,23,42,.3)' }}>{brand.portal_title}</div>
                 </div>
-                <div className="ep-mini-login-right">
+                <div className="ep-mini-login-right" style={{ background: '#ffffff', borderRadius: 10, margin: 14, padding: 14, boxShadow: '0 12px 26px -10px rgba(15,23,42,.18)' }}>
                   <div style={{ fontWeight: 800, fontSize: '.82rem', color: '#0f172a' }}>Sign in</div>
+                  <div style={{ fontSize: '.62rem', color: brand.theme_colors?.primary_dark || '#1e40af', fontWeight: 700, textTransform: 'uppercase', marginTop: 4 }}>Email</div>
                   <div className="ep-mini-bar" />
+                  <div style={{ fontSize: '.62rem', color: brand.theme_colors?.primary_dark || '#1e40af', fontWeight: 700, textTransform: 'uppercase', marginTop: 2 }}>Password</div>
                   <div className="ep-mini-bar" />
-                  <div className="ep-mini-btn" style={{ background: brand.theme_colors?.primary || '#2563EB' }}>Sign in →</div>
+                  <div className="ep-mini-btn" style={{ background: `linear-gradient(135deg, ${brand.theme_colors?.primary || '#2563EB'}, ${brand.theme_colors?.primary_dark || '#1D4ED8'})` }}>Sign in →</div>
                 </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                {[['Sidebar', brand.theme_colors?.sidebar_bg], ['Primary', brand.theme_colors?.primary], ['Primary Dark', brand.theme_colors?.primary_dark], ['Accent', brand.theme_colors?.accent]].map(([lbl, hex]) => (
+                  <span key={lbl} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '.72rem', padding: '3px 8px', borderRadius: 6, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#334155' }}>
+                    <i style={{ width: 11, height: 11, borderRadius: 3, background: hex || '#2563EB', border: '1px solid rgba(15,23,42,.15)', display: 'inline-block' }} />
+                    {lbl}: <code style={{ fontSize: '.7rem' }}>{hex || '—'}</code>
+                  </span>
+                ))}
               </div>
               <p className="f-sub" style={{ marginTop: 10 }}>
                 Applies live to <code>{buildTenantUrl(activeTenant.slug) || `${activeTenant.slug}.${getBaseDomain()}`}</code>.
@@ -945,7 +975,7 @@ export default function CollegesHub({
                       <td style={{ paddingTop: 14, paddingBottom: 14 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           {t.logo_url ? <img src={t.logo_url} alt="" className="ep-college-logo" style={{ width: 34, height: 34 }} /> : (
-                            <div className="ep-college-logo-ph" style={{ width: 34, height: 34, background: c.primary, fontSize: '.7rem' }}>{(t.short_name || t.slug).slice(0, 3)}</div>
+                            <div className="ep-college-logo-ph" style={{ width: 34, height: 34, background: c.primary, fontSize: badgeFontSize(formatShortBadge(t.short_name, t.slug), 34) }}>{formatShortBadge(t.short_name, t.slug)}</div>
                           )}
                           <div>
                             <div style={{ fontWeight: 700, color: '#0f172a' }}>{heading}</div>

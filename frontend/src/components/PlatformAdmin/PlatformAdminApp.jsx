@@ -36,7 +36,7 @@ import HealthDiagnosticsPage from './HealthDiagnosticsPage';
 import AuditLogPage from './AuditLogPage';
 import SettingsPage from './SettingsPage';
 import { buildTenantUrl, getBaseDomain, getTenantColors } from './themePalettes';
-import { STATUS_OPTS, STATUS_STYLE, tenantHeading } from './platformUtils';
+import { STATUS_OPTS, STATUS_STYLE, badgeFontSize, formatShortBadge, tenantHeading } from './platformUtils';
 import '../../styles/faculty.css';
 import '../../styles/platform.css';
 
@@ -603,7 +603,7 @@ export default function PlatformAdminApp() {
                                   <td style={{ paddingTop: 14, paddingBottom: 14 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                       {t.logo_url ? <img src={t.logo_url} alt="" className="ep-college-logo" style={{ width: 34, height: 34 }} /> : (
-                                        <div className="ep-college-logo-ph" style={{ width: 34, height: 34, background: c.primary, fontSize: '.68rem' }}>{(t.short_name || t.slug).slice(0, 3)}</div>
+                                        <div className="ep-college-logo-ph" style={{ width: 34, height: 34, background: c.primary, fontSize: badgeFontSize(formatShortBadge(t.short_name, t.slug), 34) }}>{formatShortBadge(t.short_name, t.slug)}</div>
                                       )}
                                       <div>
                                         <b style={{ color: '#0f172a' }}>{heading}</b>

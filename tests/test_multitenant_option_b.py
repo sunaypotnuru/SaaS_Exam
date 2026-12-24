@@ -121,7 +121,10 @@ def test_host_resolution_and_strict_mode(monkeypatch):
     assert mode_def == "tenant" and t_def["slug"] == "default"
 
     mode_res, _, _ = tc.resolve_host("www.10.0.11.155.sslip.io")
-    assert mode_res == "not_found"
+    assert mode_res == "public"
+
+    mode_bare, _, _ = tc.resolve_host("10.0.11.155.sslip.io")
+    assert mode_bare == "public"
 
     mode_nested, _, _ = tc.resolve_host("a.b.10.0.11.155.sslip.io")
     assert mode_nested == "not_found"
@@ -130,7 +133,7 @@ def test_host_resolution_and_strict_mode(monkeypatch):
     mode_unknown, _, _ = tc.resolve_host("evil.example.com")
     assert mode_unknown == "not_found"
     mode_local_strict, _, _ = tc.resolve_host("localhost")
-    assert mode_local_strict == "not_found"
+    assert mode_local_strict == "public"
 
 
 def test_namespace_helpers_do_not_collide():

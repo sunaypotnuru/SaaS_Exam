@@ -108,3 +108,44 @@ export function auditActionLabel(action, actorRole) {
 export function isBankConfigured(bank) {
   return Boolean(bank && bank.account_no && bank.ifsc);
 }
+
+export function formatShortBadge(shortName, slug, maxLen = 6) {
+  const raw = String(shortName || slug || 'EXAM').trim().toUpperCase();
+  return raw ? raw.slice(0, maxLen) : 'EXAM';
+}
+
+export function badgeFontSize(text, boxSize = 40) {
+  const len = String(text || '').length;
+  if (len <= 2) return `${Math.round(boxSize * 0.36)}px`;
+  if (len <= 3) return `${Math.round(boxSize * 0.3)}px`;
+  if (len <= 4) return `${Math.round(boxSize * 0.25)}px`;
+  return `${Math.round(boxSize * 0.2)}px`;
+}
+
+export function buildLoginPreviewStyle(themeColors = {}, mode = 'default', bgUrl = '', bgColor = '', sanitizeUrl) {
+  const primary = themeColors?.primary || '#2563EB';
+  const primaryDark = themeColors?.primary_dark || '#1E3A8A';
+  const accent = themeColors?.accent || '#38BDF8';
+  const sidebarBg = themeColors?.sidebar_bg || '#172554';
+  const effMode = String(mode || 'default').toLowerCase();
+  if (effMode === 'image' && bgUrl) {
+    const safe = sanitizeUrl ? sanitizeUrl(bgUrl) : String(bgUrl).replace(/["\\()]/g, '');
+    if (safe) {
+      return {
+        background: `linear-gradient(100deg, rgba(15,23,42,0.82) 0%, rgba(15,23,42,0.58) 54%, rgba(248,250,252,0.92) 72%, #ffffff 100%), url("${safe}") center/cover no-repeat`,
+      };
+    }
+  }
+  if (effMode === 'color' && bgColor) {
+    return {
+      background: `linear-gradient(96deg, ${bgColor} 0%, ${bgColor} 42%, color-mix(in srgb, ${bgColor} 40%, #ffffff) 56%, #f8fafc 72%, #ffffff 100%)`,
+    };
+  }
+  return {
+    background: [
+      `radial-gradient(240px 210px at 14% 20%, color-mix(in srgb, ${accent} 30%, transparent) 0%, transparent 72%)`,
+      `radial-gradient(260px 220px at 54% 50%, color-mix(in srgb, ${primary} 38%, transparent) 0%, color-mix(in srgb, ${accent} 18%, transparent) 48%, transparent 78%)`,
+      `linear-gradient(96deg, ${sidebarBg} 0%, ${primaryDark} 24%, ${primary} 42%, color-mix(in srgb, ${primary} 48%, #ffffff) 54%, color-mix(in srgb, ${primary} 12%, #f8fafc) 63%, #f8fafc 74%, #ffffff 100%)`,
+    ].join(', '),
+  };
+}

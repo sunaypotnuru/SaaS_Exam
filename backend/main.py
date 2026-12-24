@@ -244,7 +244,11 @@ app = FastAPI(
     redoc_url="/redoc" if ENABLE_API_DOCS else None,
     openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
+from public_site import admin_router as public_site_admin_router
+from public_site import public_router as public_site_router
 app.include_router(platform_router)
+app.include_router(public_site_router)
+app.include_router(public_site_admin_router)
 
 
 class _SelectiveGZipMiddleware:
@@ -389,20 +393,32 @@ async def request_timing_middleware(request: Request, call_next):
             status_code=404 if MULTI_TENANT_STRICT else 400,
         )
 
+    res_is_public = mode == "public"
+    if res_is_public and not is_health_path and not is_crawler_static:
+        _pub_api_ok = (
+            path in ("/api/public/website", "/api/public/contact-sales")
+            or path.startswith("/api/public/site-assets/")
+            or path.startswith("/api/kiosk/")
+        )
+        if (path.startswith("/api/") and not _pub_api_ok) or path.startswith("/ws/"):
+            _REQ_IP_CTX.reset(_ip_tok)
+            _REQ_MAC_CTX.reset(_mac_tok)
+            _REQ_ID_CTX.reset(_rid_tok)
+            return JSONResponse({"detail": "Not found on public host."}, status_code=404)
+
     res_is_platform = mode == "platform"
     res_tid = str(tenant_row.get("id") or "") if tenant_row else ""
     res_slug = str(tenant_row.get("slug") or "") if tenant_row else ""
     res_status = str(tenant_row.get("status") or "ACTIVE").upper() if tenant_row else "ACTIVE"
 
-    # Audited Read-Only Support View header (ONLY accepted on platform plane; verified AFTER auth in _resolve_faculty)
     hdr_support_tid = (request.headers.get("x-support-tenant-id") or "").strip()
     active_support_tid = ""
     if res_is_platform and hdr_support_tid and path.startswith("/api/faculty/"):
         active_support_tid = hdr_support_tid
 
-    # Enforce SUSPENDED tenant status on non-exempt routes
     if (
         not res_is_platform
+        and not res_is_public
         and res_status == "SUSPENDED"
         and not is_health_path
         and path != "/api/public/branding"
@@ -416,6 +432,7 @@ async def request_timing_middleware(request: Request, call_next):
             status_code=403,
         )
 
+    request.state.is_public_site = res_is_public
     request.state.is_platform = res_is_platform
     request.state.tenant_id = res_tid
     request.state.tenant_slug = res_slug
@@ -660,7 +677,17 @@ async def security_headers(request: Request, call_next):
         else "DENY"
     )
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    from config import PUBLIC_SITE_ALLOW_INDEXING
+    from tenant_context import is_private_or_lan_host
+
+    _allow_index = (
+        bool(getattr(request.state, "is_public_site", False))
+        and PUBLIC_SITE_ALLOW_INDEXING
+        and not is_private_or_lan_host(host)
+    )
+    response.headers["X-Robots-Tag"] = "index, follow" if _allow_index else "noindex, nofollow, noarchive"
+    if getattr(request.state, "is_public_site", False):
+        response.headers["X-ExamProctor-Host-Mode"] = "public"
     response.headers["Permissions-Policy"] = (
         "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
     )
@@ -5141,7 +5168,7 @@ _active_student_ws: Dict[Tuple[str, str], List[Tuple[WebSocket, Any]]] = {}
 
 def _ws_bind_tenant(websocket: WebSocket, support_tid: str = "") -> Tuple[bool, Optional[Tuple[Any, Any, Any, Any]], str]:
     mode, tenant_row, err = resolve_host(websocket.headers.get("host", ""))
-    if mode == "not_found":
+    if mode in ("not_found", "public"):
         return False, None, err or "Unknown tenant host."
     is_plat = mode == "platform"
     tid = str(tenant_row.get("id") or "") if tenant_row else ""
@@ -10299,9 +10326,7 @@ if _vendor_dir.exists():
 @app.head("/", include_in_schema=False)
 @app.get("/{full_path:path}", include_in_schema=False)
 @app.head("/{full_path:path}", include_in_schema=False)
-def spa(full_path: str = ""):
-    # Guard against intercepting undefined API or WebSocket endpoints with the React SPA fallback.
-    # Checks both exact ("api", "ws") and path-prefixed ("api/", "ws/") prefixes.
+def spa(full_path: str = "", request: Request = None):
     if (
         full_path in ("api", "ws", "docs", "redoc", "openapi.json")
         or full_path.startswith(("api/", "ws/", "docs/", "redoc/"))
@@ -10326,8 +10351,44 @@ def spa(full_path: str = ""):
         pass
     index = REACT_DIST_DIR / "index.html"
     if index.exists():
-        return FileResponse(
-            str(index),
+        html_text = index.read_text(encoding="utf-8")
+        req_state = getattr(request, "state", None)
+        if getattr(req_state, "is_platform", False):
+            host_mode = "platform"
+        elif getattr(req_state, "is_public_site", False):
+            host_mode = "public"
+        else:
+            host_mode = "tenant"
+        html_text = html_text.replace(
+            '<meta name="ep-host-mode" content="auto" />',
+            f'<meta name="ep-host-mode" content="{host_mode}" />',
+        )
+        if host_mode == "public":
+            from config import PUBLIC_SITE_ALLOW_INDEXING
+            from tenant_context import is_private_or_lan_host
+
+            _host_hdr = request.headers.get("host", "") if request is not None else ""
+            if PUBLIC_SITE_ALLOW_INDEXING and not is_private_or_lan_host(_host_hdr):
+                html_text = html_text.replace(
+                    '<meta name="robots" content="noindex, nofollow, noarchive" />',
+                    '<meta name="robots" content="index, follow" />',
+                )
+            html_text = html_text.replace(
+                "<title>Online Examination System</title>",
+                "<title>ExamProctor — Multi-College Examination Platform</title>",
+            )
+            html_text = html_text.replace(
+                'content="Secure online proctored examination portal for authorized students, faculty, and administrators."',
+                'content="Run fair, stress-free coding lab and theory exams at campus scale with isolated college portals and automatic draft recovery."',
+            )
+            html_text = html_text.replace(
+                'property="og:title" content="Online Examination System"',
+                'property="og:title" content="ExamProctor — Multi-College Examination Platform"',
+            )
+        from fastapi.responses import HTMLResponse
+
+        return HTMLResponse(
+            content=html_text,
             headers={
                 "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
                 "Pragma": "no-cache",
@@ -10431,6 +10492,7 @@ _LARGE_UPLOAD_HINTS = (
     "/student/submit",
     "/student/run",
     "/student/tests/run",
+    "/api/platform/website/assets",
 )
 
 FLOOD_SHIELD_ENABLED = os.environ.get("FLOOD_SHIELD_ENABLED", "1").lower() not in ("0", "false", "no")
