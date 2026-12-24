@@ -113,6 +113,8 @@ def test_host_resolution_and_strict_mode(monkeypatch):
     from exam_service import service
 
     service.seed()
+    monkeypatch.setattr(tc, "ALLOWED_BASE_DOMAINS", ["10.0.11.155.sslip.io"])
+    monkeypatch.setattr(tc, "MULTI_TENANT_STRICT", False)
 
     mode, tenant, _ = tc.resolve_host(PLATFORM_HOST)
     assert mode == "platform" and tenant is None
