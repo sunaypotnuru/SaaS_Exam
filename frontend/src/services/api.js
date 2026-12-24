@@ -477,6 +477,10 @@ export const studentApi = {
   portalProfile: () => pApi('GET', '/student/portal/profile'),
   portalUpdateProfile: (profile_pic_b64) => pApi('POST', '/student/portal/profile', { profile_pic_b64 }),
   portalChangePassword: (current_password, new_password) => pApi('POST', '/student/portal/change-password', { current_password, new_password }),
+  portalDownloadMyData: async (fallbackName = 'my-dpdp-data.json') => {
+    const { blob, disposition } = await _fetchBlob('portal', '/student/portal/my-data', { fallbackError: 'Personal data export failed' });
+    return _triggerBlobDownload(blob, disposition, fallbackName);
+  },
   issueLaunchTicket: () => s('POST', '/student/launch-ticket', {}),
   installerUrl: (os = 'windows', arch = '', format = '') => {
     const effArch = _resolveInstallerArch(os, arch);
@@ -722,6 +726,8 @@ export const facultyApi = {
   },
   deleteStudent: (roll) => f('DELETE', `/faculty/students/${enc(roll)}`),
   studentPassword: (roll, password) => f('POST', `/faculty/students/${enc(roll)}/password`, { password }),
+  dpdpExportStudent: (roll, fallbackName) => facultyApi.downloadFile(`/faculty/students/${enc(roll)}/dpdp-export`, fallbackName || `dpdp_${roll}.json`),
+  dpdpAnonymizeStudent: (roll, reason = '') => f('POST', `/faculty/students/${enc(roll)}/dpdp-anonymize`, { reason }),
   users: () => f('GET', '/faculty/users'),
   addUser: (body) => f('POST', '/faculty/users', body),
   updateUser: (email, body) => f('PUT', `/faculty/users/${enc(email)}`, body),

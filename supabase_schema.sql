@@ -72,8 +72,8 @@ CREATE TABLE IF NOT EXISTS public.tenants (
     pan                         TEXT NOT NULL DEFAULT '',
     tan                         TEXT NOT NULL DEFAULT '',
     mou_reference               TEXT NOT NULL DEFAULT '',
-    contract_start_date         TEXT NOT NULL DEFAULT '',
-    contract_end_date           TEXT NOT NULL DEFAULT '',
+    contract_start_date         TEXT NOT NULL DEFAULT '' CONSTRAINT tenants_contract_start_date_fmt_check CHECK (contract_start_date = '' OR contract_start_date ~ '^\d{4}-\d{2}-\d{2}$'),
+    contract_end_date           TEXT NOT NULL DEFAULT '' CONSTRAINT tenants_contract_end_date_fmt_check CHECK (contract_end_date = '' OR contract_end_date ~ '^\d{4}-\d{2}-\d{2}$'),
     auto_expire_to_read_only    BOOLEAN NOT NULL DEFAULT FALSE,
     onboarding_status           TEXT NOT NULL DEFAULT 'LIVE' CHECK (onboarding_status IN ('PENDING_REVIEW', 'APPROVED', 'LIVE', 'SUSPENDED', 'CHURNED')),
     approved_by                 TEXT NOT NULL DEFAULT '',
@@ -102,7 +102,6 @@ CREATE TABLE IF NOT EXISTS public.tenant_settings (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (tenant_id, key)
 );
-CREATE INDEX IF NOT EXISTS idx_tenant_settings_tenant ON public.tenant_settings(tenant_id);
 
 -- -----------------------------------------------------------------------------
 -- Faculty & platform staff accounts (surrogate PK for multi-college emails)
@@ -149,7 +148,6 @@ CREATE TABLE IF NOT EXISTS public.academic_subjects (
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_subject_tenant_code UNIQUE (tenant_id, subject_code)
 );
-CREATE INDEX IF NOT EXISTS idx_academic_subjects_tenant ON public.academic_subjects(tenant_id);
 
 CREATE TABLE IF NOT EXISTS public.academic_students (
     id                  TEXT PRIMARY KEY,
@@ -178,7 +176,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_student_tenant_email
     ON public.academic_students(tenant_id, LOWER(email)) WHERE email <> '';
 CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_year ON public.academic_students(tenant_id, year);
 CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_email ON public.academic_students(tenant_id, email);
-CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_roll ON public.academic_students(tenant_id, roll_number);
 CREATE INDEX IF NOT EXISTS idx_academic_students_tenant_active ON public.academic_students(tenant_id, is_active);
 
 -- -----------------------------------------------------------------------------
@@ -243,8 +240,6 @@ CREATE TABLE IF NOT EXISTS public.exam_slots (
     CONSTRAINT uq_exam_slots_tenant_lab UNIQUE (tenant_id, exam_lab_id)
 );
 CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_status ON public.exam_slots(tenant_id, status);
-CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_lab_id ON public.exam_slots(tenant_id, exam_lab_id);
-CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_faculty ON public.exam_slots(tenant_id, faculty_email);
 CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_faculty_status ON public.exam_slots(tenant_id, faculty_email, status);
 CREATE INDEX IF NOT EXISTS idx_exam_slots_tenant_archived ON public.exam_slots(tenant_id, is_archived);
 
@@ -312,7 +307,6 @@ CREATE TABLE IF NOT EXISTS public.candidates (
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_candidate_slot_roll UNIQUE (slot_id, roll_number)
 );
-CREATE INDEX IF NOT EXISTS idx_candidates_tenant_slot ON public.candidates(tenant_id, slot_id);
 CREATE INDEX IF NOT EXISTS idx_candidates_tenant_roll ON public.candidates(tenant_id, roll_number);
 CREATE INDEX IF NOT EXISTS idx_candidates_tenant_status ON public.candidates(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_candidates_tenant_slot_roll ON public.candidates(tenant_id, slot_id, roll_number);
@@ -334,7 +328,6 @@ CREATE TABLE IF NOT EXISTS public.semester_billing_ledger (
     gst_rate_bps         INTEGER NOT NULL DEFAULT 1800 CHECK (gst_rate_bps >= 0 AND gst_rate_bps <= 10000),
     CONSTRAINT uq_billing_tenant_sem_student UNIQUE (tenant_id, semester_code, student_id)
 );
-CREATE INDEX IF NOT EXISTS idx_billing_tenant_sem ON public.semester_billing_ledger(tenant_id, semester_code);
 CREATE INDEX IF NOT EXISTS idx_billing_billable_at ON public.semester_billing_ledger(billable_at DESC);
 
 -- -----------------------------------------------------------------------------
@@ -354,7 +347,6 @@ CREATE TABLE IF NOT EXISTS public.code_drafts (
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_code_drafts_tenant_owner ON public.code_drafts(tenant_id, slot_id, roll_number);
-CREATE INDEX IF NOT EXISTS idx_code_drafts_slot_roll_file ON public.code_drafts(slot_id, roll_number, file_path);
 
 CREATE TABLE IF NOT EXISTS public.code_snapshots (
     id            TEXT PRIMARY KEY,
@@ -369,6 +361,7 @@ CREATE TABLE IF NOT EXISTS public.code_snapshots (
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_code_snapshots_tenant_owner ON public.code_snapshots(tenant_id, slot_id, roll_number, created_at);
+CREATE INDEX IF NOT EXISTS idx_code_snapshots_slot ON public.code_snapshots(slot_id);
 
 -- -----------------------------------------------------------------------------
 -- Security telemetry (append-only evidence)
@@ -426,7 +419,6 @@ CREATE TABLE IF NOT EXISTS public.final_submissions (
     CONSTRAINT fk_submission_candidate FOREIGN KEY (slot_id, roll_number)
         REFERENCES public.candidates(slot_id, roll_number) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_submissions_tenant_slot ON public.final_submissions(tenant_id, slot_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_tenant_slot_roll ON public.final_submissions(tenant_id, slot_id, roll_number);
 CREATE INDEX IF NOT EXISTS idx_submissions_submitted_at ON public.final_submissions(submitted_at);
 
@@ -443,6 +435,7 @@ CREATE TABLE IF NOT EXISTS public.broadcast_messages (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_broadcast_tenant_slot ON public.broadcast_messages(tenant_id, slot_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_broadcast_messages_slot ON public.broadcast_messages(slot_id);
 
 -- -----------------------------------------------------------------------------
 -- Audit log (nullable tenant_id for platform actions + Support View tracking)
@@ -634,7 +627,7 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
     amount_paid_paise       INTEGER NOT NULL DEFAULT 0 CHECK (amount_paid_paise >= 0),
     tds_deducted_paise      INTEGER NOT NULL DEFAULT 0 CHECK (tds_deducted_paise >= 0),
     issued_at               TIMESTAMPTZ,
-    due_date                TEXT NOT NULL DEFAULT '',
+    due_date                TEXT NOT NULL DEFAULT '' CONSTRAINT tenant_invoices_due_date_fmt_check CHECK (due_date = '' OR due_date ~ '^\d{4}-\d{2}-\d{2}$'),
     paid_at                 TIMESTAMPTZ,
     payment_reference       TEXT NOT NULL DEFAULT '',
     voided_at               TIMESTAMPTZ,
@@ -649,8 +642,6 @@ CREATE TABLE IF NOT EXISTS public.tenant_invoices (
         CHECK (cgst_paise + sgst_paise + igst_paise = gst_amount_paise)
 );
 
-CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created
-    ON public.tenant_invoices (tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_sem
     ON public.tenant_invoices (tenant_id, semester_code);
 CREATE INDEX IF NOT EXISTS idx_tenant_invoices_status
@@ -665,7 +656,7 @@ CREATE TABLE IF NOT EXISTS public.invoice_payments (
     invoice_id              TEXT NOT NULL REFERENCES public.tenant_invoices(id) ON DELETE RESTRICT,
     utr_reference           TEXT NOT NULL UNIQUE,
     payment_mode            TEXT NOT NULL CHECK (payment_mode IN ('NEFT', 'RTGS', 'IMPS', 'CHEQUE', 'OTHER')),
-    payment_date            TEXT NOT NULL,
+    payment_date            TEXT NOT NULL CONSTRAINT invoice_payments_payment_date_fmt_check CHECK (payment_date ~ '^\d{4}-\d{2}-\d{2}$'),
     amount_received_paise   INTEGER NOT NULL CHECK (amount_received_paise > 0),
     tds_deducted_paise      INTEGER NOT NULL DEFAULT 0 CHECK (tds_deducted_paise >= 0),
     tds_section_note        TEXT NOT NULL DEFAULT '',

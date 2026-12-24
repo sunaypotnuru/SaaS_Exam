@@ -278,8 +278,8 @@ button:disabled, button[disabled], button.banned {
 }
 .f-btn.sm { padding: 5px 10px; font-size: .77rem; border-radius: 6px; }
 .f-btn-primary { background: var(--ep-primary, var(--primary)); border-color: var(--ep-primary, var(--primary)); color: #fff; } .f-btn-primary:hover:not(:disabled) { background: var(--ep-primary-dark, var(--primary-600)); border-color: var(--ep-primary-dark, var(--primary-600)); }
-.f-btn-success { background: #059669; border-color: #059669; color: #fff; } .f-btn-success:hover:not(:disabled) { background: #047857; }
-.f-btn-warning { background: #d97706; border-color: #d97706; color: #fff; } .f-btn-warning:hover:not(:disabled) { background: #b45309; border-color: #b45309; }
+.f-btn-success { background: #047857; border-color: #047857; color: #fff; } .f-btn-success:hover:not(:disabled) { background: #065f46; }
+.f-btn-warning { background: #b45309; border-color: #b45309; color: #fff; } .f-btn-warning:hover:not(:disabled) { background: #92400e; border-color: #92400e; }
 .f-btn-danger { background: #dc2626; border-color: #dc2626; color: #fff; } .f-btn-danger:hover:not(:disabled) { background: #b91c1c; }
 .f-btn-ghost { background: #f8fafc; border-color: var(--l-border); color: #334155; } .f-btn-ghost:hover:not(:disabled) { background: #e2e8f0; color: #0f172a; }
 .f-btn-ghost-danger { color: #b91c1c; border-color: #fecaca; } .f-btn-ghost-danger:hover:not(:disabled) { background: #fef2f2 !important; }
@@ -330,7 +330,7 @@ button:disabled, button[disabled], button.banned {
 .f-segment { display: inline-flex; background: #e9eef6; border-radius: 9px; padding: 3px; gap: 2px; flex-wrap: wrap; }
 .f-segment button { border: none; background: transparent; padding: 6px 12px; border-radius: 7px; font-size: .8rem; font-weight: 650; color: #475569; }
 .f-segment button.on { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(15,23,42,.12); }
-.f-segment i { font-style: normal; margin-left: 4px; color: #94a3b8; font-size: .72rem; }
+.f-segment i { font-style: normal; margin-left: 4px; color: #475569; font-size: .72rem; }
 .f-search { display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid #d5dce6; border-radius: 8px; padding: 0 10px; color: #94a3b8; }
 .f-search input { border: none; outline: none; padding: 7px 0; font-size: .82rem; width: 220px; background: transparent; color: var(--l-text); }
 
@@ -376,7 +376,7 @@ button:disabled, button[disabled], button.banned {
 .f-slot-facts { display: flex; flex-wrap: wrap; gap: 10px; font-size: .74rem; color: #64748b; } .f-slot-facts span { display: inline-flex; align-items: center; gap: 4px; }
 .f-slot-progress { height: 5px; background: #eef2f7; border-radius: 999px; overflow: hidden; margin-top: 4px; } .f-slot-progress i { display: block; height: 100%; background: linear-gradient(90deg, #22c55e, #16a34a); }
 .f-slot-foot { display: flex; flex-wrap: wrap; gap: 12px; font-size: .74rem; color: #475569; } .f-slot-foot span { display: inline-flex; align-items: center; gap: 4px; }
-.f-slot-date { font-size: .7rem; color: #94a3b8; }
+.f-slot-date { font-size: .7rem; color: #475569; }
 
 /* ---------- slot detail ---------- */
 .f-slot-header { display: flex; justify-content: space-between; gap: 20px; background: #fff; border: 1px solid var(--l-border); border-radius: 14px; padding: 18px 20px; margin: 10px 0 14px; flex-wrap: wrap; }
@@ -420,7 +420,7 @@ button:disabled, button[disabled], button.banned {
 .f-code-view { display: flex; height: clamp(460px, 74vh, 760px); border: 1px solid var(--l-border); border-radius: 10px; overflow: hidden; }
 .f-code-files { width: 240px; flex-shrink: 0; background: #f8fafc; border-right: 1px solid var(--l-border); overflow-y: auto; display: flex; flex-direction: column; }
 .f-code-files > button:not(.f-link) { text-align: left; background: transparent; border: none; border-bottom: 1px solid #eef2f7; padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; font-size: .8rem; color: #334155; }
-.f-code-files > button.on { background: #e0ecff; color: #1e3a8a; } .f-code-files small { color: #94a3b8; font-size: .68rem; }
+.f-code-files > button.on { background: #e0ecff; color: #1e3a8a; } .f-code-files small { color: #475569; font-size: .68rem; }
 .f-code-editor { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--d-panel, #ffffff); }
 .f-timeline { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #f1f5f9; border-bottom: 1px solid var(--l-border); font-size: .78rem; color: #334155; } .f-timeline input[type=range] { flex: 1; }
 .f-test-edit { border: 1px solid var(--l-border); border-radius: 10px; padding: 12px 12px 2px; margin-bottom: 10px; background: #fcfdff; } .f-test-edit.pass { border-color: #86efac; } .f-test-edit.fail { border-color: #fdba74; }
@@ -455,12 +455,12 @@ button:disabled, button[disabled], button.banned {
 /* ---------- webcam grid & proctoring enhancements ---------- */
 .f-cand-thumb { position: relative; width: 100%; height: 130px; background: #0f172a; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; margin-bottom: 2px; }
 .f-cand-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.thumb-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: .75rem; color: #475569; }
+.thumb-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: .75rem; color: #cbd5e1; }
 .f-risk-badge { position: absolute; top: 6px; right: 6px; font-size: .65rem; font-weight: 800; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; letter-spacing: .4px; box-shadow: 0 2px 4px rgba(0,0,0,.4); }
 .risk-critical { background: #dc2626; color: #fff; border: 1px solid #ef4444; }
-.risk-high { background: #ea580c; color: #fff; border: 1px solid #f97316; }
-.risk-medium { background: #d97706; color: #fff; border: 1px solid #f59e0b; }
-.risk-normal { background: #059669; color: #fff; border: 1px solid #10b981; }
+.risk-high { background: #c2410c; color: #fff; border: 1px solid #ea580c; }
+.risk-medium { background: #b45309; color: #fff; border: 1px solid #d97706; }
+.risk-normal { background: #047857; color: #fff; border: 1px solid #059669; }
 .risk-done { background: #475569; color: #e2e8f0; }
 
 .focus-pill { font-size: .68rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px; }

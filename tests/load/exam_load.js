@@ -14,6 +14,22 @@ const errRate = new Rate('exam_error_rate');
 const loginTrend = new Trend('exam_login_ms');
 const saveTrend = new Trend('exam_save_ms');
 const stateTrend = new Trend('exam_state_ms');
+import { Counter } from 'k6/metrics';
+const st401 = new Counter('http_status_401');
+const st403 = new Counter('http_status_403');
+const st409 = new Counter('http_status_409');
+const st429 = new Counter('http_status_429');
+const st5xx = new Counter('http_status_5xx');
+const stOther = new Counter('http_status_other');
+function trackErr(res) {
+  const s = res.status;
+  if (s === 401) st401.add(1);
+  else if (s === 403) st403.add(1);
+  else if (s === 409) st409.add(1);
+  else if (s === 429) st429.add(1);
+  else if (s >= 500) st5xx.add(1);
+  else stOther.add(1);
+}
 
 export const options = {
   scenarios: {
@@ -63,6 +79,7 @@ export default function () {
   const loginOk = check(loginRes, { 'login 200': (r) => r.status === 200 });
   errRate.add(!loginOk);
   if (!loginOk) {
+    trackErr(loginRes);
     sleep(1);
     return;
   }
@@ -72,19 +89,25 @@ export default function () {
     token = JSON.parse(loginRes.body).token || '';
   } catch (_) {
     errRate.add(true);
+    stOther.add(1);
     return;
   }
 
-  http.post(
+  const startRes = http.post(
     `${BASE_URL}/api/student/start`,
     JSON.stringify({ vm_hint: '' }),
     { headers: hdrs(token) }
   );
+  if (startRes.status !== 200) {
+    errRate.add(true);
+    trackErr(startRes);
+    return;
+  }
 
   for (let i = 0; i < 3; i++) {
     const stRes = http.get(`${BASE_URL}/api/student/state`, { headers: hdrs(token) });
     stateTrend.add(stRes.timings.duration);
-    errRate.add(stRes.status !== 200);
+    if (stRes.status !== 200) { errRate.add(true); trackErr(stRes); } else { errRate.add(false); }
 
     const saveRes = http.put(
       `${BASE_URL}/api/student/files`,
@@ -95,7 +118,7 @@ export default function () {
       { headers: hdrs(token) }
     );
     saveTrend.add(saveRes.timings.duration);
-    errRate.add(saveRes.status !== 200);
+    if (saveRes.status !== 200) { errRate.add(true); trackErr(saveRes); } else { errRate.add(false); }
 
     if (i === 1) {
       http.post(

@@ -296,9 +296,10 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
             <FileSpreadsheet size={14} /> Attendance CSV
           </button>
           <select
+            aria-label="Filter candidates by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', background: '#ffffff', color: 'var(--l-text, #0f172a)', border: '1px solid var(--l-border, #d5dce6)' }}
+            style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', background: '#ffffff', color: '#0f172a', border: '1px solid var(--l-border, #d5dce6)' }}
           >
             <option value="ALL">All Statuses</option>
             <option value="PRESENT">Present only</option>
@@ -345,7 +346,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
                       </div>
                     </div>
                     {isOwner && c.status === 'REGISTERED' && !locked ? (
-                      <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
+                      <select aria-label={`Assign set for ${c.roll_number}`} value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
                         {codes.map((s) => <option key={s} value={s}>{s.split('_')[1]}</option>)}
                       </select>
                     ) : <CandidateStatus c={c} />}
@@ -397,7 +398,7 @@ export default function CandidatesTab({ slot, editor, owner, user }) {
                   <td className="mono" style={{ fontSize: '.82rem', color: c.last_ip ? 'inherit' : 'var(--l-muted)' }}>{c.last_ip || '—'}</td>
                   <td>
                     {isOwner && c.status === 'REGISTERED' && !locked ? (
-                      <select value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
+                      <select aria-label={`Assign set for ${c.roll_number}`} value={c.assigned_set} onChange={(e) => reassign(c, e.target.value)}>
                         {codes.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
                       </select>
                     ) : <SetBadge set={c.assigned_set} />}

@@ -403,7 +403,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
   }, [slot.id, roll]);
 
   useEffect(() => {
-    if (tab !== 'proctor') return undefined;
+    if (tab !== 'identity') return undefined;
     const t = setInterval(() => {
       setSnapErrors((prev) => ({ ...prev, [`latest-${roll}-${snapTime}`]: false }));
       setSnapTime(Date.now());
@@ -566,13 +566,13 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
               const totalAnom = Number(c.total_violations ?? telemetry.filter(isAnomalyEvent).length ?? 0);
               const activePts = Number(c.violation_points ?? 0);
               return (
-                <span style={{ color: totalAnom > 0 ? '#ea580c' : '#64748b', fontWeight: 600 }}>
+                <span style={{ color: totalAnom > 0 ? '#c2410c' : '#475569', fontWeight: 600 }}>
                   <AlertTriangle size={12} /> {totalAnom} {totalAnom === 1 ? 'anomaly' : 'anomalies'}
                   {activePts > 0 ? ` (${activePts} active strike pts)` : totalAnom > 0 ? ' (0 active pts - unlocked)' : ' (0 pts)'}
                 </span>
               );
             })()}
-            <span style={{ color: presence.agent_online ? '#059669' : '#dc2626', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <span style={{ color: presence.agent_online ? '#047857' : '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
               {presence.agent_online ? <ShieldCheck size={13} /> : <ShieldOff size={13} />}
               {presence.agent_online ? 'Agent Heartbeat OK' : 'Agent Offline'}
             </span>
@@ -745,7 +745,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
             {isOwner && slot?.exam_type !== 'MCQ' && (
               <button
                 className="f-btn sm f-btn-primary"
-                style={{ background: '#0284c7', color: '#fff', borderColor: '#0369a1' }}
+                style={{ background: '#0369a1', color: '#fff', borderColor: '#0369a1' }}
                 disabled={runningCode || busy}
                 onClick={() => {
                   setTab('code');
@@ -806,7 +806,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
 
             <div className="f-editor-run-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#0284c7' }}>{file || 'No file selected'}</span>
+                <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#0369a1' }}>{file || 'No file selected'}</span>
                 <span style={{ fontSize: '.72rem', background: 'var(--d-panel, #e2e8f0)', color: 'var(--d-text, #334155)', padding: '1px 6px', borderRadius: 4 }}>
                   {lang(file)}
                 </span>
@@ -828,8 +828,8 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                     padding: '3px 9px',
                     fontSize: '.75rem',
                     background: (showStdinBox || (hasInteractiveInput && !customStdin.trim())) ? 'rgba(2, 132, 199, 0.15)' : 'transparent',
-                    borderColor: (hasInteractiveInput && !customStdin.trim()) ? '#0284c7' : undefined,
-                    color: (hasInteractiveInput && !customStdin.trim()) ? '#0284c7' : undefined,
+                    borderColor: (hasInteractiveInput && !customStdin.trim()) ? '#0369a1' : undefined,
+                    color: (hasInteractiveInput && !customStdin.trim()) ? '#0369a1' : undefined,
                     fontWeight: hasInteractiveInput ? 600 : 'normal',
                   }}
                   onClick={() => setShowStdinBox(!showStdinBox)}
@@ -839,7 +839,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                   {customStdin.trim() ? (
                     <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block', marginLeft: 4 }} title="Stdin provided" />
                   ) : hasInteractiveInput ? (
-                    <span style={{ fontSize: '.68rem', background: '#0284c7', color: '#fff', borderRadius: 10, padding: '0 5px', marginLeft: 4 }}>Input</span>
+                    <span style={{ fontSize: '.68rem', background: '#0369a1', color: '#fff', borderRadius: 10, padding: '0 5px', marginLeft: 4 }}>Input</span>
                   ) : null}
                 </button>
                 {execResult && (
@@ -890,7 +890,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                     <button
                       type="button"
                       className="f-btn sm f-btn-primary"
-                      style={{ padding: '3px 12px', fontSize: '.78rem', background: '#0284c7', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      style={{ padding: '3px 12px', fontSize: '.78rem', background: '#0369a1', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
                       disabled={runningCode}
                       onClick={() => handleCompileRun()}
                       title="Run / Compile candidate code"
@@ -910,7 +910,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                   {customStdin && (
                     <button
                       type="button"
-                      style={{ background: 'none', border: 'none', color: '#0284c7', cursor: 'pointer', fontSize: '.74rem', padding: 0 }}
+                      style={{ background: 'none', border: 'none', color: '#0369a1', cursor: 'pointer', fontSize: '.74rem', padding: 0 }}
                       onClick={() => setCustomStdin('')}
                     >
                       Clear input
@@ -941,7 +941,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                     <button
                       type="button"
                       className="f-btn sm f-btn-primary"
-                      style={{ padding: '3px 10px', fontSize: '.74rem', background: '#0284c7', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      style={{ padding: '3px 10px', fontSize: '.74rem', background: '#0369a1', borderColor: '#0369a1', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                       disabled={runningCode}
                       onClick={() => handleCompileRun()}
                     >
@@ -1048,7 +1048,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                       <button
                         type="button"
                         className="f-btn sm"
-                        style={{ padding: '2px 8px', fontSize: '.72rem', background: '#0284c7', color: '#fff', border: 'none', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                        style={{ padding: '2px 8px', fontSize: '.72rem', background: '#0369a1', color: '#fff', border: 'none', whiteSpace: 'nowrap', cursor: 'pointer' }}
                         onClick={() => setShowStdinBox(true)}
                       >
                         Enter Input
@@ -1100,8 +1100,8 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
             )}
             {isOwner && (
               <div className="f-grading-bar" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '7px 12px', background: 'var(--d-panel-2, #f1f5f9)', borderTop: '1px solid var(--d-border, #e2e8f0)', color: 'var(--d-text, #0f172a)', fontSize: '.8rem', flexShrink: 0 }}>
-                <Award size={15} color="#0284c7" />
-                <span>Auto: <b style={{ color: '#0284c7' }}>{info?.submission?.score ?? (evalRes?.score ?? '—')}</b> / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}</span>
+                <Award size={15} color="#0369a1" />
+                <span>Auto: <b style={{ color: '#0369a1' }}>{info?.submission?.score ?? (evalRes?.score ?? '—')}</b> / {info?.submission?.max_score ?? (evalRes?.max_score ?? '—')}</span>
                 <span style={{ color: '#64748b' }}>|</span>
                 <span style={{ fontWeight: 600 }}>Marks:</span>
                 <input
@@ -1215,7 +1215,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
               <div style={{ border: '1px solid var(--d-border, #e2e8f0)', borderRadius: 8, padding: '14px 16px', background: 'var(--d-panel-2, #f8fafc)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
                 <div style={{ minWidth: 0, flex: '1 1 260px' }}>
                   <div style={{ fontWeight: 600, fontSize: '.9rem', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--d-text, #0f172a)' }}>
-                    <Play size={16} color="#0284c7" /> Run & Verify Code Execution
+                    <Play size={16} color="#0369a1" /> Run & Verify Code Execution
                   </div>
                   <div style={{ fontSize: '.8rem', color: '#64748b', marginTop: 3, overflowWrap: 'anywhere' }}>
                     Execute candidate's {info?.submission ? 'submitted sealed code' : 'current draft code'} ({file || files[0]?.file_path || 'main'}) in the isolated sandbox before finalizing viva marks.
@@ -1224,7 +1224,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                 <button
                   type="button"
                   className="f-btn f-btn-primary"
-                  style={{ background: '#0284c7', borderColor: '#0369a1' }}
+                  style={{ background: '#0369a1', borderColor: '#0369a1' }}
                   disabled={runningCode}
                   onClick={() => {
                     setTab('code');
@@ -1457,7 +1457,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
           <div><span>Active Strike Points</span><b>{c.violation_points} / {slot.max_violations}{c.violation_points === 0 && ((c.total_violations || 0) > 0 || telemetry.filter(isAnomalyEvent).length > 0) ? ' (unlocked by invigilator)' : ''}</b></div>
           <div>
             <span>Malpractice Risk</span>
-            <b style={{ color: (c.risk_score >= 80 ? '#ef4444' : c.risk_score >= 55 ? '#f97316' : c.risk_score >= 25 ? '#eab308' : '#22c55e') }}>
+            <b style={{ color: (c.risk_score >= 80 ? '#b91c1c' : c.risk_score >= 55 ? '#c2410c' : c.risk_score >= 25 ? '#a16207' : '#15803d') }}>
               {c.risk_score ?? 0} / 100 ({c.risk_level ?? 'LOW'})
             </b>
           </div>

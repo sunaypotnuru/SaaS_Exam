@@ -270,7 +270,7 @@ def platform_health(user=Depends(_platform_guard)):
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
-        "migration_version": "005",
+        "migration_version": "008",
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,
@@ -1197,7 +1197,7 @@ def mark_paid_platform_invoice(
 ):
     from invoice_service import transition_invoice
     try:
-        inv = transition_invoice(invoice_id, "PAID", payment_reference=req.payment_reference)
+        inv = transition_invoice(invoice_id, "PAID", payment_reference=req.payment_reference, actor_email=user["email"])
     except LookupError as exc:
         raise HTTPException(404, str(exc))
     except ConflictError as exc:

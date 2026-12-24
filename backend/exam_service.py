@@ -4456,18 +4456,15 @@ class ExamService:
         }
 
     # ------------------------------------------------------------------ student auth
-    def student_login(
+    def prepare_student_login(
         self,
         lab_id: str,
         entry_password: str,
         roll: str,
-        password: str,
         ip: str,
         user_agent: str,
-        fingerprint: str,
-        vm_hint: str = "",
         headers: Any = None,
-    ) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+    ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], str]:
         clean_roll = (roll or "").strip().upper()
         from security import is_mobile_user_agent, is_allowed_chrome_browser
 
@@ -4536,9 +4533,21 @@ class ExamService:
             )
         if slot["status"] == "COMPLETED":
             raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
+        cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
+        return slot, cand, clean_roll
 
-        with self.lock_for(slot["id"], clean_roll):
-            slot = self.require_slot(slot["id"])
+    def finalize_student_login(
+        self,
+        slot_id: str,
+        clean_roll: str,
+        ip: str,
+        user_agent: str,
+        fingerprint: str,
+        vm_hint: str = "",
+        new_pw_hash: Optional[str] = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+        with self.lock_for(slot_id, clean_roll):
+            slot = self.require_slot(slot_id)
             if slot["status"] == "DRAFT":
                 raise ServiceError(
                     403,
@@ -4547,31 +4556,60 @@ class ExamService:
             if slot["status"] == "COMPLETED":
                 raise ServiceError(403, f"'{slot['exam_title']}' has concluded.")
             cand = self.get_candidate(slot["id"], clean_roll, fresh=True)
-            if not cand or not verify_password(password or "", cand["password_hash"]):
-                self.audit(
-                    clean_roll,
-                    "STUDENT",
-                    "LOGIN_FAILED",
-                    slot["id"],
-                    clean_roll,
-                    {"reason": "credentials"},
-                    ip,
-                )
+            if not cand:
                 raise ServiceError(
                     401, "Invalid Exam Lab ID, entry password, roll number or password."
                 )
-            if needs_rehash(cand.get("password_hash")):
+            if new_pw_hash:
                 try:
                     repo.update(
                         "candidates",
-                        {"password_hash": hash_password(password or "", validate_strength=False), "updated_at": utcnow()},
+                        {"password_hash": new_pw_hash, "updated_at": utcnow()},
                         {"id": cand["id"], "tenant_id": slot.get("tenant_id") or current_tenant_id()},
                     )
+                    cand = {**cand, "password_hash": new_pw_hash}
                 except Exception:
                     pass
             return self._complete_student_login(
                 slot, cand, clean_roll, ip, user_agent, fingerprint, vm_hint
             )
+
+    def student_login(
+        self,
+        lab_id: str,
+        entry_password: str,
+        roll: str,
+        password: str,
+        ip: str,
+        user_agent: str,
+        fingerprint: str,
+        vm_hint: str = "",
+        headers: Any = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+        slot, cand, clean_roll = self.prepare_student_login(
+            lab_id, entry_password, roll, ip, user_agent, headers=headers
+        )
+        if not cand or not verify_password(password or "", cand["password_hash"]):
+            self.audit(
+                clean_roll,
+                "STUDENT",
+                "LOGIN_FAILED",
+                slot["id"],
+                clean_roll,
+                {"reason": "credentials"},
+                ip,
+            )
+            raise ServiceError(
+                401, "Invalid Exam Lab ID, entry password, roll number or password."
+            )
+        new_hash = (
+            hash_password(password or "", validate_strength=False)
+            if needs_rehash(cand.get("password_hash"))
+            else None
+        )
+        return self.finalize_student_login(
+            slot["id"], clean_roll, ip, user_agent, fingerprint, vm_hint, new_pw_hash=new_hash
+        )
 
     def _complete_student_login(
         self,

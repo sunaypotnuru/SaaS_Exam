@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet, Eye, EyeOff, Copy, Check, Camera } from 'lucide-react';
+import { UserPlus, Upload, Download, Trash2, KeyRound, Search, ClipboardList, Edit2, FileSpreadsheet, Eye, EyeOff, Copy, Check, Camera, UserX } from 'lucide-react';
 import { Empty, Modal, Field, FacultyConfirmModal } from '../common';
 import { executeWithConfirm } from '../confirmHelper';
 import { useAsync, useToast, useThrottled, getStoredAcademicYears, getStoredDepartments, copyToClipboard } from '../facultyUtils';
@@ -45,6 +45,10 @@ export default function StudentsPage({ user }) {
   const [newPw, setNewPw] = useState('');
   const [showNewPw, setShowNewPw] = useState(true);
   const [oneTimeCreds, setOneTimeCreds] = useState(null);
+  const [dpdpTarget, setDpdpTarget] = useState(null);
+  const [dpdpRollConfirm, setDpdpRollConfirm] = useState('');
+  const [dpdpReason, setDpdpReason] = useState('');
+  const [dpdpBusy, setDpdpBusy] = useState(false);
   const editor = user?.role !== 'INVIGILATOR';
   const rows = (data?.students || []).filter((s) => !q || `${s.roll_number} ${s.full_name} ${s.section} ${s.email}`.toLowerCase().includes(q.toLowerCase()));
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -439,7 +443,44 @@ export default function StudentsPage({ user }) {
                         <button className="f-icon-btn" title="Edit student" onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
                         <button className="f-icon-btn" title="Reset password" onClick={() => resetPw(s)}><KeyRound size={14} /></button>
                         {user?.role === 'ADMIN' && (
-                          <button className="f-icon-btn danger" title="Remove" onClick={() => del(s)}><Trash2 size={14} /></button>
+                          <>
+                            <button
+                              type="button"
+                              className="f-icon-btn"
+                              title="Export DPDP Data (JSON)"
+                              aria-label={`Export DPDP data for ${s.roll_number}`}
+                              disabled={dpdpBusy}
+                              onClick={async () => {
+                                setDpdpBusy(true);
+                                try {
+                                  await facultyApi.dpdpExportStudent(s.roll_number, `dpdp_${s.roll_number}.json`);
+                                  toast(`Exported DPDP data for ${s.roll_number}.`);
+                                } catch (ex) {
+                                  toast(ex.message || 'DPDP export failed', 'error');
+                                } finally {
+                                  setDpdpBusy(false);
+                                }
+                              }}
+                            >
+                              <Download size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="f-icon-btn danger"
+                              title="Anonymize (DPDP)"
+                              aria-label={`Anonymize ${s.roll_number} under DPDP`}
+                              disabled={dpdpBusy || !!s.is_anonymized}
+                              onClick={() => {
+                                setDpdpTarget(s);
+                                setDpdpRollConfirm('');
+                                setDpdpReason('');
+                                setDialog('dpdp-anonymize');
+                              }}
+                            >
+                              <UserX size={14} />
+                            </button>
+                            <button type="button" className="f-icon-btn danger" title="Remove" aria-label={`Remove ${s.roll_number}`} onClick={() => del(s)}><Trash2 size={14} /></button>
+                          </>
                         )}
                       </>
                     )}</td>
@@ -455,13 +496,13 @@ export default function StudentsPage({ user }) {
               Showing {pageStart + 1}–{Math.min(pageStart + pageSize, rows.length)} of {rows.length}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#64748b' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#475569' }}>
                 Per page
                 <select
                   aria-label="Rows per page"
                   value={pageSize}
                   onChange={(e) => { setPageSize(Number(e.target.value) || 50); setPage(1); }}
-                  style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                  style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a' }}
                 >
                   <option value={50}>50</option>
                   <option value={100}>100</option>
@@ -760,6 +801,58 @@ export default function StudentsPage({ user }) {
               </tbody>
             </table>
           </div>
+        </Modal>
+      )}
+
+      {dialog === 'dpdp-anonymize' && dpdpTarget && isAdminDir && (
+        <Modal
+          title="Anonymize Student Data (DPDP)"
+          subtitle={`Permanently scrub PII, profile photos, and webcam snapshots for ${dpdpTarget.roll_number}. Immutable billing ledgers and audit logs remain preserved.`}
+          closeDisabled={dpdpBusy}
+          onClose={() => { if (!dpdpBusy) { setDialog(null); setDpdpTarget(null); } }}
+          width={520}
+          footer={
+            <>
+              <button type="button" className="f-btn f-btn-ghost" disabled={dpdpBusy} onClick={() => { setDialog(null); setDpdpTarget(null); }}>Cancel</button>
+              <button
+                type="button"
+                className="f-btn f-btn-danger"
+                disabled={dpdpBusy || dpdpRollConfirm.trim().toUpperCase() !== String(dpdpTarget.roll_number || '').toUpperCase()}
+                onClick={async () => {
+                  setDpdpBusy(true);
+                  try {
+                    await facultyApi.dpdpAnonymizeStudent(dpdpTarget.roll_number, dpdpReason.trim());
+                    toast(`Anonymized ${dpdpTarget.roll_number} under DPDP and archived from active directory.`);
+                    setDialog(null);
+                    setDpdpTarget(null);
+                    reload();
+                  } catch (ex) {
+                    toast(ex.message || 'DPDP anonymization failed', 'error');
+                  } finally {
+                    setDpdpBusy(false);
+                  }
+                }}
+              >
+                {dpdpBusy ? 'Anonymizing…' : 'Confirm Anonymize'}
+              </button>
+            </>
+          }
+        >
+          <Field label={`Type ${dpdpTarget.roll_number} to confirm`}>
+            <input
+              value={dpdpRollConfirm}
+              onChange={(e) => setDpdpRollConfirm(e.target.value)}
+              placeholder={dpdpTarget.roll_number}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Reason / Request Reference (optional)">
+            <input
+              value={dpdpReason}
+              onChange={(e) => setDpdpReason(e.target.value)}
+              placeholder="e.g. Verified student erasure request"
+            />
+          </Field>
         </Modal>
       )}
 

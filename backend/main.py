@@ -138,12 +138,14 @@ from security import (
     TokenBucketShield,
     agent_key,
     hash_password,
+    hash_password_async,
     is_allowed_chrome_browser,
     is_mobile_user_agent,
     is_native_examproctor_runtime,
     needs_rehash,
     sign_token,
     verify_password,
+    verify_password_async,
     verify_token,
 )
 from snapshot_manager import snapshot_manager
@@ -1760,7 +1762,7 @@ def _student_payload(slot, cand) -> Dict[str, Any]:
 
 
 @app.post("/api/student/login")
-def student_login(req: StudentLogin, request: Request):
+async def student_login(req: StudentLogin, request: Request):
     ua = request.headers.get("user-agent", "")
     if is_mobile_user_agent(ua, request.headers):
         raise HTTPException(
@@ -1776,8 +1778,6 @@ def student_login(req: StudentLogin, request: Request):
     req_tid = current_tenant_id()
     lockout_key = f"{req_tid}|{req.exam_lab_id.strip().upper()}|{roll}" if req.exam_lab_id else f"{req_tid}|{roll}"
 
-    # Multi-level rate limiting (HIGH-002 fix)
-    # Level 1: Check account lockout (highest priority, scoped per lab ID to block cross-slot DoS)
     if account_lockout.is_locked(lockout_key):
         remaining = account_lockout.get_remaining_lockout_seconds(lockout_key)
         minutes = remaining // 60
@@ -1789,57 +1789,79 @@ def student_login(req: StudentLogin, request: Request):
             f"and {seconds} second{'s' if seconds != 1 else ''}.",
         )
 
-    # Level 2: Check per-IP rate limit (prevents roll number cycling attacks)
     if not ip_limiter.hit(f"stu_login|{ip}"):
         raise HTTPException(
             429, "Too many login attempts from your IP address. Please wait 5 minutes."
         )
 
-    # Level 3: Check per-slot rate limit (prevents distributed attacks, tenant-scoped)
     if not slot_limiter.hit(f"slot|{current_tenant_id()}|{req.exam_lab_id.strip().upper()}"):
         raise HTTPException(
             429,
             "Exam slot is experiencing high login traffic. Please wait a moment and try again.",
         )
 
-    # Level 4: Check per-(tenant+IP+roll) rate limit
     key = f"{current_tenant_id()}|{ip}|{roll}"
     if not login_limiter.hit(key):
         raise HTTPException(
             429, "Too many login attempts. Wait 5 minutes or contact the invigilator."
         )
 
-    # Attempt login
     try:
-        slot, cand, sid = service.student_login(
+        prep_slot, prep_cand, clean_roll = await run_in_threadpool(
+            service.prepare_student_login,
             req.exam_lab_id,
             req.entry_password,
             req.roll_number,
-            req.password,
             ip,
-            request.headers.get("user-agent", ""),
+            ua,
+            request.headers,
+        )
+        stored_hash = prep_cand["password_hash"] if prep_cand else _DUMMY_HASH
+        pw_ok = await verify_password_async(req.password or "", stored_hash)
+        if not prep_cand or not pw_ok:
+            await run_in_threadpool(
+                service.audit,
+                clean_roll,
+                "STUDENT",
+                "LOGIN_FAILED",
+                prep_slot["id"],
+                clean_roll,
+                {"reason": "credentials"},
+                ip,
+            )
+            raise ServiceError(
+                401, "Invalid Exam Lab ID, entry password, roll number or password."
+            )
+        new_hash = (
+            await hash_password_async(req.password or "", validate_strength=False)
+            if needs_rehash(stored_hash)
+            else None
+        )
+        slot, cand, sid = await run_in_threadpool(
+            service.finalize_student_login,
+            prep_slot["id"],
+            clean_roll,
+            ip,
+            ua,
             req.fingerprint or "",
             req.vm_hint or "",
-            headers=request.headers,
+            new_hash,
         )
     except ConflictError:
         raise HTTPException(409, "Another login is in progress. Please try again.")
     except ServiceError as e:
-        # Authentication failed - record failure for lockout tracking
-        if e.status == 401 and getattr(e, "lockout_count", True):  # Unauthorized (wrong candidate credentials)
+        if e.status == 401 and getattr(e, "lockout_count", True):
             account_lockout.record_failure(lockout_key)
             failure_count = account_lockout.get_failure_count(lockout_key)
             remaining_attempts = account_lockout.max_failures - failure_count
             if remaining_attempts > 0 and remaining_attempts <= 2:
-                # Warn user they're close to lockout
                 raise HTTPException(
                     401,
                     f"Invalid credentials. {remaining_attempts} attempt{'s' if remaining_attempts != 1 else ''} "
                     f"remaining before account lockout.",
                 )
-        raise  # Re-raise ServiceError for other status codes
+        raise
 
-    # Successful login - clear lockout and reset rate limiter
     account_lockout.clear_lockout(lockout_key)
     login_limiter.reset(key)
 
@@ -1854,7 +1876,8 @@ def student_login(req: StudentLogin, request: Request):
         },
         STUDENT_TOKEN_HOURS * 3600,
     )
-    return {"success": True, "token": token, "state": _student_payload(slot, cand)}
+    payload = await run_in_threadpool(_student_payload, slot, cand)
+    return {"success": True, "token": token, "state": payload}
 
 
 @app.post("/api/student/portal-login")
@@ -5548,7 +5571,7 @@ _DUMMY_HASH = hash_password("UaiDummyConstantTime#2026!", validate_strength=Fals
 
 
 @app.post("/api/faculty/login")
-def faculty_login(req: FacultyLogin, request: Request):
+async def faculty_login(req: FacultyLogin, request: Request):
     ip = client_ip(request)
     email = req.email.strip().lower()
     on_platform = is_platform_context()
@@ -5557,29 +5580,31 @@ def faculty_login(req: FacultyLogin, request: Request):
     if not login_limiter.hit(f"fac|{rate_scope}|{ip}|{email}") or not ip_limiter.hit(f"fac|{ip}"):
         raise HTTPException(429, "Too many attempts. Try again in 5 minutes.")
     if on_platform:
-        rows = [
-            r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
-            if not r.get("tenant_id") and r.get("role") == "SUPER_ADMIN"
-        ]
+        rows = await run_in_threadpool(
+            lambda: [
+                r for r in repo.select("faculty_users", {"email": email, "tenant_id": None}, limit=5)
+                if not r.get("tenant_id") and r.get("role") == "SUPER_ADMIN"
+            ]
+        )
     else:
-        rows = repo.select("faculty_users", {"tenant_id": req_tid, "email": email}, limit=1)
+        rows = await run_in_threadpool(
+            repo.select, "faculty_users", {"tenant_id": req_tid, "email": email}, None, 1
+        )
     user = rows[0] if rows else None
     pw_hash = user["password_hash"] if user else _DUMMY_HASH
-    pw_ok = verify_password(req.password, pw_hash)
+    pw_ok = await verify_password_async(req.password, pw_hash)
     if not user or not user.get("is_active") or not pw_ok:
-        service.audit(email, "FACULTY", "FACULTY_LOGIN_FAILED", ip=ip)
+        await run_in_threadpool(service.audit, email, "FACULTY", "FACULTY_LOGIN_FAILED", "", "", None, ip)
         raise HTTPException(401, "Invalid faculty email or password.")
+    rehashed = await hash_password_async(req.password, validate_strength=False) if needs_rehash(pw_hash) else None
     uid = user.get("id")
+    upd_fields = {"last_login_at": utcnow(), "updated_at": utcnow()}
+    if rehashed:
+        upd_fields["password_hash"] = rehashed
     if uid:
-        upd_fields = {"last_login_at": utcnow(), "updated_at": utcnow()}
-        if needs_rehash(pw_hash):
-            upd_fields["password_hash"] = hash_password(req.password, validate_strength=False)
-        repo.update("faculty_users", upd_fields, {"id": uid})
+        await run_in_threadpool(repo.update, "faculty_users", upd_fields, {"id": uid})
     else:
-        upd_fields = {"last_login_at": utcnow(), "updated_at": utcnow()}
-        if needs_rehash(pw_hash):
-            upd_fields["password_hash"] = hash_password(req.password, validate_strength=False)
-        repo.update("faculty_users", upd_fields, {"email": email, "tenant_id": req_tid})
+        await run_in_threadpool(repo.update, "faculty_users", upd_fields, {"email": email, "tenant_id": req_tid})
     if FACULTY_IDLE_TIMEOUT_MINUTES > 0:
         with _faculty_cache_lock:
             _faculty_idle_seen[f"{(user.get('tenant_id') or 'plat')}|{email}|{int(user.get('token_version') or 1)}"] = time.time()
@@ -5595,7 +5620,8 @@ def faculty_login(req: FacultyLogin, request: Request):
         FACULTY_TOKEN_HOURS * 3600,
     )
     ua_low = (request.headers.get("user-agent") or "").lower()
-    service.audit(email, user["role"], "FACULTY_LOGIN", ip=ip)
+    await run_in_threadpool(service.audit, email, user["role"], "FACULTY_LOGIN", "", "", None, ip)
+    avatar = await run_in_threadpool(_get_faculty_avatar, email, user.get("profile_pic_b64") or "", token_tid)
     return {
         "token": token,
         "is_native_runtime": "examproctorfaculty/" in ua_low,
@@ -5608,9 +5634,7 @@ def faculty_login(req: FacultyLogin, request: Request):
             "department": user.get("department", ""),
             "designation": user.get("designation") or "Assistant Professor",
             "can_publish_transcripts": bool(user.get("can_publish_transcripts", False)),
-            "profile_pic_b64": _get_faculty_avatar(
-                email, user.get("profile_pic_b64") or "", tenant_id=token_tid
-            ),
+            "profile_pic_b64": avatar,
         },
     }
 

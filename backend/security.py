@@ -12,7 +12,9 @@ EXAMPROCTOR — SECURITY PRIMITIVES
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import concurrent.futures
 import hashlib
 import hmac
 import json
@@ -48,6 +50,36 @@ except ImportError:
     _Argon2Mismatch = ValueError
 
 _PW_HASH_SEM = threading.Semaphore(MAX_CONCURRENT_PASSWORD_HASHES)
+_PW_EXEC_LOCK = threading.Lock()
+_PW_EXECUTOR: Optional[concurrent.futures.ThreadPoolExecutor] = None
+_PW_ASYNC_SEMS: Dict[int, asyncio.Semaphore] = {}
+
+
+def _get_pw_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _PW_EXECUTOR
+    if _PW_EXECUTOR is None:
+        with _PW_EXEC_LOCK:
+            if _PW_EXECUTOR is None:
+                _PW_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=max(1, MAX_CONCURRENT_PASSWORD_HASHES),
+                    thread_name_prefix="pw_hash",
+                )
+    return _PW_EXECUTOR
+
+
+def _get_pw_async_sem() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    lid = id(loop)
+    sem = _PW_ASYNC_SEMS.get(lid)
+    if sem is None:
+        with _PW_EXEC_LOCK:
+            if len(_PW_ASYNC_SEMS) > 64:
+                _PW_ASYNC_SEMS.clear()
+            sem = _PW_ASYNC_SEMS.get(lid)
+            if sem is None:
+                sem = asyncio.Semaphore(max(1, MAX_CONCURRENT_PASSWORD_HASHES))
+                _PW_ASYNC_SEMS[lid] = sem
+    return sem
 
 
 # Common weak passwords (HIGH-001 fix - sourced from Have I Been Pwned)
@@ -253,6 +285,48 @@ def validate_upload_file(
         )
 
 
+def _hash_password_raw(password: str) -> str:
+    if _ARGON2_HASHER is not None:
+        return _ARGON2_HASHER.hash(password)
+    salt = secrets.token_hex(16)
+    iters = max(600_000, _PBKDF2_ITERATIONS)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("ascii"), iters
+    ).hex()
+    return f"pbkdf2_sha256${iters}${salt}${digest}"
+
+
+def _verify_password_raw(password: str, stored: str) -> bool:
+    if not stored or password is None:
+        if _ARGON2_HASHER is not None:
+            _ARGON2_HASHER.hash("dummy-timing-guard")
+        else:
+            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+        return False
+
+    if stored.startswith("$argon2"):
+        if _ARGON2_HASHER is None:
+            return False
+        try:
+            return bool(_ARGON2_HASHER.verify(stored, password))
+        except (_Argon2Mismatch, _Argon2InvalidHash, ValueError, TypeError):
+            return False
+
+    try:
+        algo, iters, salt, digest = stored.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+            return False
+
+        calc = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
+        ).hex()
+        return hmac.compare_digest(calc, digest)
+    except (ValueError, UnicodeDecodeError, UnicodeEncodeError):
+        _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
+        return False
+
+
 def hash_password(password: str, validate_strength: bool = True) -> str:
     if validate_strength:
         is_valid, error_msg = validate_password_strength(password)
@@ -260,14 +334,7 @@ def hash_password(password: str, validate_strength: bool = True) -> str:
             raise ValueError(error_msg)
 
     with _PW_HASH_SEM:
-        if _ARGON2_HASHER is not None:
-            return _ARGON2_HASHER.hash(password)
-        salt = secrets.token_hex(16)
-        iters = max(600_000, _PBKDF2_ITERATIONS)
-        digest = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt.encode("ascii"), iters
-        ).hex()
-        return f"pbkdf2_sha256${iters}${salt}${digest}"
+        return _hash_password_raw(password)
 
 
 def needs_rehash(stored: Optional[str]) -> bool:
@@ -291,46 +358,28 @@ def needs_rehash(stored: Optional[str]) -> bool:
 
 def verify_password(password: str, stored: str) -> bool:
     with _PW_HASH_SEM:
-        if not stored or password is None:
-            if _ARGON2_HASHER is not None:
-                _ARGON2_HASHER.hash("dummy-timing-guard")
-            else:
-                _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
-            return False
-
-        if stored.startswith("$argon2"):
-            if _ARGON2_HASHER is None:
-                return False
-            try:
-                return bool(_ARGON2_HASHER.verify(stored, password))
-            except (_Argon2Mismatch, _Argon2InvalidHash, ValueError, TypeError):
-                return False
-
-        try:
-            algo, iters, salt, digest = stored.split("$", 3)
-            if algo != "pbkdf2_sha256":
-                _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
-                return False
-
-            calc = hashlib.pbkdf2_hmac(
-                "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iters)
-            ).hex()
-            return hmac.compare_digest(calc, digest)
-        except (ValueError, UnicodeDecodeError, UnicodeEncodeError):
-            _ = hashlib.pbkdf2_hmac("sha256", b"dummy", b"salt", _PBKDF2_ITERATIONS)
-            return False
+        return _verify_password_raw(password, stored)
 
 
 async def hash_password_async(password: str, validate_strength: bool = True) -> str:
-    import anyio
+    if validate_strength:
+        is_valid, error_msg = validate_password_strength(password)
+        if not is_valid:
+            raise ValueError(error_msg)
 
-    return await anyio.to_thread.run_sync(hash_password, password, validate_strength)
+    sem = _get_pw_async_sem()
+    async with sem:
+        return await asyncio.get_running_loop().run_in_executor(
+            _get_pw_executor(), _hash_password_raw, password
+        )
 
 
 async def verify_password_async(password: str, stored: str) -> bool:
-    import anyio
-
-    return await anyio.to_thread.run_sync(verify_password, password, stored)
+    sem = _get_pw_async_sem()
+    async with sem:
+        return await asyncio.get_running_loop().run_in_executor(
+            _get_pw_executor(), _verify_password_raw, password, stored
+        )
 
 
 def _b64e(raw: bytes) -> str:
@@ -477,13 +526,17 @@ class RateLimiter:
         while len(self._hits) > target_size:
             self._hits.pop(next(iter(self._hits)))
 
+    def _redis_key(self, key: str) -> str:
+        return f"ep:rl:{self.limit}:{int(self.window)}:{key}"
+
     def hit(self, key: str) -> bool:
         if self._redis is not None:
             try:
-                rkey = f"ep:rl:{int(self.window)}:{key}"
-                cnt = self._redis.incr(rkey)
-                if cnt == 1:
-                    self._redis.expire(rkey, max(1, int(self.window)))
+                rkey = self._redis_key(key)
+                pipe = self._redis.pipeline()
+                pipe.incr(rkey)
+                pipe.expire(rkey, max(1, int(self.window)), nx=True)
+                cnt = pipe.execute()[0]
                 return int(cnt) <= self.limit
             except Exception:
                 pass
@@ -530,6 +583,11 @@ class RateLimiter:
             return True
 
     def reset(self, key: str) -> None:
+        if self._redis is not None:
+            try:
+                self._redis.delete(self._redis_key(key))
+            except Exception:
+                pass
         with self._lock:
             self._hits.pop(key, None)
 
@@ -549,7 +607,11 @@ class RateLimiter:
             return len(q)
 
     def clear(self, key: str) -> None:
-        """Clear all recorded hits for a key."""
+        if self._redis is not None:
+            try:
+                self._redis.delete(self._redis_key(key))
+            except Exception:
+                pass
         with self._lock:
             self._hits.pop(key, None)
 

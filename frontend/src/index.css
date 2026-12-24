@@ -66,6 +66,10 @@ body.theme-dark .f-field input,
 body.theme-dark .f-field select,
 body.theme-dark .f-field textarea,
 body.theme-dark .f-input,
+body.theme-dark .f-textarea,
+body.theme-dark .f-toolbar select,
+body.theme-dark .f-set-item select,
+body.theme-dark .f-table select,
 body.theme-dark .f-search {
   background: #16151b;
   color: #f3f4f6;
@@ -105,8 +109,8 @@ input, select, textarea { font-family: inherit; }
 .badge-submitted { background: #f3e8ff; color: #6b21a8; border-color: #e9d5ff; }
 .badge-registered { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
 .sev { font-weight: 800; font-size: .68rem; padding: 2px 7px; border-radius: 4px; color: #fff; letter-spacing: .04em; }
-.sev-CRITICAL { background: var(--sev-critical); } .sev-HIGH { background: var(--sev-high); } .sev-MEDIUM { background: var(--sev-medium); }
-.sev-LOW { background: var(--sev-low); } .sev-INFO { background: var(--sev-info); }
+.sev-CRITICAL { background: #991b1b; } .sev-HIGH { background: #c2410c; } .sev-MEDIUM { background: #b45309; }
+.sev-LOW { background: #0369a1; } .sev-INFO { background: #475569; }
 .set-badge { padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: .72rem; letter-spacing: .04em; border: 1px solid; }
 .set-badge-a { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; } .set-badge-b { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
 .set-badge-c { background: #fffbeb; color: #b45309; border-color: #fde68a; } .set-badge-d { background: #faf5ff; color: #7e22ce; border-color: #e9d5ff; }

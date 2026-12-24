@@ -22,7 +22,7 @@ Standard external browsers (Chrome, Edge, Firefox, Safari) are restricted solely
   * Isolated Linux execution per candidate UID (`200000+`) with `iptables` kernel egress filtering (`CAP_NET_ADMIN`) restricting outbound traffic strictly to internal MariaDB/MySQL and PostgreSQL containers.
   * Supports **Python 3** (NumPy, Pandas, SciPy, SymPy, Statsmodels, Scikit-learn, Matplotlib, Seaborn, PyTorch, TensorFlow, OpenCV, NetworkX, Flask), **C (GCC)**, **C++ (G++ w/ PCH)**, **Java 17**, **JavaScript (Node.js)**, **TypeScript**, **Go**, **Rust**, **PHP**, **Ruby**, **R**, **Bash**, **SQL** (MariaDB/MySQL, PostgreSQL 16, SQLite), plus sandboxed live preview targets for **HTML5**, **CSS3**, and **React (JSX/TSX)**—with optional NVIDIA CUDA/GPU container acceleration.
 * **Hybrid Multi-Tenant SaaS Database Engine:**
-  * Single repository abstraction supporting **Supabase (PostgREST + PostgreSQL 17.12)** and local **SQLite**, initialized from one consolidated, non-destructive, seed-free [supabase_schema.sql](supabase_schema.sql) (19 RLS-locked tables incl. append-only `invoice_payments`, 2 `security_invoker=true` views, 5 locked trigger functions with `SET search_path = public, pg_temp`, zero extra migrations on fresh installs; `migrations/001`–`007` kept for upgrading older databases — live upgrade order `006` -> `007`; note `audit_log` append-only trigger + `ON DELETE RESTRICT` means audited test colleges should be set to `SUSPENDED`/archived rather than hard-deleted) without split-brain mid-session fallbacks.
+  * Single repository abstraction supporting **Supabase (PostgREST + PostgreSQL 17.12)** and local **SQLite**, initialized from one consolidated, non-destructive, seed-free [supabase_schema.sql](supabase_schema.sql) (19 RLS-locked tables incl. append-only `invoice_payments`, 2 `security_invoker=true` views, 5 locked trigger functions with `SET search_path = public, pg_temp`, zero extra migrations on fresh installs; `migrations/001`–`008` kept for upgrading older databases — live upgrade order `006` → `007` → `008`; note `audit_log` append-only trigger + `ON DELETE RESTRICT` means audited test colleges should be set to `SUSPENDED`/archived rather than hard-deleted) without split-brain mid-session fallbacks.
   * **Post-Wipe Bootstrap Model:** Sole active platform `SUPER_ADMIN` (`tenant_id = NULL`, configured via `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` with zero credentials stored in docs), auto-seeded `tenant-default` (`slug='default'`) with `SEED_DEFAULT_ADMIN=false`, and **Universal AI University** (`uai`) onboarded as the first customer tenant.
 * **Proctoring, Integrity, Auto-Update & Accessibility Compliance:**
   * Server-authoritative countdown timers with Pause-for-Viva, late-entry windows (30-minute default on new slots), per-candidate extensions, tiered anomaly & episode-aware dedup policy (kiosk-blocked switch/gesture attempts & silent OS/AV helpers = `0 pts INFO`; unknown visible foreground popups = `1 pt WARN`; high-risk prohibited apps = `2 pts HIGH` with slow-kill + helper dedup; deliberate relaunch scores anew; `BULK_INSERT` removed), `auto_lock` toggle, webcam absence exemption (`CAMERA_HARDWARE_ABSENT`, 0 pts), Bluetooth lockdown & restoration, hardware MAC capture & mid-exam `DEVICE_MAC_CHANGED` detection, and multi-finger trackpad gesture suppression.
@@ -54,8 +54,10 @@ From any student/faculty laptop on campus Wi-Fi, verify wildcard subdomain resol
 # Windows (Command Prompt / PowerShell)
 nslookup admin.<BASE_DOMAIN>
 nslookup <college-slug>.<BASE_DOMAIN>
-curl.exe -i -H "Host: <college-slug>.<BASE_DOMAIN>" http://<SERVER_LAN_IP>/api/health/ready
-curl.exe -s "http://<college-slug>.<BASE_DOMAIN>/api/kiosk/app-manifest?os_name=windows&current_version=1.0.13"
+curl.exe -i -H "Host: <college-slug>.<BASE_DOMAIN>" http://<SERVER_LAN_IP>/api/public/branding
+curl.exe -i -H "Host: unknown.<BASE_DOMAIN>" http://<SERVER_LAN_IP>/api/public/branding
+curl.exe -s "http://<college-slug>.<BASE_DOMAIN>/api/kiosk/app-manifest?os_name=windows&arch=x64&current_version=1.0.20"
+curl.exe -I "http://<college-slug>.<BASE_DOMAIN>/api/kiosk/installer/windows?arch=x64&format=msi"
 ```
 
 ```bash
@@ -75,8 +77,10 @@ Before public internet rollout beyond campus LAN testing, complete: custom domai
 
 ## Repository Structure
 
-* `backend/` — FastAPI server, exam domain service, Supabase/SQLite repository, polyglot UID sandbox, SQL engine connectors, grading, snapshot manager, and HMAC evidence packager.
-* `client_agent/` — Native QtWebEngine desktop shell (`web_shell.py`), unified CLI/URI/GUI entrypoint (`app_main.py`), Windows & POSIX proctoring watchdogs (`proctor_agent.py`, `proctor_agent_posix.py`), and privileged recovery daemons (`windows_service.py`, `posix_daemon.py`).
+* `backend/` — FastAPI server (`main.py`, `platform_api.py`), exam domain service (`exam_service.py`), tenant context (`tenant_context.py`), entitlements (`entitlements.py`), bank-transfer GST invoicing (`invoice_service.py`), Supabase/SQLite repository (`database.py`), polyglot UID sandbox, SQL engine connectors, grading, snapshot manager, and HMAC evidence packager.
+* `migrations/` & `supabase_schema.sql` — Consolidated PG 17.12 schema (19 tables, 0 seeds) plus historical/upgrade scripts `001`–`008`.
+* `deploy/` — Ubuntu production Compose, migration checklist, and [deploy/ubuntu/ROLLBACK_RUNBOOK.md](deploy/ubuntu/ROLLBACK_RUNBOOK.md).
+* `client_agent/` — Native QtWebEngine desktop shell (`web_shell.py`), unified CLI/URI/GUI entrypoint (`app_main.py`), Windows & POSIX proctoring watchdogs (`proctor_agent.py`, `proctor_agent_posix.py`), privileged recovery daemons (`windows_service.py`, `posix_daemon.py`), and `logging_setup.py`.
 * `agent/` — Cross-platform platform helper abstractions (`agent_windows.py`, `agent_macos.py`, `agent_linux.py`, `cross_platform_agent.py`).
 * `frontend/` — React SPA implementing Student Portal, Locked Exam IDE & MCQ Views, Workstation Self-Recovery Portal, and Faculty Command Center.
 * `installer/` — WiX v5 XML definitions, branded UI themes, macOS entitlements, component property lists, `LaunchDaemon` plist, and package pre/postinstall scripts.

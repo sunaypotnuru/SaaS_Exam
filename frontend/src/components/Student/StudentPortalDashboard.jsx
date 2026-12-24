@@ -88,6 +88,8 @@ export default function StudentPortalDashboard() {
   const [error, setError] = useState('');
 
   const [portalPage, setPortalPage] = useState(isStudentNative ? 'overview' : 'download');
+  const [dpdpBusy, setDpdpBusy] = useState(false);
+  const [dpdpFeedback, setDpdpFeedback] = useState({ type: '', text: '' });
   const [examTab, setExamTab] = useState('live');
   const [portalDark, setPortalDark] = useState(() => {
     try { return localStorage.getItem('uai_portal_theme') === 'dark'; } catch { return false; }
@@ -1350,6 +1352,38 @@ export default function StudentPortalDashboard() {
                   {pwBusy ? 'Updating…' : 'Update Password'}
                 </button>
               </form>
+              <div className="stu-pcard" style={{ padding: 24, gridColumn: '1 / -1' }}>
+                <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>Privacy &amp; Personal Data (DPDP)</h3>
+                <p style={{ fontSize: 13, opacity: 0.85, marginBottom: 14 }}>
+                  Download a machine-readable JSON copy of your profile and examination summary stored under your institution.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="stu-pbtn"
+                    disabled={dpdpBusy}
+                    onClick={async () => {
+                      setDpdpBusy(true);
+                      setDpdpFeedback({ type: '', text: '' });
+                      try {
+                        await studentApi.portalDownloadMyData(`MyData_${student?.roll_number || 'student'}.json`);
+                        setDpdpFeedback({ type: 'ok', text: 'Your personal data export has been downloaded.' });
+                      } catch (ex) {
+                        setDpdpFeedback({ type: 'err', text: ex.message || 'Unable to export personal data.' });
+                      } finally {
+                        setDpdpBusy(false);
+                      }
+                    }}
+                  >
+                    <Download size={15} /> {dpdpBusy ? 'Preparing…' : 'Download My Data'}
+                  </button>
+                  {dpdpFeedback.text && (
+                    <span role="status" style={{ fontSize: 13, color: dpdpFeedback.type === 'err' ? '#b91c1c' : '#047857', fontWeight: 600 }}>
+                      {dpdpFeedback.text}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

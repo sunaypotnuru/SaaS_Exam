@@ -446,11 +446,13 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <label style={{ fontSize: '13px', fontWeight: 600 }}>Announcement message</label>
             <textarea
+              aria-label="Announcement message"
+              className="f-textarea"
               rows={4}
               value={broadcastMsg}
               onChange={(e) => setBroadcastMsg(e.target.value)}
               placeholder="e.g. Please note: for Question 2, assume inputs are positive integers only. 15 minutes remaining."
-              style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)', background: '#ffffff', color: 'var(--l-text, #0f172a)' }}
+              style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid var(--l-border, #d5dce6)', background: 'var(--l-surface, #ffffff)', color: 'var(--l-text, #0f172a)' }}
             />
           </div>
         </Modal>

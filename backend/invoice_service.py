@@ -30,6 +30,34 @@ from database import ConflictError, repo, utcnow
 from tenant_context import compute_billing_summary, get_tenant_by_id
 
 _seq_lock = threading.Lock()
+_inv_locks_guard = threading.Lock()
+_inv_locks: Dict[str, threading.Lock] = {}
+
+
+def _invoice_lock(invoice_id: str) -> threading.Lock:
+    with _inv_locks_guard:
+        if len(_inv_locks) > 4096:
+            _inv_locks.clear()
+        lk = _inv_locks.get(invoice_id)
+        if lk is None:
+            lk = threading.Lock()
+            _inv_locks[invoice_id] = lk
+        return lk
+
+
+def _validate_iso_date(value: Optional[str], *, allow_empty: bool, field: str) -> str:
+    s = (value or "").strip()[:32]
+    if not s:
+        if allow_empty:
+            return ""
+        raise ValueError(f"{field} must be YYYY-MM-DD.")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        raise ValueError(f"{field} must be YYYY-MM-DD.")
+    try:
+        _dt.date.fromisoformat(s)
+    except ValueError as exc:
+        raise ValueError(f"{field} is not a valid calendar date.") from exc
+    return s
 _INVOICE_SERIAL_RE = re.compile(r"^[A-Z0-9/-]{1,16}$")
 _IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
 _GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
@@ -422,7 +450,7 @@ def generate_draft_invoice(
         "amount_paid_paise": 0,
         "tds_deducted_paise": 0,
         "issued_at": None,
-        "due_date": (due_date or "").strip()[:32],
+        "due_date": _validate_iso_date(due_date, allow_empty=True, field="due_date"),
         "paid_at": None,
         "payment_reference": "",
         "voided_at": None,
@@ -460,64 +488,69 @@ def record_invoice_payment(
     mode = (payment_mode or "").strip().upper()
     if mode not in _ALLOWED_PAYMENT_MODES:
         raise ValueError(f"Invalid payment_mode '{mode}'. Allowed: {', '.join(sorted(_ALLOWED_PAYMENT_MODES))}.")
-    pdate = (payment_date or "").strip()[:32]
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", pdate):
-        raise ValueError("payment_date must be YYYY-MM-DD.")
+    pdate = _validate_iso_date(payment_date, allow_empty=False, field="payment_date")
     amt = int(amount_received_paise)
     tds = int(tds_deducted_paise or 0)
     if amt <= 0:
         raise ValueError("amount_received_paise must be greater than zero.")
     if tds < 0:
         raise ValueError("tds_deducted_paise cannot be negative.")
-    existing_payments = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
-    if any(str(p.get("utr_reference") or "").upper() == utr for p in existing_payments):
-        raise ConflictError(f"UTR/reference '{utr}' has already been recorded.")
-    total_due = int(inv.get("total_amount_paise") or 0)
-    prev_paid = sum(int(p.get("amount_received_paise") or 0) for p in existing_payments)
-    prev_tds = sum(int(p.get("tds_deducted_paise") or 0) for p in existing_payments)
-    new_paid = prev_paid + amt
-    new_tds = prev_tds + tds
-    if new_paid + new_tds > total_due:
-        remaining = max(0, total_due - (prev_paid + prev_tds))
-        raise ValueError(
-            f"Payment + TDS exceeds balance due ({remaining} paise remaining on invoice total {total_due} paise)."
+    with _invoice_lock(invoice_id):
+        inv = get_invoice(invoice_id)
+        if not inv:
+            raise LookupError("Invoice not found.")
+        cur = str(inv.get("status") or "DRAFT").upper()
+        if cur not in ("ISSUED", "PARTIALLY_PAID"):
+            raise ValueError(f"Payments can only be recorded against ISSUED or PARTIALLY_PAID invoices (current: {cur}).")
+        existing_payments = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
+        if any(str(p.get("utr_reference") or "").upper() == utr for p in existing_payments):
+            raise ConflictError(f"UTR/reference '{utr}' has already been recorded.")
+        total_due = int(inv.get("total_amount_paise") or 0)
+        prev_paid = sum(int(p.get("amount_received_paise") or 0) for p in existing_payments)
+        prev_tds = sum(int(p.get("tds_deducted_paise") or 0) for p in existing_payments)
+        new_paid = prev_paid + amt
+        new_tds = prev_tds + tds
+        if new_paid + new_tds > total_due:
+            remaining = max(0, total_due - (prev_paid + prev_tds))
+            raise ValueError(
+                f"Payment + TDS exceeds balance due ({remaining} paise remaining on invoice total {total_due} paise)."
+            )
+        now = utcnow()
+        payment_row = {
+            "id": f"pay-{uuid.uuid4().hex[:16]}",
+            "tenant_id": inv["tenant_id"],
+            "invoice_id": invoice_id,
+            "utr_reference": utr,
+            "payment_mode": mode,
+            "payment_date": pdate,
+            "amount_received_paise": amt,
+            "tds_deducted_paise": tds,
+            "tds_section_note": (tds_section_note or "").strip()[:200],
+            "notes": (notes or "").strip()[:500],
+            "recorded_by": (recorded_by or "").strip().lower(),
+            "created_at": now,
+        }
+        repo.insert("invoice_payments", payment_row)
+        new_status = "PAID" if (new_paid + new_tds == total_due) else "PARTIALLY_PAID"
+        patch: Dict[str, Any] = {
+            "status": new_status,
+            "amount_paid_paise": new_paid,
+            "tds_deducted_paise": new_tds,
+            "payment_reference": utr,
+            "updated_at": now,
+        }
+        if new_status == "PAID":
+            patch["paid_at"] = now
+        updated = repo.update(
+            "tenant_invoices",
+            patch,
+            {"id": invoice_id, "tenant_id": inv["tenant_id"], "status": cur},
         )
-    now = utcnow()
-    payment_row = {
-        "id": f"pay-{uuid.uuid4().hex[:16]}",
-        "tenant_id": inv["tenant_id"],
-        "invoice_id": invoice_id,
-        "utr_reference": utr,
-        "payment_mode": mode,
-        "payment_date": pdate,
-        "amount_received_paise": amt,
-        "tds_deducted_paise": tds,
-        "tds_section_note": (tds_section_note or "").strip()[:200],
-        "notes": (notes or "").strip()[:500],
-        "recorded_by": (recorded_by or "").strip().lower(),
-        "created_at": now,
-    }
-    repo.insert("invoice_payments", payment_row)
-    new_status = "PAID" if (new_paid + new_tds == total_due) else "PARTIALLY_PAID"
-    patch: Dict[str, Any] = {
-        "status": new_status,
-        "amount_paid_paise": new_paid,
-        "tds_deducted_paise": new_tds,
-        "payment_reference": utr,
-        "updated_at": now,
-    }
-    if new_status == "PAID":
-        patch["paid_at"] = now
-    updated = repo.update(
-        "tenant_invoices",
-        patch,
-        {"id": invoice_id, "tenant_id": inv["tenant_id"], "status": cur},
-    )
-    if not updated:
-        raise ConflictError(f"Invoice status changed concurrently (expected {cur}).")
-    out = format_invoice_dict({**inv, **patch})
-    out["payments"] = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
-    return {"invoice": out, "payment": payment_row}
+        if not updated:
+            raise ConflictError(f"Invoice status changed concurrently (expected {cur}).")
+        out = format_invoice_dict({**inv, **patch})
+        out["payments"] = list_invoice_payments(invoice_id, tenant_id=inv["tenant_id"])
+        return {"invoice": out, "payment": payment_row}
 
 
 def transition_invoice(
@@ -527,6 +560,7 @@ def transition_invoice(
     payment_reference: str = "",
     void_reason: str = "",
     credit_note_ref: str = "",
+    actor_email: str = "",
 ) -> Dict[str, Any]:
     inv = get_invoice(invoice_id)
     if not inv:
@@ -552,6 +586,7 @@ def transition_invoice(
                 payment_mode="NEFT",
                 payment_date=now[:10],
                 amount_received_paise=rem,
+                recorded_by=actor_email,
             )
             return res["invoice"]
         if rem > 0:

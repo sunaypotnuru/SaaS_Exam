@@ -83,11 +83,11 @@ export default function ActivityTab({ slot }) {
       <div className="f-toolbar" style={{ marginBottom: 16 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <Filter size={14} className="f-muted" />
-          <select value={actorFilter} onChange={(e) => setActorFilter(e.target.value)}>
+          <select aria-label="Filter activity by actor" value={actorFilter} onChange={(e) => setActorFilter(e.target.value)}>
             <option value="ALL">All Actors</option>
             {actors.map((ac) => <option key={ac} value={ac}>{ac}</option>)}
           </select>
-          <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
+          <select aria-label="Filter activity by action" value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
             <option value="ALL">All Actions</option>
             {actions.map((act) => <option key={act} value={act}>{act}</option>)}
           </select>

@@ -131,3 +131,25 @@ test('frontend index.html, robots.txt, and favicon.svg enforce noindex offline a
   assert.match(robots, /Disallow:\s*\//);
   assert.ok(fs.existsSync(path.join(root, 'public', 'favicon.svg')));
 });
+
+test('Prompt 5 DPDP UI controls, API helpers, and CandidateDrawer identity refresh', () => {
+  const api = readSrc('services/api.js');
+  const stuPage = readSrc('components/Faculty/pages/StudentsPage.jsx');
+  const portal = readSrc('components/Student/StudentPortalDashboard.jsx');
+  const drawer = readSrc('components/Faculty/CandidateDrawer.jsx');
+  const monitor = readSrc('components/Faculty/pages/slot/MonitorTab.jsx');
+  const anom = readSrc('components/Faculty/AnomalyTable.jsx');
+
+  assert.match(api, /portalDownloadMyData/);
+  assert.match(api, /dpdpExportStudent/);
+  assert.match(api, /dpdpAnonymizeStudent/);
+  assert.match(stuPage, /Export DPDP Data/);
+  assert.match(stuPage, /Anonymize \(DPDP\)/);
+  assert.match(stuPage, /dpdpRollConfirm\.trim\(\)\.toUpperCase\(\)/);
+  assert.match(portal, /Download My Data/);
+  assert.match(portal, /portalDownloadMyData/);
+  assert.match(drawer, /if \(tab !== 'identity'\) return undefined;/);
+  assert.match(monitor, /aria-label="Filter candidates by question set"/);
+  assert.match(monitor, /aria-label="Sort candidates"/);
+  assert.match(anom, /aria-label="Filter anomalies by minimum severity"/);
+});

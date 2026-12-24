@@ -434,18 +434,18 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                 onClick={() => setStatus(k)}
               >
                 {label}
-                {k === 'FLAGGED' && counts.flagged > 0 && <i style={{ marginLeft: 4, background: '#ef4444', color: '#fff', borderRadius: 999, padding: '1px 6px', fontSize: '.7rem' }}>{counts.flagged}</i>}
+                {k === 'FLAGGED' && counts.flagged > 0 && <i style={{ marginLeft: 4, background: '#b91c1c', color: '#fff', borderRadius: 999, padding: '1px 6px', fontSize: '.7rem' }}>{counts.flagged}</i>}
                 {k === 'LOCKED' && counts.locked > 0 && <i style={{ marginLeft: 4, background: '#dc2626', color: '#fff', borderRadius: 999, padding: '1px 6px', fontSize: '.7rem' }}>{counts.locked}</i>}
               </button>
             ))}
           </div>
 
-          <select value={set} onChange={(e) => setSet(e.target.value)}>
+          <select aria-label="Filter candidates by question set" value={set} onChange={(e) => setSet(e.target.value)}>
             <option value="ALL">All sets</option>
             {(slot.set_codes || []).map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
           </select>
 
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
+          <select aria-label="Sort candidates" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="risk">Sort: highest risk</option>
             <option value="roll">Sort: roll number</option>
             <option value="time">Sort: least time left</option>

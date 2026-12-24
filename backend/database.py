@@ -1593,8 +1593,7 @@ def _pg_schema_to_sqlite(sql: str) -> List[str]:
         ):
             continue
         stmt = stmt.replace("public.", "")
-        # Remove PostgreSQL regex CHECK operator (`slug ~ '...'`) unsupported in SQLite
-        stmt = re.sub(r"\s+CHECK\s*\(\s*slug\s*~\s*'[^']*'\s*\)", "", stmt, flags=re.IGNORECASE)
+        stmt = re.sub(r"\s+CHECK\s*\([^\n]*?~\s*'[^']*'\s*\)", "", stmt, flags=re.IGNORECASE)
         stmt = re.sub(r"WITH \(security_invoker = true\)\s*", "", stmt)
         stmt = re.sub(
             r"TIMESTAMPTZ NOT NULL DEFAULT NOW\(\)",
@@ -2006,10 +2005,6 @@ class SQLiteBackend:
             BEGIN
                 SELECT RAISE(ABORT, 'invoice_payments is append-only; DELETE is prohibited');
             END
-        """)
-        cur.execute("""
-            CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created
-            ON tenant_invoices(tenant_id, created_at DESC)
         """)
         cur.execute("""
             CREATE INDEX IF NOT EXISTS idx_tenant_invoices_tenant_created_id

@@ -293,7 +293,7 @@ def resolve_host(host_header: str) -> Tuple[str, Optional[Dict[str, Any]], str]:
         if (
             len(parts) >= 7
             and parts[-2:] == ["sslip", "io"]
-            and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts[-6:-2])
+            and all(p.isascii() and p.isdigit() and 0 <= int(p) <= 255 for p in parts[-6:-2])
         ):
             if len(parts) > 7:
                 return "not_found", None, "Nested or invalid subdomain."
