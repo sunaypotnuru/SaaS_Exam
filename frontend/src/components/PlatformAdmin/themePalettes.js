@@ -12,8 +12,8 @@ export const COLLEGE_PALETTES = [
   {
     id: 'emerald-campus',
     name: 'Emerald Campus',
-    primary: '#059669',
-    primary_dark: '#047857',
+    primary: '#047857',
+    primary_dark: '#065F46',
     accent: '#34D399',
     sidebar_bg: '#06281E',
   },
@@ -44,8 +44,8 @@ export const COLLEGE_PALETTES = [
   {
     id: 'burnt-amber',
     name: 'Burnt Amber',
-    primary: '#D97706',
-    primary_dark: '#B45309',
+    primary: '#B45309',
+    primary_dark: '#92400E',
     accent: '#FBBF24',
     sidebar_bg: '#271706',
   },
@@ -76,8 +76,8 @@ export const COLLEGE_PALETTES = [
   {
     id: 'sapphire-bronze',
     name: 'Sapphire Cyan',
-    primary: '#0284C7',
-    primary_dark: '#0369A1',
+    primary: '#0369A1',
+    primary_dark: '#075985',
     accent: '#22D3EE',
     sidebar_bg: '#081E2E',
   },

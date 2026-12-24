@@ -288,7 +288,7 @@ button:disabled, button[disabled], button.banned {
 .f-icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 6px; border-radius: 6px; border: none; background: transparent; color: #475569; text-decoration: none; }
 .f-icon-btn:hover { background: #eef2f7; color: #0f172a; } .f-icon-btn.danger { color: #dc2626; } .f-icon-btn.danger:hover { background: #fef2f2; }
 .f-icon-btn.dark { color: #94a3b8; } .f-icon-btn.dark:hover { background: rgba(255,255,255,.08); color: #fff; }
-.f-link { display: inline-flex; align-items: center; gap: 5px; background: none; border: none; color: var(--ep-primary, var(--primary)); font-weight: 650; font-size: .82rem; }
+.f-link { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 24px; min-height: 24px; padding: 0 3px; background: none; border: none; color: var(--ep-primary, var(--primary)); font-weight: 650; font-size: .82rem; }
 .f-field { display: block; margin-bottom: 12px; }
 .f-field > span { display: block; font-size: .72rem; font-weight: 700; color: #475569; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .04em; }
 .f-field small { display: block; color: #475569; font-size: .72rem; margin-top: 4px; }
@@ -359,7 +359,7 @@ button:disabled, button[disabled], button.banned {
 .f-feed { display: flex; flex-direction: column; gap: 2px; max-height: 480px; overflow-y: auto; }
 .f-feed-item { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 9px 8px; border-radius: 8px; cursor: pointer; font-size: .82rem; }
 .f-feed-item:hover { background: #f8fafc; } .f-feed-item.static { grid-template-columns: 1fr; cursor: default; }
-.f-live-dot { display: inline-flex; align-items: center; gap: 5px; color: #16a34a; font-size: .72rem; font-weight: 800; letter-spacing: .04em; }
+.f-live-dot { display: inline-flex; align-items: center; gap: 5px; color: #15803d; font-size: .72rem; font-weight: 800; letter-spacing: .04em; }
 
 /* ---------- slot list ---------- */
 .f-slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }

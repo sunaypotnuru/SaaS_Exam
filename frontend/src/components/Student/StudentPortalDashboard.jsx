@@ -699,7 +699,7 @@ export default function StudentPortalDashboard() {
               <span className="stu-portal-muted">Device still restricted after an unexpected crash? </span>
               <a
                 href="/unlock"
-                style={{ color: '#2563eb', fontWeight: 700, textDecoration: 'none', whiteSpace: 'nowrap' }}
+                style={{ color: '#2563eb', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: 24, whiteSpace: 'nowrap' }}
                 onClick={(e) => {
                   if (window.history && window.history.pushState) {
                     e.preventDefault();

@@ -336,8 +336,9 @@ export default function StudentsPage({ user }) {
                         <button
                           type="button"
                           className="f-icon-btn"
-                          style={{ padding: 2, height: 20, width: 20, background: showAllPasswords ? 'rgba(3,105,161,0.1)' : 'transparent' }}
+                          style={{ padding: 2, height: 24, width: 24, background: showAllPasswords ? 'rgba(3,105,161,0.1)' : 'transparent' }}
                           title={showAllPasswords ? 'Hide all passwords' : 'Show all passwords'}
+                          aria-label={showAllPasswords ? 'Hide all passwords' : 'Show all passwords'}
                           onClick={() => setShowAllPasswords((v) => !v)}
                         >
                           {showAllPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -440,7 +441,7 @@ export default function StudentsPage({ user }) {
                     <td>{s.email || '—'}</td>
                     <td className="nowrap">{editor && (
                       <>
-                        <button className="f-icon-btn" title="Edit student" onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
+                        <button className="f-icon-btn" title="Edit student" aria-label={`Edit student ${s.roll_number}`} onClick={() => { setEditingStudent({ ...s }); setDialog('edit'); }}><Edit2 size={14} /></button>
                         <button className="f-icon-btn" title="Reset password" onClick={() => resetPw(s)}><KeyRound size={14} /></button>
                         {user?.role === 'ADMIN' && (
                           <>
