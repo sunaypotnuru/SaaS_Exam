@@ -380,3 +380,50 @@ test('Prompt 10 16-language IntelliSense parity, version guards, and toggle lock
     assert.ok(svSrc.includes(`${flag}: allowCodeCompletion`), `missing ${flag} gate`);
   }
 });
+
+test('Audit closure fixes (messages reconnect/sort, MCQ Escape+count, WebcamCapture, MonitorTab clock, forms, pagination, currency)', () => {
+  const sa = readSrc('components/Student/StudentApp.jsx');
+  assert.match(sa, /\[state\?\.status,\s*connected\]/);
+  assert.match(sa, /revLow\.includes\('exam complet'\)/);
+  assert.ok(!sa.includes("revLow.includes('submit')"), 'must not match bare submit substring');
+
+  const sp = readSrc('components/Student/SidePanels.jsx');
+  assert.match(sp, /String\(b\.created_at \|\| ''\)\.localeCompare\(String\(a\.created_at \|\| ''\)\)/);
+
+  const mcq = readSrc('components/Student/StudentMCQView.jsx');
+  assert.match(mcq, /setPendingMcqCount\(Object\.keys\(pendingLocal\)\.length\)/);
+  assert.match(mcq, /if \(e\.key === 'Escape'\) setEnlargedDiagram\(''\)/);
+
+  const wc = readSrc('components/Student/WebcamCapture.jsx');
+  assert.match(wc, /document\.createElement\('canvas'\)/);
+  assert.match(wc, /clearTimeout\(camRetryTimerId\)/);
+  assert.match(wc, /MICROPHONE_DISCONNECTED/);
+  assert.match(wc, /MICROPHONE_MUTED/);
+
+  const mt = readSrc('components/Faculty/pages/slot/MonitorTab.jsx');
+  assert.match(mt, /function SharedMonitorClockProvider/);
+  assert.match(mt, /key=\{c\.roll_number\}/);
+
+  const toe = readSrc('components/PlatformAdmin/TenantOnboardingEditor.jsx');
+  assert.match(toe, /type="password" minLength=\{10\}/);
+
+  const pas = readSrc('components/PlatformAdmin/SettingsPage.jsx');
+  assert.match(pas, /minLength=\{10\}/);
+
+  const bp = readSrc('components/PlatformAdmin/BillingInvoicesPage.jsx');
+  assert.match(bp, /const sym = platConfig\?\.currency_symbol \|\| '₹'/);
+  assert.ok(!bp.includes('Base (₹)'), 'Billing table header must use dynamic currency symbol');
+
+  const fs = readSrc('components/Faculty/pages/SettingsPage.jsx');
+  assert.ok(!fs.includes('Only the Super Administrator'), 'Faculty Settings must say College Administrator');
+
+  const api = readSrc('services/api.js');
+  assert.match(api, /audit: \(limit = 300, offset = 0\)/);
+  assert.match(api, /opts\.offset/);
+  assert.match(api, /audit: \(limit = 300, tenantId = '', offset = 0\)/);
+
+  const rt = readSrc('components/Faculty/pages/slot/ResultsTab.jsx');
+  assert.match(rt, /min="0"/);
+  const cd = readSrc('components/Faculty/CandidateDrawer.jsx');
+  assert.match(cd, /min="0"/);
+});

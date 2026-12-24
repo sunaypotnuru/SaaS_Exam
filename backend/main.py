@@ -508,8 +508,10 @@ async def request_timing_middleware(request: Request, call_next):
                 f"[REQ {request_id}] CLIENT_ERROR: {method} {path} - {response.status_code} in {duration:.3f}s"
             )
         else:
-            logger.debug(
-                f"[REQ {request_id}] SUCCESS: {method} {path} - {response.status_code} in {duration:.3f}s"
+            _ok_lvl = getattr(logging, LOG_ACCESS_LEVEL, logging.INFO)
+            logger.log(
+                _ok_lvl,
+                f"[REQ {request_id}] SUCCESS: {method} {path} - {response.status_code} in {duration:.3f}s",
             )
 
         response.headers["X-Request-Time"] = f"{duration:.3f}s"
@@ -1065,10 +1067,13 @@ def _get_faculty_avatar(email: str, fallback: str = "", tenant_id: Optional[str]
         return fallback or ""
     eff_tid = tenant_id if tenant_id is not None else (None if is_platform_context() and not current_support_tenant_id() else effective_tenant_id())
     ck = _fc_key(clean, eff_tid)
+    remote_gen = _shared_state.cache_gen_get(ck)
     with _faculty_cache_lock:
         cached = _faculty_avatar_cache.get(ck)
         if cached and (time.time() - cached[0]) < 60.0:
-            return cached[1] or fallback or ""
+            cached_gen = cached[2] if len(cached) > 2 else None
+            if remote_gen is None or cached_gen == remote_gen:
+                return cached[1] or fallback or ""
     try:
         if eff_tid:
             rows = repo.select(
@@ -1083,7 +1088,7 @@ def _get_faculty_avatar(email: str, fallback: str = "", tenant_id: Optional[str]
             with _faculty_cache_lock:
                 if len(_faculty_avatar_cache) > 1000:
                     _faculty_avatar_cache.clear()
-                _faculty_avatar_cache[ck] = (time.time(), val)
+                _faculty_avatar_cache[ck] = (time.time(), val, remote_gen)
             return val
     except Exception:
         pass
@@ -1130,10 +1135,12 @@ def _set_faculty_avatar(email: str, raw_pic: Any, tenant_id: Optional[str] = Non
             "key",
         )
     ck = _fc_key(clean_email, eff_tid)
+    new_gen = _shared_state.cache_gen_bump(ck)
     with _faculty_cache_lock:
         if len(_faculty_avatar_cache) > 1000:
             _faculty_avatar_cache.clear()
-        _faculty_avatar_cache[ck] = (time.time(), clean_pic)
+        _faculty_avatar_cache[ck] = (time.time(), clean_pic, new_gen)
+        _faculty_cache.pop(ck, None)
     return clean_pic
 
 
@@ -1233,17 +1240,22 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
         )
     if FACULTY_IDLE_TIMEOUT_MINUTES > 0:
         now_ts = time.time()
+        idle_ttl = FACULTY_IDLE_TIMEOUT_MINUTES * 60
         idle_key = f"{tok_tid or 'plat'}|{email}|{int(body.get('tv', 1))}"
-        with _faculty_cache_lock:
-            last_act = _faculty_idle_seen.get(idle_key)
-            if last_act is not None and (now_ts - last_act) > (FACULTY_IDLE_TIMEOUT_MINUTES * 60):
-                _faculty_idle_seen.pop(idle_key, None)
-                raise HTTPException(401, "Faculty session timed out due to inactivity. Please sign in again.")
-            if len(_faculty_idle_seen) > 2000:
-                cutoff = now_ts - (FACULTY_IDLE_TIMEOUT_MINUTES * 60)
-                for _ik in [k for k, ts in _faculty_idle_seen.items() if ts < cutoff]:
-                    _faculty_idle_seen.pop(_ik, None)
-            _faculty_idle_seen[idle_key] = now_ts
+        remote_ok = _shared_state.idle_touch(idle_key, now_ts, idle_ttl)
+        if remote_ok is False:
+            raise HTTPException(401, "Faculty session timed out due to inactivity. Please sign in again.")
+        if remote_ok is None:
+            with _faculty_cache_lock:
+                last_act = _faculty_idle_seen.get(idle_key)
+                if last_act is not None and (now_ts - last_act) > idle_ttl:
+                    _faculty_idle_seen.pop(idle_key, None)
+                    raise HTTPException(401, "Faculty session timed out due to inactivity. Please sign in again.")
+                if len(_faculty_idle_seen) > 2000:
+                    cutoff = now_ts - idle_ttl
+                    for _ik in [k for k, ts in _faculty_idle_seen.items() if ts < cutoff]:
+                        _faculty_idle_seen.pop(_ik, None)
+                _faculty_idle_seen[idle_key] = now_ts
     sv_tid = current_support_tenant_id() if (on_platform and user.get("role") == "SUPER_ADMIN" and not user.get("tenant_id")) else ""
     if sv_tid and not get_tenant_by_id(sv_tid):
         raise HTTPException(404, "Support View target tenant not found.")
@@ -2046,9 +2058,22 @@ async def student_portal_login(req: PortalLoginReq, request: Request):
             raise HTTPException(403, f"Security verification failed ({ts_reason}). Please try again.")
     ident = (req.identifier or "").strip()
     req_tid = current_tenant_id()
+    portal_lock_key = f"portal|{req_tid}|{ident.upper()}"
+    if account_lockout.is_locked(portal_lock_key):
+        remaining = account_lockout.get_remaining_lockout_seconds(portal_lock_key)
+        raise HTTPException(
+            429,
+            f"Too many failed portal login attempts. Account locked for {max(1, remaining // 60)} minute(s).",
+        )
     if not ip_limiter.hit(f"stu_portal|{ip}") or not login_limiter.hit(f"portal|{req_tid}|{ip}|{ident.upper()}"):
         raise HTTPException(429, "Too many portal login attempts. Please wait a moment.")
-    student = await run_in_threadpool(service.student_portal_login, ident, req.password, ip)
+    try:
+        student = await run_in_threadpool(service.student_portal_login, ident, req.password, ip)
+    except ServiceError as exc:
+        if exc.status in (401, 403) and getattr(exc, "lockout_count", True):
+            account_lockout.record_failure(portal_lock_key)
+        raise
+    account_lockout.clear_lockout(portal_lock_key)
     login_limiter.reset(f"portal|{req_tid}|{ip}|{ident.upper()}")
     token = sign_token(
         "student_portal",
@@ -5253,7 +5278,7 @@ async def ws_student(websocket: WebSocket):
                 except Exception:
                     pass
                 return
-            if msg.get("type") == "session_revoked" and msg.get("session_id") not in (
+            if msg.get("type") in ("session_revoked", "evacuate_workstation") and msg.get("session_id") not in (
                 None,
                 sid,
             ):
@@ -5835,8 +5860,11 @@ async def faculty_login(req: FacultyLogin, request: Request):
     else:
         await run_in_threadpool(repo.update, "faculty_users", upd_fields, {"email": email, "tenant_id": req_tid})
     if FACULTY_IDLE_TIMEOUT_MINUTES > 0:
+        idle_key = f"{(user.get('tenant_id') or 'plat')}|{email}|{int(user.get('token_version') or 1)}"
+        now_ts = time.time()
+        _shared_state.idle_set(idle_key, now_ts, FACULTY_IDLE_TIMEOUT_MINUTES * 60)
         with _faculty_cache_lock:
-            _faculty_idle_seen[f"{(user.get('tenant_id') or 'plat')}|{email}|{int(user.get('token_version') or 1)}"] = time.time()
+            _faculty_idle_seen[idle_key] = now_ts
     login_limiter.reset(f"fac|{rate_scope}|{ip}|{email}")
     token_tid = None if on_platform else req_tid
     token = sign_token(
@@ -9864,7 +9892,7 @@ async def ws_faculty(websocket: WebSocket):
             if user_role not in ("SUPER_ADMIN", "ADMIN") and msg_sid:
                 slot_obj = await run_in_threadpool(service.get_slot, msg_sid, True)
                 if slot_obj is None:
-                    slot_obj = service.get_deleted_slot_acl(msg_sid)
+                    slot_obj = await run_in_threadpool(service.get_deleted_slot_acl, msg_sid)
                 if not _ws_slot_ok(slot_obj):
                     continue
             await asyncio.wait_for(websocket.send_json(msg), timeout=5.0)

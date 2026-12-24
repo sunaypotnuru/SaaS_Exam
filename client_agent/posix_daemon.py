@@ -421,7 +421,7 @@ class PosixRecoveryCoordinator:
                         pass
                     return {"ok": False, "error": "Update .pkg SHA-256 verification failed"}
                 if not os.environ.get("PYTEST_CURRENT_TEST"):
-                    wait_pid = int(caller_pid or 0)
+                    wait_pid = int(caller_pid or req.get("caller_pid") or 0)
                     label = f"com.examproctor.updater.{os.getpid()}.{int(time.time())}.{_secrets.token_hex(4)}"
                     cmd_script = (
                         'pid="$1"; pkg="$2"; lbl="$3"; '

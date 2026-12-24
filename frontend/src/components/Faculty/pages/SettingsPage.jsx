@@ -1442,7 +1442,7 @@ function Access({ user, setUser }) {
           </Field>
           <button className="f-btn f-btn-primary f-btn-block">Grant access</button>
         </form>
-      ) : <section className="f-card"><p className="f-muted">Only the Super Administrator can manage accounts.</p></section>}
+      ) : <section className="f-card"><p className="f-muted">Only the College Administrator can manage accounts.</p></section>}
 
       {editUser && (
         <EditFacultyModal
@@ -1970,7 +1970,7 @@ function AcademicStructureSection({ user, initialTab = 'cohorts' }) {
               </button>
             </form>
           ) : (
-            <section className="f-card"><p className="f-muted">Only the Super Administrator can add or remove faculty designations.</p></section>
+            <section className="f-card"><p className="f-muted">Only the College Administrator can add or remove faculty designations.</p></section>
           )}
         </div>
       )}

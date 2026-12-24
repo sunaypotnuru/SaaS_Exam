@@ -516,7 +516,6 @@ class WindowsRecoveryCoordinator:
                 import secrets as _secrets
                 import shutil as _shutil
 
-                # Validate caller-supplied done_marker strictly (prevent arbitrary file overwrite as LocalSystem).
                 safe_marker = ""
                 if done_marker:
                     mrk_path = Path(done_marker)
@@ -524,6 +523,18 @@ class WindowsRecoveryCoordinator:
                     try:
                         mrk_resolved = mrk_path.resolve()
                         in_tmp = mrk_resolved.is_relative_to(tmp_root)
+                        if not in_tmp:
+                            parts_low = [p.lower() for p in mrk_resolved.parts]
+                            in_tmp = (
+                                len(parts_low) >= 8
+                                and parts_low[-1].startswith("done_")
+                                and parts_low[-2] in ("examproctorupdate", "examproctorsvcupdate")
+                                and parts_low[-3] == "temp"
+                                and parts_low[-4] == "local"
+                                and parts_low[-5] == "appdata"
+                                and parts_low[-7] == "users"
+                                and ".." not in mrk_path.parts
+                            )
                     except Exception:
                         mrk_resolved = mrk_path
                         in_tmp = False

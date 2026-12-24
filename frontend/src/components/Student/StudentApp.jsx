@@ -367,10 +367,14 @@ export default function StudentApp() {
     const revLow = (revoked || '').toLowerCase();
     const isEvacRevoked = revLow.includes('evacuat');
     const isFinishedRevoked = revoked && (
-      revLow.includes('complet') ||
-      revLow.includes('submit') ||
-      revLow.includes('conclud') ||
-      revLow.includes('finish') ||
+      revLow.includes('exam complet') ||
+      revLow.includes('exam submitted') ||
+      revLow.includes('exam concluded') ||
+      revLow.includes('exam finished') ||
+      revLow.includes('automatically submitted') ||
+      revLow.includes('force submitted') ||
+      revLow.includes('already submitted') ||
+      revLow.includes('session concluded') ||
       isEvacRevoked
     );
     if (isSubmitted || isFinishedRevoked) {
@@ -823,15 +827,19 @@ export default function StudentApp() {
           if (!alive) return;
           setMessages((prev) => {
             const incoming = r.messages || [];
-            const existingIds = new Set(prev.map((m) => m.id));
-            const newMsgs = incoming.filter((m) => !existingIds.has(m.id));
-            return newMsgs.length > 0 ? [...prev, ...newMsgs] : prev;
+            const byId = new Map();
+            for (const m of prev) if (m?.id) byId.set(m.id, m);
+            for (const m of incoming) if (m?.id) byId.set(m.id, m);
+            const merged = [...byId.values()].sort((a, b) =>
+              String(a.created_at || '').localeCompare(String(b.created_at || ''))
+            );
+            return merged;
           });
         })
         .catch(() => {});
     }
     return () => { alive = false; };
-  }, [state?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state?.status, connected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1035,8 +1043,18 @@ export default function StudentApp() {
   if (revoked) {
     const isDark = typeof document !== 'undefined' && document.body?.classList.contains('theme-dark');
     const inNativeShell = typeof window !== 'undefined' && !!window.ExamProctorShell?.finishExamSession;
-    const isEvac = revoked.toLowerCase().includes('evacuat');
-    const isFinished = revoked.toLowerCase().includes('complet') || revoked.toLowerCase().includes('submit') || revoked.toLowerCase().includes('conclud') || revoked.toLowerCase().includes('finish');
+    const revLow = revoked.toLowerCase();
+    const isEvac = revLow.includes('evacuat');
+    const isFinished = (
+      revLow.includes('exam complet') ||
+      revLow.includes('exam submitted') ||
+      revLow.includes('exam concluded') ||
+      revLow.includes('exam finished') ||
+      revLow.includes('automatically submitted') ||
+      revLow.includes('force submitted') ||
+      revLow.includes('already submitted') ||
+      revLow.includes('session concluded')
+    );
     return (
       <div className="stu-center">
         <div className="stu-card" style={{ maxWidth: 520, textAlign: 'center', borderTop: isEvac ? '4px solid #f59e0b' : isFinished ? '4px solid #10b981' : undefined }}>

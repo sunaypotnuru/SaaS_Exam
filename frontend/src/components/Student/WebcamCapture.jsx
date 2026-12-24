@@ -137,7 +137,10 @@ export default function WebcamCapture({
         return;
       }
       const video = videoRef.current;
-      const canvas = canvasRef.current;
+      const baseCanvas = canvasRef.current;
+      const canvas = document.createElement('canvas');
+      canvas.width = baseCanvas?.width || 320;
+      canvas.height = baseCanvas?.height || 240;
       const ctx = await captureVideoToCanvas(video, canvas);
       if (!ctx || !alive || pausedRef.current) {
         dispatchTelemetry(eventType, {
@@ -531,6 +534,10 @@ export default function WebcamCapture({
       if (!alive || pausedRef.current) return;
       const hasLive = !!(streamRef.current && streamRef.current.getVideoTracks().some((t) => t.readyState === 'live'));
       if (!hasLive) {
+        if (camRetryTimerId) {
+          clearTimeout(camRetryTimerId);
+          camRetryTimerId = null;
+        }
         camRetryCount = 0;
         stopActiveStream();
         initProctorMedia();
@@ -587,6 +594,18 @@ export default function WebcamCapture({
         audioStreamRef.current = aStream;
 
         const aTrack = aStream.getAudioTracks()[0];
+        if (aTrack) {
+          aTrack.addEventListener('ended', () => {
+            if (audioAlive && !pausedRef.current) {
+              studentApi.sendTelemetry('MICROPHONE_DISCONNECTED', { severity: 'LOW', points: 0 }).catch(() => {});
+            }
+          });
+          aTrack.addEventListener('mute', () => {
+            if (audioAlive && !pausedRef.current) {
+              studentApi.sendTelemetry('MICROPHONE_MUTED', { severity: 'LOW', points: 0 }).catch(() => {});
+            }
+          });
+        }
         if (aTrack && aTrack.label) {
           const aLabel = aTrack.label.toLowerCase();
           const VIRT_AUD_PAT = /(voicemeeter|vb-audio|virtual\s*audio|cable\s*input|cable\s*output|soundflower|blackhole)/i;

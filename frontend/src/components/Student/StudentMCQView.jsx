@@ -55,6 +55,15 @@ export default function StudentMCQView({
   const clippedHeight = useViewportHeightClip();
   const [showMessages, setShowMessages] = useState(false);
   const [enlargedDiagram, setEnlargedDiagram] = useState('');
+
+  useEffect(() => {
+    if (!enlargedDiagram) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setEnlargedDiagram('');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enlargedDiagram]);
   const [showAnomaliesModal, setShowAnomaliesModal] = useState(false);
   const [anomaliesLoading, setAnomaliesLoading] = useState(false);
   const anomalyHoverTimerRef = useRef(null);
@@ -387,6 +396,7 @@ export default function StudentMCQView({
           }
         }
         pendingMcqRef.current = pendingLocal;
+        setPendingMcqCount(Object.keys(pendingLocal).length);
         responsesRef.current = merged;
         setResponses(merged);
         if (Object.keys(pendingLocal).length > 0) {

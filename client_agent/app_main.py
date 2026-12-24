@@ -395,8 +395,16 @@ def _decode_logo_bytes(server_url: str, logo_url: str) -> Optional[bytes]:
             return None
         if not p_tgt.netloc or p_tgt.netloc.lower() != p_srv.netloc.lower():
             return None
+        class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(
+            _NoRedirectHandler(),
+            urllib.request.HTTPSHandler(context=_ssl_context()),
+        )
         req = urllib.request.Request(target_url, method="GET")
-        with urllib.request.urlopen(req, timeout=5, context=_ssl_context()) as resp:
+        with opener.open(req, timeout=5) as resp:
             data = resp.read(2 * 1024 * 1024)
             return data if data else None
     except Exception:
@@ -796,6 +804,7 @@ Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
                         "verb": "INSTALL_PKG_UPDATE",
                         "pkg_path": str(dest),
                         "sha256": expected_sha,
+                        "caller_pid": os.getpid(),
                     }
                 )
                 if isinstance(d_resp, dict) and d_resp.get("ok"):

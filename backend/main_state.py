@@ -335,13 +335,19 @@ def record_http_metric(status_code: int, duration_ms: float) -> None:
         if duration_ms > _http_latency_ms_max:
             _http_latency_ms_max = duration_ms
         _http_latency_samples.append(float(duration_ms))
+    try:
+        from shared_state import http_metric_record
+
+        http_metric_record(status_code, duration_ms)
+    except Exception:
+        pass
 
 
 def get_http_metrics_snapshot() -> Dict[str, Any]:
     with _http_metrics_lock:
         total = _http_requests_total
         samples = sorted(_http_latency_samples)
-        return {
+        snap: Dict[str, Any] = {
             "requests_total": total,
             "errors_4xx": _http_errors_4xx,
             "errors_5xx": _http_errors_5xx,
@@ -353,3 +359,13 @@ def get_http_metrics_snapshot() -> Dict[str, Any]:
             "latency_sample_count": len(samples),
             "metrics_scope": "worker",
         }
+    try:
+        from shared_state import http_metrics_cluster_snapshot
+
+        cluster = http_metrics_cluster_snapshot()
+        if cluster is not None:
+            snap["cluster"] = cluster
+            snap["metrics_scope"] = "worker+cluster"
+    except Exception:
+        pass
+    return snap

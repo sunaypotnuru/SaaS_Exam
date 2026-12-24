@@ -904,7 +904,9 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     assert "else if (isPlatform)" in branding_ctx and "else if (iconEl)" in branding_ctx
     for idx_file in (root / "frontend" / "index.html", root / "frontend" / "dist" / "index.html"):
         if idx_file.exists():
-            assert "/favicon.svg" in idx_file.read_text(encoding="utf-8")
+            idx_html = idx_file.read_text(encoding="utf-8")
+            assert ("/favicon.png" in idx_html) or ("/favicon.svg" in idx_html)
+    assert (root / "frontend" / "public" / "favicon.png").exists()
     assert (root / "frontend" / "public" / "favicon.svg").exists()
 
     # 9. Slot audio_proctoring toggle in SlotFormModal, SlotDetailPage, StudentApp

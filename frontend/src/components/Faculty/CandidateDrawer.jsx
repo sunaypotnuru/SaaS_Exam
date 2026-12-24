@@ -1248,6 +1248,8 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                 <span>Faculty Marks</span>
                 <input
                   type="number"
+                  min="0"
+                  step="0.5"
                   className="f-input"
                   value={marks}
                   onFocus={(e) => { if (String(e.target.value) === '0') e.target.select(); }}

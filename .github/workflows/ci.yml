@@ -994,11 +994,65 @@ jobs:
   # =============================================================================
   # 6. PIPELINE VERIFICATION SUMMARY
   # =============================================================================
+  pg17-schema-verify:
+    name: PostgreSQL 17 Schema & Migration Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ephemeral_pg_password
+          POSTGRES_DB: examproctor_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d examproctor_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Apply supabase_schema.sql and migration 010 idempotently
+        env:
+          PGPASSWORD: ci_ephemeral_pg_password
+        run: |
+          psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+          END $$;
+          SQL
+          psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 -f supabase_schema.sql
+          psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 -f migrations/010_rename_draft_fix.sql
+          psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            v_rls_off INT;
+            v_pol INT;
+            v_def TEXT;
+          BEGIN
+            SELECT COUNT(*) INTO v_rls_off FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity;
+            IF v_rls_off > 0 THEN RAISE EXCEPTION 'RLS disabled on % public tables', v_rls_off; END IF;
+            SELECT COUNT(*) INTO v_pol FROM pg_policies WHERE schemaname = 'public';
+            IF v_pol > 0 THEN RAISE EXCEPTION 'Unexpected public policies: %', v_pol; END IF;
+            SELECT pg_get_functiondef('public.rename_candidate_draft(text,text,text,text,jsonb)'::regprocedure) INTO v_def;
+            IF position('DELETE FROM public.code_drafts' in v_def) > position('INSERT INTO public.code_drafts' in v_def) THEN
+              RAISE EXCEPTION 'rename_candidate_draft must DELETE before INSERT';
+            END IF;
+          END $$;
+          SQL
+
   pipeline-summary:
     name: Pipeline Summary & Quality Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [detect-changes, frontend-build-test, backend-matrix-test, docker-build-verify, package-release-assets, publish-github-release]
+    needs: [detect-changes, frontend-build-test, backend-matrix-test, docker-build-verify, pg17-schema-verify, package-release-assets, publish-github-release]
     if: always()
 
     steps:
@@ -1013,6 +1067,7 @@ jobs:
             echo "| Frontend Build & Test | ${{ needs.frontend-build-test.result }} |"
             echo "| Backend Matrix Tests | ${{ needs.backend-matrix-test.result }} |"
             echo "| Docker Build & Verification | ${{ needs.docker-build-verify.result }} |"
+            echo "| PG17 Schema Verification | ${{ needs.pg17-schema-verify.result }} |"
             echo "| Release Asset Packaging | ${{ needs.package-release-assets.result }} |"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
@@ -1025,6 +1080,7 @@ jobs:
 
           if [ "${{ needs.frontend-build-test.result }}" != "success" ] || \
              [ "${{ needs.backend-matrix-test.result }}" != "success" ] || \
+             [ "${{ needs.pg17-schema-verify.result }}" != "success" ] || \
              { [ "${{ needs.docker-build-verify.result }}" != "success" ] && [ "${{ needs.docker-build-verify.result }}" != "skipped" ]; } || \
              [ "$PKG_OK" != "true" ]; then
             echo "One or more critical pipeline jobs failed." >> "$GITHUB_STEP_SUMMARY"

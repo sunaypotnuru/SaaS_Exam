@@ -73,7 +73,7 @@ class EventHub:
             except Exception as exc:
                 logger.warning("Valkey event listener unavailable, using in-memory hub: %s", exc)
 
-    def _publish_redis(self, target: str, payload: Dict[str, Any]) -> None:
+    def _publish_redis_sync(self, target: str, payload: Dict[str, Any]) -> None:
         url = self._effective_redis_url()
         if not url:
             return
@@ -108,6 +108,16 @@ class EventHub:
                 self._redis_pub = None
                 self._redis_pub_fail_until = time.monotonic() + 10.0
             logger.debug("Valkey publish failed (local dispatch still delivered): %s", exc)
+
+    def _publish_redis(self, target: str, payload: Dict[str, Any]) -> None:
+        if not self._effective_redis_url():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            self._publish_redis_sync(target, payload)
+            return
+        running.run_in_executor(None, self._publish_redis_sync, target, payload)
 
     async def _redis_listen_loop(self) -> None:
         try:

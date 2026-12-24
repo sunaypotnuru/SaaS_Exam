@@ -447,7 +447,7 @@ export default function SettingsPage({
           >
             <label className="f-field"><span>Email</span><input required type="email" value={newPlatAdmin.email} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, email: e.target.value })} placeholder="cofounder@domain.in" /></label>
             <label className="f-field"><span>Full Name</span><input required value={newPlatAdmin.full_name} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, full_name: e.target.value })} placeholder="Full name" /></label>
-            <label className="f-field"><span>Password</span><input required type="password" value={newPlatAdmin.password} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, password: e.target.value })} placeholder="Min 10 chars" /></label>
+            <label className="f-field"><span>Password</span><input required minLength={10} autoComplete="new-password" type="password" value={newPlatAdmin.password} onChange={(e) => setNewPlatAdmin({ ...newPlatAdmin, password: e.target.value })} placeholder="Min 10 chars" /></label>
             <div className="f-field"><button type="submit" disabled={adminBusy} className="f-btn f-btn-primary" style={{ width: '100%', justifyContent: 'center' }}><Plus size={14} /> Add SUPER_ADMIN</button></div>
           </form>
         </section>

@@ -575,7 +575,14 @@ class RateLimiter:
             return True
 
     def peek(self, key: str) -> bool:
-        """Returns True if the key is within limit without recording a hit."""
+        if self._redis is not None:
+            try:
+                raw = self._redis.get(self._redis_key(key))
+                if raw is None:
+                    return True
+                return int(raw) < self.limit
+            except Exception:
+                pass
         now = time.time()
         with self._lock:
             q = self._hits.get(key)
@@ -598,13 +605,17 @@ class RateLimiter:
             self._hits.pop(key, None)
 
     def get_count(self, key: str) -> int:
-        """Get current number of hits for a key within the sliding window."""
+        if self._redis is not None:
+            try:
+                raw = self._redis.get(self._redis_key(key))
+                return int(raw) if raw is not None else 0
+            except Exception:
+                pass
         now = time.time()
         with self._lock:
             q = self._hits.get(key)
             if q is None:
                 return 0
-            # Clean expired hits
             while q and now - q[0] > self.window:
                 q.popleft()
             if not q:

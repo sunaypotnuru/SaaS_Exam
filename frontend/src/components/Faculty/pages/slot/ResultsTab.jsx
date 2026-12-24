@@ -332,6 +332,7 @@ export default function ResultsTab({ slot, editor, isOwner: isOwnerProp, user, o
                           <input
                             className="f-input sm"
                             type="number"
+                            min="0"
                             step="0.5"
                             value={m.marks ?? (s?.faculty_marks ?? c.faculty_marks ?? 0)}
                             onFocus={(e) => { if (String(e.target.value) === '0') e.target.select(); }}

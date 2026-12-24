@@ -305,6 +305,77 @@ def debounce_acquire(kind: str, key: str, ttl_seconds: int = 60) -> Optional[boo
         return None
 
 
+def idle_touch(idle_key: str, now_ts: float, timeout_seconds: int) -> Optional[bool]:
+    cli = get_redis_client()
+    if cli is None or not idle_key:
+        return None
+    rk = f"ep:idle:{idle_key}"
+    ttl = max(60, int(timeout_seconds) + 300)
+    try:
+        raw = cli.get(rk)
+        if raw is not None:
+            last_act = float(raw)
+            if (now_ts - last_act) > timeout_seconds:
+                cli.delete(rk)
+                return False
+        cli.set(rk, str(now_ts), ex=ttl)
+        return True
+    except Exception as exc:
+        _mark_redis_failure(exc)
+        return None
+
+
+def idle_set(idle_key: str, now_ts: float, timeout_seconds: int) -> None:
+    cli = get_redis_client()
+    if cli is None or not idle_key:
+        return
+    try:
+        cli.set(f"ep:idle:{idle_key}", str(now_ts), ex=max(60, int(timeout_seconds) + 300))
+    except Exception as exc:
+        _mark_redis_failure(exc)
+
+
+def http_metric_record(status_code: int, duration_ms: float) -> None:
+    cli = get_redis_client()
+    if cli is None:
+        return
+    try:
+        pipe = cli.pipeline()
+        pipe.hincrby("ep:metrics:http", "total", 1)
+        if 400 <= status_code < 500:
+            pipe.hincrby("ep:metrics:http", "e4xx", 1)
+        elif status_code >= 500:
+            pipe.hincrby("ep:metrics:http", "e5xx", 1)
+        pipe.hincrbyfloat("ep:metrics:http", "ms_sum", float(duration_ms))
+        pipe.expire("ep:metrics:http", 86400)
+        pipe.execute()
+    except Exception as exc:
+        _mark_redis_failure(exc)
+
+
+def http_metrics_cluster_snapshot() -> Optional[Dict[str, Any]]:
+    cli = get_redis_client()
+    if cli is None:
+        return None
+    try:
+        raw = cli.hgetall("ep:metrics:http")
+        if not raw:
+            return None
+        total = int(float(raw.get("total") or 0))
+        e4xx = int(float(raw.get("e4xx") or 0))
+        e5xx = int(float(raw.get("e5xx") or 0))
+        ms_sum = float(raw.get("ms_sum") or 0.0)
+        return {
+            "requests_total": total,
+            "errors_4xx": e4xx,
+            "errors_5xx": e5xx,
+            "latency_ms_avg": round(ms_sum / total, 2) if total else 0.0,
+        }
+    except Exception as exc:
+        _mark_redis_failure(exc)
+        return None
+
+
 def redis_health_status() -> Dict[str, Any]:
     url = _current_redis_url()
     if not url:

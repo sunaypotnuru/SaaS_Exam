@@ -897,7 +897,17 @@ AS $$
 DECLARE
     v_item JSONB;
     v_count INTEGER := 0;
+    v_prefix TEXT := BTRIM(COALESCE(p_old_prefix, ''));
 BEGIN
+    IF v_prefix = '' THEN
+        RAISE EXCEPTION 'old_prefix must not be empty';
+    END IF;
+
+    DELETE FROM public.code_drafts
+    WHERE slot_id = p_slot_id
+      AND roll_number = UPPER(p_roll)
+      AND (file_path = v_prefix OR starts_with(file_path, v_prefix || '/'));
+
     FOR v_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_moves, '[]'::jsonb))
     LOOP
         INSERT INTO public.code_drafts (
@@ -919,11 +929,6 @@ BEGIN
             updated_at = NOW();
         v_count := v_count + 1;
     END LOOP;
-
-    DELETE FROM public.code_drafts
-    WHERE slot_id = p_slot_id
-      AND roll_number = UPPER(p_roll)
-      AND (file_path = p_old_prefix OR starts_with(file_path, p_old_prefix || '/'));
 
     RETURN v_count;
 END;

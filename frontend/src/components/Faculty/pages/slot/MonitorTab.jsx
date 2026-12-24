@@ -40,15 +40,24 @@ function MonitorCardClock({ started, stopped, remainingSeconds, isPaused, fetche
   return <span className={`f-cand-time ${remaining < 600 ? 'low' : ''}`}>{fmtClock(remaining)}</span>;
 }
 
+function SharedMonitorClockProvider({ active, children }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [active]);
+  return (
+    <SharedMonitorClockContext.Provider value={now}>
+      {children}
+    </SharedMonitorClockContext.Provider>
+  );
+}
+
 export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
   const toast = useToast();
   const { data, reload, loading, fetchedAt } = useAsync(() => facultyApi.candidates(slot.id), [slot.id], { interval: 45000 });
-  const [sharedNow, setSharedNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status)) return undefined;
-    const t = setInterval(() => setSharedNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [slot?.status]);
+  const clockActive = !['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status);
   const [baseSnapTime, setBaseSnapTime] = useState(() => Date.now());
   const [snapTimes, setSnapTimes] = useState({});
   const [snapErrors, setSnapErrors] = useState({});
@@ -500,7 +509,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       ) : list.length === 0 ? (
         <Empty text="No candidates match the selected filters." />
       ) : (
-        <SharedMonitorClockContext.Provider value={sharedNow}>
+        <SharedMonitorClockProvider active={clockActive}>
           <div className="f-cand-grid" style={viewMode === 'webcam' ? { gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' } : {}}>
           {list.map((c) => {
             const stopped = slot?.status === 'COMPLETED' || c.status === 'SUBMITTED' || !!c.timing?.stopped;
@@ -551,7 +560,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
                         ) : (
                           <AuthImage
                             loading="lazy"
-                            key={`${c.roll_number}-${snapTimes[c.roll_number] || baseSnapTime}`}
+                            key={c.roll_number}
                             path={facultyApi.candSnapshotUrl(slot.id, c.roll_number, 'latest', snapTimes[c.roll_number] || baseSnapTime)}
                             alt={c.roll_number}
                             onLoad={() => setSnapErrors((prev) => (prev[c.roll_number] ? { ...prev, [c.roll_number]: false } : prev))}
@@ -652,7 +661,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
             );
           })}
           </div>
-        </SharedMonitorClockContext.Provider>
+        </SharedMonitorClockProvider>
       )}
 
       {activeRoll && (

@@ -480,7 +480,7 @@ export default function TenantOnboardingEditor({
                           </div>
                           {resetId === a.id && (
                             <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                              <input className="f-input sm" value={resetPw} onChange={(e) => setResetPw(e.target.value)} style={{ width: 150 }} />
+                              <input className="f-input sm" type="password" minLength={10} autoComplete="new-password" placeholder="Min 10 chars" value={resetPw} onChange={(e) => setResetPw(e.target.value)} style={{ width: 150 }} />
                               <button type="button" className="f-btn sm f-btn-primary" onClick={() => handleResetPw(a.id)}>Save</button>
                             </div>
                           )}
@@ -500,7 +500,7 @@ export default function TenantOnboardingEditor({
                     <div style={{ display: 'flex', gap: 4 }}>
                       <div className="f-input-icon" style={{ flex: 1 }}>
                         <KeyRound size={14} />
-                        <input required type={showPw ? 'text' : 'password'} value={adminForm.password} onChange={(e) => setAdminForm((p) => ({ ...p, password: e.target.value }))} placeholder="Min 10 chars" />
+                        <input required minLength={10} autoComplete="new-password" type={showPw ? 'text' : 'password'} value={adminForm.password} onChange={(e) => setAdminForm((p) => ({ ...p, password: e.target.value }))} placeholder="Min 10 chars" />
                         <button type="button" className="f-pw-toggle" onClick={() => setShowPw((v) => !v)}>{showPw ? <EyeOff size={14} /> : <Eye size={14} />}</button>
                       </div>
                       <button type="button" className="f-btn sm" onClick={() => { setAdminForm((p) => ({ ...p, password: generateStrongPassword(14) })); setShowPw(true); }} title="Generate strong password"><RefreshCw size={12} /></button>

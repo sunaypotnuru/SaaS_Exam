@@ -125,15 +125,15 @@ def set_academic_years(years: List[str], tenant_id: str = "") -> List[str]:
 
 
 def validate_profile_pic_b64(raw_pic: Any) -> str:
-    """Validate and normalize a base64-encoded image data URL (or empty string to clear)."""
     pic = str(raw_pic or "").strip()
     if not pic:
         return ""
-    if not re.match(
-        r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$",
+    m = re.match(
+        r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$",
         pic,
         re.IGNORECASE,
-    ):
+    )
+    if not m:
         raise ServiceError(
             400,
             "Profile picture must be a base64-encoded PNG, JPG, WEBP, or GIF image.",
@@ -143,6 +143,42 @@ def validate_profile_pic_b64(raw_pic: Any) -> str:
             413,
             "Profile picture is too large. Upload an image smaller than 350 KB.",
         )
+    declared = m.group(1).lower()
+    if declared == "jpg":
+        declared = "jpeg"
+    try:
+        raw_bytes = base64.b64decode(m.group(2), validate=True)
+    except Exception:
+        raise ServiceError(400, "Profile picture contains invalid base64 data.")
+    if len(raw_bytes) < 12:
+        raise ServiceError(400, "Profile picture image data is empty or corrupt.")
+    detected = ""
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        detected = "png"
+    elif raw_bytes.startswith(b"\xff\xd8\xff"):
+        detected = "jpeg"
+    elif raw_bytes.startswith((b"GIF87a", b"GIF89a")):
+        detected = "gif"
+    elif raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        detected = "webp"
+    if not detected or detected != declared:
+        raise ServiceError(400, "Profile picture file signature does not match the declared image format.")
+    try:
+        from PIL import Image
+
+        prev_max = Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS = 4_096 * 4_096
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                w, h = img.size
+                if w <= 0 or h <= 0 or w > 4096 or h > 4096:
+                    raise ServiceError(400, "Profile picture dimensions must not exceed 4096x4096 pixels.")
+        finally:
+            Image.MAX_IMAGE_PIXELS = prev_max
+    except ServiceError:
+        raise
+    except Exception:
+        raise ServiceError(400, "Profile picture could not be decoded as a valid image.")
     return pic
 
 
@@ -4951,10 +4987,10 @@ class ExamService:
             matched = rows[0] if rows else None
 
         if matched:
-            if not matched.get("is_active", True):
-                raise ServiceError(403, "Student account is archived. Contact your college administrator.")
             if not verify_password(pwd, matched.get("password_hash") or ""):
                 raise ServiceError(401, "Invalid roll number / email or password.")
+            if not matched.get("is_active", True):
+                raise ServiceError(403, "Student account is archived. Contact your college administrator.")
             if needs_rehash(matched.get("password_hash")):
                 try:
                     repo.update(
@@ -9908,10 +9944,19 @@ th{{background:#f1f5f9;}}
                     "last_user_agent": "",
                     "client_fingerprint": "",
                     "active_session_id": "",
+                    "agent_info": {},
                     "updated_at": now,
                 },
                 {"id": c["id"], "tenant_id": eff_tid},
             )
+            try:
+                if sid:
+                    repo.delete(
+                        "security_telemetry",
+                        {"tenant_id": eff_tid, "slot_id": sid, "roll_number": clean_roll},
+                    )
+            except Exception as exc:
+                logger.warning(f"[DPDP TELEMETRY CLEANUP] {eff_tid}/{sid}/{clean_roll}: {exc}")
             if sid:
                 try:
                     snap_dir = snapshot_manager.get_snapshot_dir(sid, clean_roll, create=False, tenant_id=eff_tid)

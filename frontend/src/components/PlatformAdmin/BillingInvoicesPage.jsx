@@ -36,6 +36,7 @@ export default function BillingInvoicesPage({
   onOpenBankSettings,
   flash,
 }) {
+  const sym = platConfig?.currency_symbol || '₹';
   const [invAction, setInvAction] = useState(() => ({
     id: '',
     mode: '',
@@ -154,15 +155,15 @@ export default function BillingInvoicesPage({
         </div>
         <div className="f-stat tone-slate">
           <div className="f-stat-icon"><CreditCard size={20} /></div>
-          <div><div className="f-stat-val">₹{Number(billing?.total_base_inr || 0).toFixed(2)}</div><div className="f-stat-label">Base Amount</div></div>
+          <div><div className="f-stat-val">{sym}{Number(billing?.total_base_inr || 0).toFixed(2)}</div><div className="f-stat-label">Base Amount</div></div>
         </div>
         <div className="f-stat tone-amber">
           <div className="f-stat-icon"><CreditCard size={20} /></div>
-          <div><div className="f-stat-val">₹{Number(billing?.total_gst_inr || 0).toFixed(2)}</div><div className="f-stat-label">{defaultGstLabel}</div></div>
+          <div><div className="f-stat-val">{sym}{Number(billing?.total_gst_inr || 0).toFixed(2)}</div><div className="f-stat-label">{defaultGstLabel}</div></div>
         </div>
         <div className="f-stat tone-green">
           <div className="f-stat-icon"><CheckCircle2 size={20} /></div>
-          <div><div className="f-stat-val">₹{Number(billing?.total_inr || 0).toFixed(2)}</div><div className="f-stat-label">Total Payable</div></div>
+          <div><div className="f-stat-val">{sym}{Number(billing?.total_inr || 0).toFixed(2)}</div><div className="f-stat-label">Total Payable</div></div>
         </div>
       </div>
 
@@ -174,7 +175,7 @@ export default function BillingInvoicesPage({
         <div className="f-table-wrap">
           <table className="f-table">
             <thead>
-              <tr><th>College</th><th>Students</th><th>Base (₹)</th><th>GST (₹)</th><th>Total (₹)</th></tr>
+              <tr><th>College</th><th>Students</th><th>Base ({sym})</th><th>GST ({sym})</th><th>Total ({sym})</th></tr>
             </thead>
             <tbody>
               {(billing?.tenants || []).map((t) => (
@@ -208,7 +209,7 @@ export default function BillingInvoicesPage({
             <div><span>State / Place of Supply</span><b>{activeTenant.state ? `${activeTenant.state}${activeTenant.state_code ? ` (${activeTenant.state_code})` : ''}` : (activeTenant.state_code || '—')}</b></div>
             <div><span>Address</span><b>{[activeTenant.address_line1, activeTenant.city, activeTenant.postal_code].filter(Boolean).join(', ') || '—'}</b></div>
             <div><span>Billing Contact</span><b>{activeTenant.billing_contact_email || activeTenant.primary_contact_email || '—'}</b></div>
-            <div><span>Unit Rate &amp; GST</span><b>₹{((activeTenant.unit_price_paise ?? 0) / 100).toFixed(2)} + {((activeTenant.gst_rate_bps ?? 0) / 100).toFixed(2)}%</b></div>
+            <div><span>Unit Rate &amp; GST</span><b>{sym}{((activeTenant.unit_price_paise ?? 0) / 100).toFixed(2)} + {((activeTenant.gst_rate_bps ?? 0) / 100).toFixed(2)}%</b></div>
             <div><span>Seat Quota</span><b>{activeTenant.seat_quota != null ? activeTenant.seat_quota : 'Unlimited (PAYG)'}</b></div>
             <div><span>Billable ({activeTenant.active_semester_code || '—'})</span><b>{activeSummary?.billable_students ?? activeTenant.billable_current_sem ?? 0} students</b></div>
             <div><span>Contract Window</span><b>{activeTenant.contract_start_date || '—'} → {activeTenant.contract_end_date || 'Open'}</b></div>
@@ -275,7 +276,7 @@ export default function BillingInvoicesPage({
                     <th>Sem / FY</th>
                     <th>Status</th>
                     <th>Split</th>
-                    <th>Total / Due (₹)</th>
+                    <th>Total / Due ({sym})</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
@@ -287,9 +288,9 @@ export default function BillingInvoicesPage({
                       <td><span className="f-tag">{inv.status}</span></td>
                       <td>{Number(inv.cgst_paise || 0) > 0 ? 'CGST+SGST' : 'IGST'}</td>
                       <td>
-                        <b>₹{Number(inv.total_amount_inr || 0).toFixed(2)}</b>
+                        <b>{sym}{Number(inv.total_amount_inr || 0).toFixed(2)}</b>
                         <div className="f-sub">
-                          Paid ₹{Number(inv.amount_paid_inr || 0).toFixed(2)} · TDS ₹{Number(inv.tds_deducted_inr || 0).toFixed(2)} · Due ₹{Number(inv.balance_due_inr || 0).toFixed(2)}
+                          Paid {sym}{Number(inv.amount_paid_inr || 0).toFixed(2)} · TDS {sym}{Number(inv.tds_deducted_inr || 0).toFixed(2)} · Due {sym}{Number(inv.balance_due_inr || 0).toFixed(2)}
                         </div>
                       </td>
                       <td>
@@ -378,8 +379,8 @@ export default function BillingInvoicesPage({
                               <option value="OTHER">OTHER</option>
                             </select>
                             <input type="date" className="f-input sm" style={{ width: 132 }} aria-label="Payment date" value={invAction.payment_date} onChange={(e) => setInvAction((p) => ({ ...p, payment_date: e.target.value }))} />
-                            <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 100 }} aria-label="Amount received in rupees" placeholder="Received ₹" value={invAction.amount_inr} onChange={(e) => setInvAction((p) => ({ ...p, amount_inr: e.target.value }))} />
-                            <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 88 }} aria-label="TDS deducted in rupees" placeholder="TDS ₹" value={invAction.tds_inr} onChange={(e) => setInvAction((p) => ({ ...p, tds_inr: e.target.value }))} />
+                            <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 100 }} aria-label="Amount received" placeholder={`Received ${sym}`} value={invAction.amount_inr} onChange={(e) => setInvAction((p) => ({ ...p, amount_inr: e.target.value }))} />
+                            <input type="number" step="0.01" min="0" className="f-input sm" style={{ width: 88 }} aria-label="TDS deducted" placeholder={`TDS ${sym}`} value={invAction.tds_inr} onChange={(e) => setInvAction((p) => ({ ...p, tds_inr: e.target.value }))} />
                             <input className="f-input sm" style={{ width: 145 }} aria-label="TDS section note" placeholder="TDS note (e.g. Sec 393)" value={invAction.tds_section_note} onChange={(e) => setInvAction((p) => ({ ...p, tds_section_note: e.target.value }))} />
                             <button
                               type="button"

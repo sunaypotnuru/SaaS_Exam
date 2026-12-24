@@ -31,8 +31,17 @@ services:
       MAX_CONCURRENT_PASSWORD_HASHES: ${MAX_CONCURRENT_PASSWORD_HASHES:-2}
     ports:
       - "${HOST_PORT:-8473}:8000"
+    cap_drop:
+      - ALL
     cap_add:
-      - NET_ADMIN          # sandbox egress firewall (see docker-entrypoint.sh)
+      - NET_ADMIN
+      - NET_RAW
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - KILL
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 90s

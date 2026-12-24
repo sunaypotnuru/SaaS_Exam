@@ -780,12 +780,19 @@ export const facultyApi = {
   getExportJob: (id, jobId) => f('GET', `/faculty/slots/${enc(id)}/export-job/${enc(jobId)}`),
   similarity: (id, threshold) => f('GET', `/faculty/slots/${enc(id)}/similarity?threshold=${threshold}`),
   slotAudit: (id) => f('GET', `/faculty/slots/${enc(id)}/audit`),
-  audit: (limit = 300) => f('GET', `/faculty/audit?limit=${limit}`),
+  audit: (limit = 300, offset = 0) => f('GET', `/faculty/audit?limit=${enc(limit)}&offset=${enc(offset)}`),
   verifyEvidence: (file) => { const fd = new FormData(); fd.append('file', file); return f('POST', '/faculty/verify-evidence', fd); },
   subjects: () => f('GET', '/faculty/subjects'),
   addSubject: (body) => f('POST', '/faculty/subjects', body),
   deleteSubject: (id) => f('DELETE', `/faculty/subjects/${enc(id)}`),
-  students: (year) => f('GET', `/faculty/students${year && year !== 'ALL' ? `?year=${enc(year)}` : ''}`),
+  students: (year, opts = {}) => {
+    const params = [];
+    if (year && year !== 'ALL') params.push(`year=${enc(year)}`);
+    if (opts.includeArchived) params.push('include_archived=true');
+    if (opts.limit != null) params.push(`limit=${enc(opts.limit)}`);
+    if (opts.offset) params.push(`offset=${enc(opts.offset)}`);
+    return f('GET', `/faculty/students${params.length ? `?${params.join('&')}` : ''}`);
+  },
   addStudent: (body) => f('POST', '/faculty/students', body),
   bulkStudents: (students) => f('POST', '/faculty/students/bulk', { students }),
   uploadStudents: (file, target_year, override_year = true) => {
@@ -906,8 +913,8 @@ export const platformApi = {
     }
     setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   },
-  audit: (limit = 300, tenantId = '') => {
-    const params = [`limit=${enc(limit)}`];
+  audit: (limit = 300, tenantId = '', offset = 0) => {
+    const params = [`limit=${enc(limit)}`, `offset=${enc(offset)}`];
     if (tenantId) params.push(`tenant_id=${enc(tenantId)}`);
     return f('GET', `/platform/audit?${params.join('&')}`);
   },

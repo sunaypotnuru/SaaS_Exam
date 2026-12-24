@@ -64,6 +64,7 @@ def _get_device_mac_address() -> str:
     candidates: List[str] = []
     try:
         import psutil  # type: ignore
+        import socket
         stats = psutil.net_if_stats()
         ranked: List[Tuple[int, str]] = []
         for iface, addrs in psutil.net_if_addrs().items():
@@ -71,7 +72,10 @@ def _get_device_mac_address() -> str:
             is_up = bool(st and getattr(st, "isup", False))
             low_name = str(iface or "").lower()
             is_loop = "loopback" in low_name or low_name == "lo"
+            link_fams = {f for f in (getattr(psutil, "AF_LINK", None), getattr(socket, "AF_PACKET", None)) if f is not None}
             for addr in addrs:
+                if link_fams and getattr(addr, "family", None) not in link_fams:
+                    continue
                 raw = getattr(addr, "address", None)
                 if not raw:
                     continue

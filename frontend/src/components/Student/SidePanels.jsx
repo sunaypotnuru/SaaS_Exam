@@ -149,11 +149,14 @@ export function DatabasePanel({ dialect }) {
 }
 
 export function MessagesPanel({ messages }) {
+  const ordered = [...messages].sort((a, b) =>
+    String(b.created_at || '').localeCompare(String(a.created_at || ''))
+  );
   return (
     <div className="side-scroll">
       <div className="side-title"><MessageSquare size={15} /> Invigilator messages</div>
-      {messages.length === 0 && <div className="side-note">No messages yet.</div>}
-      {[...messages].reverse().map((m) => (
+      {ordered.length === 0 && <div className="side-note">No messages yet.</div>}
+      {ordered.map((m) => (
         <div key={m.id} className="msg-card">
           <div className="msg-meta">{m.sender || 'Invigilator'} · {m.created_at ? new Date(m.created_at).toLocaleTimeString() : ''}{m.roll_number ? ' · to you' : ''}</div>
           <div>{m.message}</div>
