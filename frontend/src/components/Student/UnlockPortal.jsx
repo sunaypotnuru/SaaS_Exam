@@ -408,7 +408,7 @@ export default function UnlockPortal() {
             color: '#93c5fd',
           }}
         >
-          <span>{brandName ? `${brandName} • ${portalTitle}` : portalTitle}</span>
+          <span>{brandName && !portalTitle.toLowerCase().startsWith(brandName.toLowerCase()) ? `${brandName} • ${portalTitle}` : portalTitle}</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <ShieldCheck size={14} color="#34d399" /> Official Recovery Portal
           </span>

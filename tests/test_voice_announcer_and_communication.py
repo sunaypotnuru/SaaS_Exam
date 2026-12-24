@@ -901,7 +901,7 @@ def test_faculty_portal_bugfixes_and_alignment(client, fac):
     exam_logo_jsx = (root / "frontend" / "src" / "components" / "Common" / "ExamLogo.jsx").read_text(encoding="utf-8")
     branding_ctx = (root / "frontend" / "src" / "context" / "BrandingContext.jsx").read_text(encoding="utf-8")
     assert "DefaultCrestSvg" not in exam_logo_jsx
-    assert "else if (isPlatform)" in branding_ctx and "else if (iconEl)" in branding_ctx
+    assert "_isPublicShowcaseHost()" in branding_ctx and "'/favicon.png'" in branding_ctx
     for idx_file in (root / "frontend" / "index.html", root / "frontend" / "dist" / "index.html"):
         if idx_file.exists():
             idx_html = idx_file.read_text(encoding="utf-8")

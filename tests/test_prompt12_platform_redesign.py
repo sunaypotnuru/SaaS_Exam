@@ -101,6 +101,22 @@ def test_platform_branding_isolation_and_xss_rejection(p12_ctx):
     assert cb["logo_url"] == ""
     assert "console_subtitle" not in cb
 
+    assert client.post(
+        f"/api/platform/tenants/{tid}/invoices",
+        headers=hdr,
+        json={"semester_code": "2026-ODD"},
+    ).status_code == 400
+    from database import repo
+    repo.insert("semester_billing_ledger", {
+        "id": f"led-p12-{tid}",
+        "tenant_id": tid,
+        "semester_code": "2026-ODD",
+        "student_id": f"stu-p12-{tid}",
+        "roll_number_snapshot": "P12001",
+        "first_slot_id": "slot-p12",
+        "unit_price_paise": 10000,
+        "gst_rate_bps": 1800,
+    })
     r_inv = client.post(
         f"/api/platform/tenants/{tid}/invoices",
         headers=hdr,

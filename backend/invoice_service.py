@@ -376,6 +376,8 @@ def generate_draft_invoice(
         )
     summary = compute_billing_summary(tenant_id, semester_code=sem)
     base_paise = int(summary["base_amount_paise"])
+    if base_paise <= 0 or int(summary["billable_students"]) <= 0:
+        raise ValueError("Cannot generate an invoice with 0 billable students or INR 0.00 total.")
     gst_bps = int(tenant.get("gst_rate_bps") if tenant.get("gst_rate_bps") is not None else GST_RATE_BPS)
     unit_paise = int(tenant.get("unit_price_paise") if tenant.get("unit_price_paise") is not None else BILLING_UNIT_PAISE)
     seller_sc = SELLER_STATE_CODE
@@ -581,6 +583,8 @@ def transition_invoice(
     if tgt == "ISSUED":
         if cur != "DRAFT":
             raise ValueError(f"Only DRAFT invoices can be issued (current: {cur}).")
+        if int(inv.get("billable_students") or 0) <= 0 or int(inv.get("total_amount_paise") or 0) <= 0:
+            raise ValueError("Cannot issue an invoice with 0 billable students or INR 0.00 total.")
         patch["issued_at"] = now
     elif tgt == "PAID":
         if cur not in ("ISSUED", "PARTIALLY_PAID"):

@@ -4,11 +4,11 @@ import base64
 import binascii
 import copy
 import hashlib
+import io
 import json
 import logging
 import re
 import smtplib
-import struct
 import threading
 import time
 import uuid
@@ -272,7 +272,7 @@ def _default_config() -> Dict[str, Any]:
             {
                 "step": "03",
                 "title": "Run calm, monitored exams",
-                "body": "Students join through the desktop launcher or browser while faculty track progress, answer doubts, and handle recoveries live.",
+                "body": "Students take live exams inside the ExamProctor desktop app while faculty monitor progress, answer doubts, and handle recoveries live; browsers handle portal login, results, and downloads.",
             },
             {
                 "step": "04",
@@ -848,47 +848,39 @@ def validate_and_save_partners(items: List[Dict[str, Any]]) -> List[Dict[str, An
     return out
 
 
+def _decode_and_check_image_pillow(raw: bytes, expected_mime: str) -> Tuple[int, int]:
+    from PIL import Image
+
+    prev_max = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = 4_096 * 4_096
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            if w <= 0 or h <= 0 or w > 4096 or h > 4096:
+                raise ValueError("Image dimensions must be between 1x1 and 4096x4096 pixels.")
+            fmt_map = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
+            actual_mime = fmt_map.get(str(img.format or "").upper())
+            if actual_mime != expected_mime:
+                raise ValueError("Image file content does not match the declared format.")
+            return int(w), int(h)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Image could not be decoded safely as a valid PNG, JPEG, or WebP file.") from exc
+    finally:
+        Image.MAX_IMAGE_PIXELS = prev_max
+
+
 def _detect_image_mime_and_size(raw: bytes) -> Tuple[str, int, int]:
     if raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) >= 24:
-        w, h = struct.unpack(">II", raw[16:24])
-        return "image/png", int(w), int(h)
+        w, h = _decode_and_check_image_pillow(raw, "image/png")
+        return "image/png", w, h
     if raw.startswith(b"\xff\xd8\xff"):
-        w, h = 0, 0
-        try:
-            idx = 2
-            while idx + 9 < len(raw):
-                if raw[idx] != 0xFF:
-                    idx += 1
-                    continue
-                marker = raw[idx + 1]
-                if marker in (0xC0, 0xC1, 0xC2):
-                    h, w = struct.unpack(">HH", raw[idx + 5 : idx + 9])
-                    break
-                if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
-                    idx += 2
-                    continue
-                seg_len = struct.unpack(">H", raw[idx + 2 : idx + 4])[0]
-                idx += 2 + seg_len
-        except Exception:
-            pass
-        return "image/jpeg", int(w), int(h)
+        w, h = _decode_and_check_image_pillow(raw, "image/jpeg")
+        return "image/jpeg", w, h
     if raw.startswith(b"RIFF") and len(raw) >= 30 and raw[8:12] == b"WEBP":
-        w, h = 0, 0
-        try:
-            chunk = raw[12:16]
-            if chunk == b"VP8X" and len(raw) >= 30:
-                w = 1 + int.from_bytes(raw[24:27], "little")
-                h = 1 + int.from_bytes(raw[27:30], "little")
-            elif chunk == b"VP8 " and len(raw) >= 30:
-                w = struct.unpack("<H", raw[26:28])[0] & 0x3FFF
-                h = struct.unpack("<H", raw[28:30])[0] & 0x3FFF
-            elif chunk == b"VP8L" and len(raw) >= 25:
-                bits = struct.unpack("<I", raw[21:25])[0]
-                w = (bits & 0x3FFF) + 1
-                h = ((bits >> 14) & 0x3FFF) + 1
-        except Exception:
-            pass
-        return "image/webp", int(w), int(h)
+        w, h = _decode_and_check_image_pillow(raw, "image/webp")
+        return "image/webp", w, h
     head = raw[:256].lstrip().lower()
     if head.startswith((b"<svg", b"<?xml", b"<!doctype", b"<html", b"<script")):
         raise ValueError("SVG, XML, HTML, and script payloads are strictly rejected.")
@@ -1139,6 +1131,37 @@ def build_founder_login_url(request: Request) -> str:
     return f"{scheme}://{config.ADMIN_SUBDOMAIN}.localhost"
 
 
+def _platform_brand_asset_url(kind: str, raw_val: str) -> str:
+    val = str(raw_val or "").strip()
+    if not val:
+        return "/examproctor-logo.png" if kind == "logo" else "/favicon.png"
+    if val.startswith("data:image/"):
+        tag = hashlib.sha256(val.encode("utf-8")).hexdigest()[:12]
+        return f"/api/public/platform-asset/{kind}?v={tag}"
+    return val
+
+
+def get_platform_brand_asset_binary(kind: str) -> Optional[Tuple[bytes, str, str]]:
+    from platform_api import get_platform_branding
+
+    if kind not in ("logo", "favicon"):
+        return None
+    pbrand = get_platform_branding()
+    raw_val = str(pbrand.get("logo_url" if kind == "logo" else "favicon_url") or "").strip()
+    if not raw_val.startswith("data:image/") or "," not in raw_val:
+        return None
+    hdr, b64_part = raw_val.split(",", 1)
+    m = re.match(r"^data:(image/(?:png|jpeg|webp));base64$", hdr.strip(), re.I)
+    if not m:
+        return None
+    try:
+        raw = base64.b64decode(re.sub(r"\s+", "", b64_part), validate=True)
+    except Exception:
+        return None
+    etag = f'"{hashlib.sha256(raw).hexdigest()[:24]}"'
+    return raw, m.group(1).lower(), etag
+
+
 def build_public_website_payload(request: Request) -> Dict[str, Any]:
     from platform_api import get_platform_branding
 
@@ -1146,7 +1169,9 @@ def build_public_website_payload(request: Request) -> Dict[str, Any]:
     partners = [p for p in get_partners() if p.get("active", True)]
     assets = list_asset_metadata()
     asset_map = {a["id"]: a for a in assets}
-    pbrand = get_platform_branding()
+    pbrand = dict(get_platform_branding() or {})
+    pbrand["logo_url"] = _platform_brand_asset_url("logo", pbrand.get("logo_url") or "")
+    pbrand["favicon_url"] = _platform_brand_asset_url("favicon", pbrand.get("favicon_url") or "")
     ts_cfg = public_turnstile_config()
     return {
         "published": bool(cfg.get("published", True)),
@@ -1247,6 +1272,22 @@ def get_public_website(request: Request, response: Response):
     for k, v in hdrs.items():
         response.headers[k] = v
     return payload
+
+
+@public_router.get("/platform-asset/{kind}")
+def get_public_platform_asset(kind: str, request: Request):
+    got = get_platform_brand_asset_binary(kind)
+    if not got:
+        raise HTTPException(404, "Platform asset not found.")
+    raw, mime, etag = got
+    hdrs = {
+        "ETag": etag,
+        "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers=hdrs)
+    return Response(content=raw, media_type=mime, headers=hdrs)
 
 
 @public_router.get("/site-assets/{asset_id}")

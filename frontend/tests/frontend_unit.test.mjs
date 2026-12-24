@@ -427,3 +427,23 @@ test('Audit closure fixes (messages reconnect/sort, MCQ Escape+count, WebcamCapt
   const cd = readSrc('components/Faculty/CandidateDrawer.jsx');
   assert.match(cd, /min="0"/);
 });
+
+test('Prompt 14 verify-first polish (SYS badge, favicon fallback, security icons, singular/plural, billing guards)', async () => {
+  const pu = await import('../src/components/PlatformAdmin/platformUtils.js');
+  assert.equal(pu.formatShortBadge('EXAM', 'default'), 'SYS');
+  assert.equal(pu.formatShortBadge('', 'default'), 'SYS');
+  assert.equal(pu.formatShortBadge('EXAM', 'demo'), 'EXAM');
+
+  assert.match(readSrc('context/BrandingContext.jsx'), /'\/favicon\.png'/);
+  assert.match(readSrc('components/PlatformAdmin/BillingInvoicesPage.jsx'), /Platform Totals \(All Colleges\)/);
+  assert.match(readSrc('components/PlatformAdmin/BillingInvoicesPage.jsx'), /height: 'min\(76vh, 760px\)'/);
+  assert.match(readSrc('components/PlatformAdmin/BillingInvoicesPage.jsx'), /SELLER_LEGAL_NAME/);
+  assert.match(readSrc('components/PublicSite/PublicSiteApp.jsx'), /const SECURITY_ICONS =/);
+  assert.match(readSrc('components/Student/StudentPortalDashboard.jsx'), /Why can&apos;t I start/);
+  assert.match(readSrc('components/Student/UnlockPortal.jsx'), /startsWith\(brandName\.toLowerCase\(\)\)/);
+  assert.match(readSrc('components/PlatformAdmin/SettingsPage.jsx'), /favicon\.png/);
+  assert.match(readSrc('components/PlatformAdmin/AuditLogPage.jsx'), /'entry' : 'entries'/);
+  assert.match(readSrc('components/PlatformAdmin/CollegesHub.jsx'), /'college' : 'colleges'/);
+  assert.match(readSrc('components/PlatformAdmin/HealthDiagnosticsPage.jsx'), /'slot' : 'slots'/);
+  assert.match(readSrc('components/Faculty/pages/slot/MonitorTab.jsx'), /Refresh Cams/);
+});

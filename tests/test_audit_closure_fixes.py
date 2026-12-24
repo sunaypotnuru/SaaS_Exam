@@ -225,3 +225,45 @@ def test_main_ws_evacuate_filter_and_dpdp_scrub():
     login_body = es_src[idx_login : idx_login + 1600]
     assert login_body.index("verify_password(") < login_body.index('is_active')
 
+
+def test_prompt14_rpc_pillow_platform_asset_and_zero_invoice_guard(monkeypatch):
+    from database import SupabaseBackend
+    import public_site
+
+    sb = SupabaseBackend("https://unit.test/rest/v1", "eyJhbGciOiJIUzI1NiJ9.e30.sig")
+    seen = {}
+
+    class _FakeResp:
+        status_code = 200
+        content = b'{"ok": true}'
+        text = '{"ok": true}'
+
+        def json(self):
+            return {"ok": True}
+
+    def _fake_post(url, json=None, headers=None, timeout=None):
+        seen["url"] = url
+        seen["json"] = json
+        seen["headers"] = headers
+        seen["timeout"] = timeout
+        return _FakeResp()
+
+    monkeypatch.setattr(sb.client, "post", _fake_post)
+    out = sb._call_rpc("merge_mcq_response", {"p_slot_id": "s1"})
+    assert out == {"ok": True}
+    assert seen["url"] == "https://unit.test/rest/v1/rpc/merge_mcq_response"
+    assert seen["json"] == {"p_slot_id": "s1"}
+
+    png_1x1 = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    assert public_site._detect_image_mime_and_size(png_1x1) == ("image/png", 1, 1)
+    with pytest.raises(ValueError):
+        public_site._detect_image_mime_and_size(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+
+    url = public_site._platform_brand_asset_url("logo", "data:image/png;base64," + base64.b64encode(png_1x1).decode())
+    assert url.startswith("/api/public/platform-asset/logo?v=")
+    assert public_site._platform_brand_asset_url("favicon", "") == "/favicon.png"
+    assert "ExamProctor desktop app" in (ROOT / "backend" / "public_site.py").read_text(encoding="utf-8")
+
+

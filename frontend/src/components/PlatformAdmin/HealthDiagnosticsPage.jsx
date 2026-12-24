@@ -190,7 +190,7 @@ export default function HealthDiagnosticsPage({ metrics, health, onRefresh, onOp
             icon={Building2}
             label="Tenants & Slots"
             value={`${fmtCleanCount(health?.tenants_count)} colleges`}
-            hint={`${fmtCleanCount(health?.active_slots_count)} live launched slot(s)`}
+            hint={`${fmtCleanCount(health?.active_slots_count)} live launched ${Number(health?.active_slots_count || 0) === 1 ? 'slot' : 'slots'}`}
             tone="slate"
           />
           <DiagCard

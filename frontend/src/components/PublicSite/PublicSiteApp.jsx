@@ -3,12 +3,18 @@ import {
   ArrowRight,
   CheckCircle2,
   Code2,
+  Cpu,
+  FileCheck2,
+  History,
   Layers,
+  Lock,
   Menu,
   Monitor,
   RefreshCw,
   Shield,
   ShieldCheck,
+  Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { publicSiteApi } from '../../services/api';
@@ -26,6 +32,8 @@ const NAV_ITEMS = [
   ['/security', 'Security'],
   ['/contact', 'Contact'],
 ];
+
+const SECURITY_ICONS = [Lock, Cpu, FileCheck2, Users, WifiOff, History];
 
 const iconFor = (name) => {
   switch (name) {
@@ -478,13 +486,16 @@ export default function PublicSiteApp() {
                 <p>{sec.security_subtitle || 'Plain-English safeguards designed for academic controllers, department heads, and university IT teams.'}</p>
               </div>
               <div className="ps-cards-3" id="governance">
-                {(cfg.security_points || []).map((pt, idx) => (
-                  <TiltCard key={idx} enabled={tiltEnabled}>
-                    <div className="ps-icon-pill"><ShieldCheck size={20} /></div>
-                    <h3>{pt.title}</h3>
-                    <p>{pt.body}</p>
-                  </TiltCard>
-                ))}
+                {(cfg.security_points || []).map((pt, idx) => {
+                  const SecIcon = SECURITY_ICONS[idx % SECURITY_ICONS.length];
+                  return (
+                    <TiltCard key={idx} enabled={tiltEnabled}>
+                      <div className="ps-icon-pill"><SecIcon size={20} /></div>
+                      <h3>{pt.title}</h3>
+                      <p>{pt.body}</p>
+                    </TiltCard>
+                  );
+                })}
               </div>
               {cfg.pricing_note && (
                 <div className="ps-form-card" style={{ marginTop: 42 }}>

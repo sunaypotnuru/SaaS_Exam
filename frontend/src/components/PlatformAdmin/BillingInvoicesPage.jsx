@@ -148,6 +148,9 @@ export default function BillingInvoicesPage({
         </div>
       )}
 
+      <div className="f-sub" style={{ fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', marginBottom: 6 }}>
+        Platform Totals (All Colleges)
+      </div>
       <div className="f-stats">
         <div className="f-stat tone-blue">
           <div className="f-stat-icon"><Users size={20} /></div>
@@ -239,7 +242,8 @@ export default function BillingInvoicesPage({
               <button
                 type="button"
                 className="f-btn sm f-btn-primary"
-                disabled={invBusy}
+                disabled={invBusy || (activeSummary?.billable_students ?? activeTenant.billable_current_sem ?? 0) <= 0}
+                title={(activeSummary?.billable_students ?? activeTenant.billable_current_sem ?? 0) <= 0 ? 'No billable students recorded for this semester yet' : 'Generate draft GST invoice'}
                 onClick={async () => {
                   setInvBusy(true);
                   try {
@@ -311,6 +315,9 @@ export default function BillingInvoicesPage({
                               className="f-btn sm f-btn-success"
                               disabled={invBusy}
                               onClick={async () => {
+                                if (String(inv.seller_legal_name || '').includes('Configure SELLER_LEGAL_NAME') || !inv.seller_gstin || !inv.seller_state_code) {
+                                  if (!window.confirm('Seller GST details (SELLER_LEGAL_NAME / SELLER_GSTIN / SELLER_STATE_CODE) are not fully configured in .env. Issue this invoice anyway?')) return;
+                                }
                                 setInvBusy(true);
                                 try {
                                   await platformApi.issueInvoice(inv.id);
@@ -468,7 +475,7 @@ export default function BillingInvoicesPage({
           title={`Invoice Preview — ${previewInv.invoice_number}`}
           subtitle={`${previewInv.status} · ${previewInv.semester_code} · ${previewInv.financial_year}`}
           onClose={() => { setPreviewInv(null); setPreviewHtml(''); }}
-          width={920}
+          width={980}
           footer={(
             <>
               <button
@@ -493,7 +500,7 @@ export default function BillingInvoicesPage({
               srcDoc={previewHtml}
               style={{
                 width: '100%',
-                height: '66vh',
+                height: 'min(76vh, 760px)',
                 border: '1px solid #e2e8f0',
                 borderRadius: 10,
                 background: '#ffffff',

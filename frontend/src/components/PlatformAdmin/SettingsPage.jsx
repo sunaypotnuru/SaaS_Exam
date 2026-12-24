@@ -228,12 +228,12 @@ export default function SettingsPage({
 
             <div className="f-field" style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12, background: '#f8fafc' }}>
               <span><b>Platform Favicon</b> (Browser Tab Icon)</span>
-              <div className="f-sub" style={{ marginBottom: 8 }}>Small square icon shown in the browser tab (PNG/JPEG/WebP, 32×32 or 64×64 recommended; falls back to <code>favicon.svg</code>).</div>
+              <div className="f-sub" style={{ marginBottom: 8 }}>Small square icon shown in the browser tab (PNG/JPEG/WebP, 32×32 or 64×64 recommended; falls back to <code>favicon.png</code>).</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 {platBrand.favicon_url ? (
                   <img src={platBrand.favicon_url} alt="Platform favicon preview" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'contain', background: '#fff', border: '1px solid #e2e8f0', padding: 2 }} />
                 ) : (
-                  <img src="/favicon.svg" alt="Default favicon" style={{ width: 32, height: 32, borderRadius: 6, background: '#fff', border: '1px solid #e2e8f0', padding: 2 }} />
+                  <img src="/favicon.png" alt="Default favicon" style={{ width: 32, height: 32, borderRadius: 6, background: '#fff', border: '1px solid #e2e8f0', padding: 2 }} />
                 )}
                 <label className="f-btn sm" style={{ cursor: 'pointer' }}>
                   <Upload size={13} /> Upload Favicon

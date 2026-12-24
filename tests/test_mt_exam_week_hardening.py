@@ -15,8 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from conftest import auth, student_login
-
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -312,6 +310,21 @@ def test_gst_invoice_lifecycle_split_immutability_and_idor(client, monkeypatch):
         state_code="29",
     )
     # Create draft invoice for A
+    assert client.post(
+        f"/api/platform/tenants/{tid_a}/invoices",
+        headers=plat_hdr,
+        json={"semester_code": "2026-ODD", "financial_year": "2026-27"},
+    ).status_code == 400
+    _db.repo.insert("semester_billing_ledger", {
+        "id": f"led-ew-{tid_a}",
+        "tenant_id": tid_a,
+        "semester_code": "2026-ODD",
+        "student_id": f"stu-ew-{tid_a}",
+        "roll_number_snapshot": "EW001",
+        "first_slot_id": "slot-ew",
+        "unit_price_paise": 10000,
+        "gst_rate_bps": 1800,
+    })
     cr = client.post(
         f"/api/platform/tenants/{tid_a}/invoices",
         headers=plat_hdr,

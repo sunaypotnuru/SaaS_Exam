@@ -768,7 +768,7 @@ export default function CollegesHub({
           </div>
         </div>
         <div className="f-toolbar-right">
-          <span className="f-muted" style={{ fontSize: '.82rem' }}>{filteredTenants.length} college(s)</span>
+          <span className="f-muted" style={{ fontSize: '.82rem' }}>{filteredTenants.length} {filteredTenants.length === 1 ? 'college' : 'colleges'}</span>
           <div className="f-segment" role="group" aria-label="Colleges view mode">
             <button type="button" className={viewMode === 'cards' ? 'on' : ''} onClick={() => setViewMode('cards')}>
               <LayoutGrid size={14} style={{ verticalAlign: -2 }} /> Cards

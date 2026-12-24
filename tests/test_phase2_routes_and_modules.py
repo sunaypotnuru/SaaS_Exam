@@ -8,7 +8,6 @@ Phase 2 route & module coverage closure:
 """
 from __future__ import annotations
 
-import os
 import sys
 import uuid
 from pathlib import Path
@@ -95,6 +94,18 @@ def test_platform_api_gst_400_default_storage_quota_and_invoice_headers(client: 
     assert r_pbad.status_code == 400
 
     # Create invoice -> duplicate active invoice 409 -> print has Cache-Control: no-store
+    assert client.post(f"/api/platform/tenants/{tid}/invoices", headers=ph, json={"semester_code": "2026-ODD"}).status_code == 400
+    from database import repo
+    repo.insert("semester_billing_ledger", {
+        "id": f"led-p2-{tid}",
+        "tenant_id": tid,
+        "semester_code": "2026-ODD",
+        "student_id": f"stu-p2-{tid}",
+        "roll_number_snapshot": "P2001",
+        "first_slot_id": "slot-p2",
+        "unit_price_paise": 10000,
+        "gst_rate_bps": 1800,
+    })
     r_inv = client.post(f"/api/platform/tenants/{tid}/invoices", headers=ph, json={"semester_code": "2026-ODD"})
     assert r_inv.status_code == 201, r_inv.text
     inv_id = r_inv.json()["invoice"]["id"]

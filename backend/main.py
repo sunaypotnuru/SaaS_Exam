@@ -398,6 +398,7 @@ async def request_timing_middleware(request: Request, call_next):
         _pub_api_ok = (
             path in ("/api/public/website", "/api/public/contact-sales")
             or path.startswith("/api/public/site-assets/")
+            or path.startswith("/api/public/platform-asset/")
             or path.startswith("/api/kiosk/")
         )
         if (path.startswith("/api/") and not _pub_api_ok) or path.startswith("/ws/"):

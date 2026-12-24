@@ -27,6 +27,12 @@ function _cacheSmallBranding(obj) {
   }
 }
 
+function _isPublicShowcaseHost() {
+  if (typeof document === 'undefined') return false;
+  const meta = document.querySelector('meta[name="ep-host-mode"]');
+  return (meta?.getAttribute('content') || '').toLowerCase() === 'public';
+}
+
 export function BrandingProvider({ children }) {
   const [branding, setBranding] = useState(() => {
     try {
@@ -40,6 +46,7 @@ export function BrandingProvider({ children }) {
   const genRef = useRef(0);
 
   const reloadBranding = useCallback(async () => {
+    if (_isPublicShowcaseHost()) return;
     const myGen = ++genRef.current;
     try {
       const data = await publicApi.branding();
@@ -65,6 +72,7 @@ export function BrandingProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    if (_isPublicShowcaseHost()) return undefined;
     let ignore = false;
     const myGen = genRef.current;
     publicApi.branding().then((data) => {
@@ -93,6 +101,7 @@ export function BrandingProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    if (_isPublicShowcaseHost()) return undefined;
     const syncOnVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
@@ -153,8 +162,7 @@ export function BrandingProvider({ children }) {
   }, [branding?.theme_colors]);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const isPlatform = (window.location.hostname || '').toLowerCase().startsWith('admin.');
+    if (typeof document === 'undefined' || _isPublicShowcaseHost()) return;
     const icon = (branding?.favicon_url || branding?.logo_url || '').trim();
     let iconEl = document.querySelector('link[rel="icon"]');
     if (icon) {
@@ -165,16 +173,14 @@ export function BrandingProvider({ children }) {
       }
       iconEl.setAttribute('href', icon);
       iconEl.removeAttribute('type');
-    } else if (isPlatform) {
+    } else {
       if (!iconEl) {
         iconEl = document.createElement('link');
         iconEl.setAttribute('rel', 'icon');
         document.head.appendChild(iconEl);
       }
-      iconEl.setAttribute('href', '/favicon.svg');
-      iconEl.setAttribute('type', 'image/svg+xml');
-    } else if (iconEl) {
-      iconEl.remove();
+      iconEl.setAttribute('href', '/favicon.png');
+      iconEl.setAttribute('type', 'image/png');
     }
   }, [branding?.favicon_url, branding?.logo_url]);
 

@@ -484,7 +484,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
           </button>
           {viewMode === 'webcam' && (
             <button className="f-btn sm" onClick={() => { setBaseSnapTime(Date.now()); setSnapTimes({}); setSnapErrors({}); }} title="Refresh all webcam frames">
-              <Camera size={13} /> Webcams
+              <Camera size={13} /> Refresh Cams
             </button>
           )}
           {slot.status === 'LAUNCHED' && (

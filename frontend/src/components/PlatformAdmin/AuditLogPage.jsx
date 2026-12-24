@@ -172,7 +172,7 @@ export default function AuditLogPage({
           )}
         </div>
         <div className="f-toolbar-right">
-          <span className="f-muted" style={{ fontSize: '.82rem' }}>{filteredAudit.length} entry(s)</span>
+          <span className="f-muted" style={{ fontSize: '.82rem' }}>{filteredAudit.length} {filteredAudit.length === 1 ? 'entry' : 'entries'}</span>
           <button type="button" className="f-btn sm" onClick={onRefresh}><RefreshCw size={13} /> Refresh</button>
           <button type="button" className="f-btn sm" onClick={exportAuditCsv}><Download size={14} /> Export CSV</button>
           <div className="f-search">

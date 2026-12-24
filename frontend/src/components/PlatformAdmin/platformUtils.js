@@ -110,7 +110,12 @@ export function isBankConfigured(bank) {
 }
 
 export function formatShortBadge(shortName, slug, maxLen = 6) {
-  const raw = String(shortName || slug || 'EXAM').trim().toUpperCase();
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  const cleanShort = String(shortName || '').trim().toUpperCase();
+  if (cleanSlug === 'default' && (!cleanShort || cleanShort === 'EXAM')) {
+    return 'SYS';
+  }
+  const raw = cleanShort || cleanSlug.toUpperCase() || 'EXAM';
   return raw ? raw.slice(0, maxLen) : 'EXAM';
 }
 

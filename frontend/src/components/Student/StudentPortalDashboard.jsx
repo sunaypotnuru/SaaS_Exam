@@ -950,7 +950,7 @@ export default function StudentPortalDashboard() {
               </div>
 
               <div className="stu-pcard">
-                <h3 style={{ marginTop: 0 }}>Why cannot I start my exam inside Chrome or Edge?</h3>
+                <h3 style={{ marginTop: 0 }}>Why can&apos;t I start my exam inside Chrome or Edge?</h3>
                 <p className="stu-portal-muted" style={{ lineHeight: 1.6 }}>
                   To protect academic fairness, standard browsers only verify your account and distribute <b>ExamProctor Desktop</b>. All live coding, SQL, and MCQ examinations must run inside the dedicated ExamProctor application.
                 </p>
