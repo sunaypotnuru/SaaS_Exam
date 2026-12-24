@@ -14,8 +14,10 @@ const REQ_TIMEOUT = __ENV.REQ_TIMEOUT || '90s';
 
 const errRate = new Rate('exam_error_rate');
 const loginTrend = new Trend('exam_login_ms');
+const startTrend = new Trend('exam_start_ms');
 const saveTrend = new Trend('exam_save_ms');
 const stateTrend = new Trend('exam_state_ms');
+const telTrend = new Trend('exam_telemetry_ms');
 
 const st200 = new Counter('http_status_200');
 const st401 = new Counter('http_status_401');
@@ -106,11 +108,13 @@ export default function () {
     JSON.stringify({ vm_hint: '' }),
     { headers: hdrs(token), timeout: REQ_TIMEOUT }
   );
+  startTrend.add(startRes.timings.duration);
   trackStatus(startRes);
   if (startRes.status !== 200) {
     errRate.add(true);
     return;
   }
+  errRate.add(false);
 
   for (let i = 0; i < 3; i++) {
     const stRes = http.get(`${BASE_URL}/api/student/state`, { headers: hdrs(token), timeout: REQ_TIMEOUT });
@@ -136,7 +140,9 @@ export default function () {
         JSON.stringify({ event_type: 'TAB_SWITCH_RETURN', details: { source: 'k6' } }),
         { headers: hdrs(token), timeout: REQ_TIMEOUT }
       );
+      telTrend.add(telRes.timings.duration);
       trackStatus(telRes);
+      errRate.add(telRes.status !== 200);
     }
     sleep(1);
   }

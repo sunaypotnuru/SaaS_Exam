@@ -16,7 +16,7 @@ export default function StudentsPage({ user }) {
   const [academicYears, setAcademicYears] = useState(getStoredAcademicYears);
   const [departmentsList, setDepartmentsList] = useState(getStoredDepartments);
   const [year, setYear] = useState('ALL');
-  const { data, reload, loading } = useAsync(() => facultyApi.students(year), [year]);
+  const { data, reload, loading } = useAsync(() => facultyApi.allStudents(year), [year]);
   const refresh = useThrottled(reload, 400);
   const editPicRef = useRef(null);
   const [editPicBusy, setEditPicBusy] = useState(false);

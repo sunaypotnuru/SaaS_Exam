@@ -8,7 +8,7 @@ import { LiveContext, useLiveEvent } from '../../../hooks/useFacultySocket';
 export default function AuditPage() {
   const toast = useToast();
   const live = useContext(LiveContext);
-  const { data, loading, reload, setData } = useAsync(() => facultyApi.audit(1500), [], { interval: 30000 });
+  const { data, loading, reload, setData } = useAsync(() => facultyApi.audit(1000, 0), [], { interval: 30000 });
   const [q, setQ] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');

@@ -793,6 +793,36 @@ export const facultyApi = {
     if (opts.offset) params.push(`offset=${enc(opts.offset)}`);
     return f('GET', `/faculty/students${params.length ? `?${params.join('&')}` : ''}`);
   },
+  allStudents: async (year, opts = {}) => {
+    const pageSize = 1000;
+    let offset = 0;
+    const all = [];
+    while (offset < 20000) {
+      const params = [`limit=${pageSize}`, `offset=${offset}`];
+      if (year && year !== 'ALL') params.push(`year=${enc(year)}`);
+      if (opts.includeArchived) params.push('include_archived=true');
+      const tok = tokens.faculty();
+      const res = await fetch(`${API}/faculty/students?${params.join('&')}`, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      if (res.status === 401) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('uai:faculty-unauthorized', { detail: 'Session expired. Please sign in again.' }));
+        }
+        throw new Error('Session expired. Please sign in again.');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      const batch = Array.isArray(data.students) ? data.students : [];
+      all.push(...batch);
+      const totalHdr = Number(res.headers.get('X-Total-Count') || 0);
+      if (batch.length < pageSize || (totalHdr > 0 && all.length >= totalHdr)) {
+        return { students: all, total: totalHdr || all.length };
+      }
+      offset += batch.length;
+    }
+    return { students: all, total: all.length };
+  },
   addStudent: (body) => f('POST', '/faculty/students', body),
   bulkStudents: (students) => f('POST', '/faculty/students/bulk', { students }),
   uploadStudents: (file, target_year, override_year = true) => {
