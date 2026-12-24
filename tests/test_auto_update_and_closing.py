@@ -266,6 +266,35 @@ def test_windows_service_install_app_update_contract(tmp_path):
     assert r_ok["scheduled"] is True
 
 
+def test_windows_service_done_marker_rejects_symlinks_and_junctions(monkeypatch):
+    from client_agent.windows_service import WindowsRecoveryCoordinator
+
+    mrk_dir = Path(tempfile.gettempdir()) / "ExamProctorUpdate"
+    mrk_dir.mkdir(parents=True, exist_ok=True)
+    mrk = mrk_dir / f"done_{os.getpid()}_987654.txt"
+
+    resolved = WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk))
+    assert resolved == str(mrk.resolve())
+
+    orig_is_symlink = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self == mrk or orig_is_symlink(self))
+    assert WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk)) == ""
+
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self == mrk.parent or orig_is_symlink(self))
+    assert WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk)) == ""
+
+    monkeypatch.setattr(Path, "is_symlink", orig_is_symlink)
+    monkeypatch.setattr(os.path, "isjunction", lambda p: Path(p) == mrk, raising=False)
+    assert WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk)) == ""
+
+    monkeypatch.setattr(os.path, "isjunction", lambda p: Path(p) == mrk.parent, raising=False)
+    assert WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk)) == ""
+
+    monkeypatch.setattr(os.path, "isjunction", lambda p: False, raising=False)
+    assert WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk)) == str(mrk.resolve())
+    assert WindowsRecoveryCoordinator._resolve_safe_done_marker(str(mrk_dir / ".." / "ExamProctorUpdate" / mrk.name)) == ""
+
+
 def test_posix_daemon_install_pkg_update_contract(tmp_path):
     from client_agent.posix_daemon import PosixRecoveryCoordinator
 

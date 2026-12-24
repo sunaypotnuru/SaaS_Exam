@@ -512,39 +512,10 @@ class WindowsRecoveryCoordinator:
                     return {"ok": False, "error": "Unable to stat update package"}
                 import hashlib
                 import hmac as _hmac
-                import re as _re
                 import secrets as _secrets
                 import shutil as _shutil
 
-                safe_marker = ""
-                if done_marker:
-                    mrk_path = Path(done_marker)
-                    tmp_root = Path(tempfile.gettempdir()).resolve()
-                    try:
-                        mrk_resolved = mrk_path.resolve()
-                        in_tmp = mrk_resolved.is_relative_to(tmp_root)
-                        if not in_tmp:
-                            parts_low = [p.lower() for p in mrk_resolved.parts]
-                            in_tmp = (
-                                len(parts_low) >= 8
-                                and parts_low[-1].startswith("done_")
-                                and parts_low[-2] in ("examproctorupdate", "examproctorsvcupdate")
-                                and parts_low[-3] == "temp"
-                                and parts_low[-4] == "local"
-                                and parts_low[-5] == "appdata"
-                                and parts_low[-7] == "users"
-                                and ".." not in mrk_path.parts
-                            )
-                    except Exception:
-                        mrk_resolved = mrk_path
-                        in_tmp = False
-                    if (
-                        not mrk_path.is_symlink()
-                        and in_tmp
-                        and _re.fullmatch(r"done_\d+_\d+\.txt", mrk_path.name)
-                        and mrk_path.parent.name in ("ExamProctorUpdate", "ExamProctorSvcUpdate")
-                    ):
-                        safe_marker = str(mrk_resolved)
+                safe_marker = self._resolve_safe_done_marker(done_marker)
                 # Copy installer into service-owned staging dir BEFORE hashing to prevent TOCTOU swaps.
                 stage_dir = Path(tempfile.gettempdir()) / "ExamProctorSvcUpdate"
                 stage_dir.mkdir(parents=True, exist_ok=True)
@@ -631,6 +602,54 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
                 return {"ok": True, "verb": verb, "scheduled": True}
 
         return {"ok": False, "error": "Unhandled state"}
+
+    @staticmethod
+    def _is_link_or_junction(path: Path) -> bool:
+        is_junction = getattr(os.path, "isjunction", None)
+        try:
+            return bool(path.is_symlink() or (is_junction and is_junction(path)))
+        except OSError:
+            return True
+
+    @classmethod
+    def _resolve_safe_done_marker(cls, done_marker: str) -> str:
+        import re as _re
+
+        if not done_marker:
+            return ""
+        mrk_path = Path(done_marker)
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        try:
+            mrk_resolved = mrk_path.resolve()
+            in_tmp = mrk_resolved.is_relative_to(tmp_root)
+            if not in_tmp:
+                parts_low = [p.lower() for p in mrk_resolved.parts]
+                in_tmp = (
+                    len(parts_low) >= 8
+                    and parts_low[-1].startswith("done_")
+                    and parts_low[-2] in ("examproctorupdate", "examproctorsvcupdate")
+                    and parts_low[-3] == "temp"
+                    and parts_low[-4] == "local"
+                    and parts_low[-5] == "appdata"
+                    and parts_low[-7] == "users"
+                    and ".." not in mrk_path.parts
+                )
+        except Exception:
+            mrk_resolved = mrk_path
+            in_tmp = False
+        if (
+            not cls._is_link_or_junction(mrk_path)
+            and not cls._is_link_or_junction(mrk_path.parent)
+            and not cls._is_link_or_junction(mrk_resolved)
+            and not cls._is_link_or_junction(mrk_resolved.parent)
+            and in_tmp
+            and ".." not in mrk_path.parts
+            and _re.fullmatch(r"done_\d+_\d+\.txt", mrk_path.name)
+            and mrk_path.parent.name in ("ExamProctorUpdate", "ExamProctorSvcUpdate")
+            and mrk_resolved.parent.name in ("ExamProctorUpdate", "ExamProctorSvcUpdate")
+        ):
+            return str(mrk_resolved)
+        return ""
 
     @staticmethod
     def _kill_prohibited_pids(raw_pids: list, caller_pid: int = 0) -> Tuple[List[int], List[int]]:
