@@ -27,6 +27,8 @@ services:
       EXAM_DATA_DIR: /app/data
       SQLITE_PATH: /app/data/local_exam_store_v7.sqlite3
       REDIS_URL: ${REDIS_URL:-redis://exam-redis:6379/0}
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-3}
+      MAX_CONCURRENT_PASSWORD_HASHES: ${MAX_CONCURRENT_PASSWORD_HASHES:-2}
     ports:
       - "${HOST_PORT:-8473}:8000"
     cap_add:
@@ -39,7 +41,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '${EXAM_SERVER_CPUS:-3.0}'
+          cpus: '${EXAM_SERVER_CPUS:-4.5}'
           memory: ${EXAM_SERVER_MEM_LIMIT:-6G}
           pids: 32768
         reservations:
@@ -68,7 +70,7 @@ services:
       driver: json-file
       options:
         max-size: "10m"
-        max-file: "5"
+        max-file: "3"
 
   exam-mysql:
     image: mariadb:11.4
@@ -108,7 +110,7 @@ services:
       driver: json-file
       options:
         max-size: "10m"
-        max-file: "5"
+        max-file: "3"
 
   exam-postgres:
     image: postgres:16.14-alpine
@@ -140,7 +142,7 @@ services:
       driver: json-file
       options:
         max-size: "10m"
-        max-file: "5"
+        max-file: "3"
 
   exam-redis:
     image: valkey/valkey:9.2-alpine
@@ -148,8 +150,8 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
-    mem_limit: 128m
-    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 192m
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 10s
@@ -158,7 +160,7 @@ services:
     logging:
       driver: json-file
       options:
-        max-size: "5m"
+        max-size: "10m"
         max-file: "3"
 
 volumes:

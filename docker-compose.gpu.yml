@@ -10,8 +10,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '4.0'
-          memory: 8G
+          cpus: '${EXAM_SERVER_CPUS:-4.5}'
+          memory: ${EXAM_SERVER_MEM_LIMIT:-8G}
         reservations:
           cpus: '1.0'
           memory: 2G

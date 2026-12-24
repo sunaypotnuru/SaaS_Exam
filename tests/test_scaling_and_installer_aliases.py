@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 
@@ -53,8 +52,11 @@ def test_event_hub_tenant_isolation_and_redis_fallback():
 
 def test_docker_compose_cpu_mem_env_configurable():
     txt = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "${EXAM_SERVER_CPUS:-3.0}" in txt
+    assert "${EXAM_SERVER_CPUS:-4.5}" in txt
     assert "${EXAM_SERVER_MEM_LIMIT:-6G}" in txt
+    assert "${UVICORN_WORKERS:-3}" in txt
+    assert "${MAX_CONCURRENT_PASSWORD_HASHES:-2}" in txt
+    assert 'max-size: "10m"' in txt
 
 
 def test_no_stale_ip_or_domain_in_runtime_code():

@@ -132,6 +132,7 @@ from exam_service import (
     validate_profile_pic_b64,
 )
 from main_state import BOOT_TIME, presence, record_http_metric
+import shared_state as _shared_state
 from security import (
     AccountLockout,
     RateLimiter,
@@ -1003,16 +1004,18 @@ def _invalidate_faculty_cache(email: str, tenant_id: Optional[str] = None) -> No
         return
     keys = [_fc_key(clean, tenant_id)]
     if tenant_id is None:
-        # Clear any matching tenant-scoped cache entry if caller didn't pass tenant_id
         with _faculty_cache_lock:
             keys.extend([k for k in _faculty_cache if k.endswith(f"|{clean}")])
             keys.extend([k for k in _faculty_avatar_cache if k.endswith(f"|{clean}")])
-            for k in set(keys):
+            uniq = set(keys)
+            for k in uniq:
                 _faculty_cache.pop(k, None)
                 _faculty_avatar_cache.pop(k, None)
                 if len(_faculty_cache_gen) > 5000:
                     _faculty_cache_gen.clear()
                 _faculty_cache_gen[k] = _faculty_cache_gen.get(k, 0) + 1
+        for k in uniq:
+            _shared_state.cache_gen_bump(k)
         return
     with _faculty_cache_lock:
         for k in keys:
@@ -1021,6 +1024,8 @@ def _invalidate_faculty_cache(email: str, tenant_id: Optional[str] = None) -> No
             if len(_faculty_cache_gen) > 5000:
                 _faculty_cache_gen.clear()
             _faculty_cache_gen[k] = _faculty_cache_gen.get(k, 0) + 1
+    for k in keys:
+        _shared_state.cache_gen_bump(k)
 
 
 def _faculty_avatar_key(email: str) -> str:
@@ -1154,10 +1159,13 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
             raise HTTPException(403, "Session token does not belong to this institution.")
 
     ck = _fc_key(email, tok_tid)
+    remote_gen = _shared_state.cache_gen_get(ck)
     with _faculty_cache_lock:
         cached = _faculty_cache.get(ck)
         start_gen = _faculty_cache_gen.get(ck, 0)
-    if cached and time.time() - cached[0] < 30:
+    cached_remote_gen = cached[2] if (cached and len(cached) > 2) else None
+    gen_ok = (remote_gen is None) or (cached_remote_gen == remote_gen)
+    if cached and gen_ok and time.time() - cached[0] < 30:
         user = cached[1]
     else:
         if tok_tid is None:
@@ -1177,7 +1185,7 @@ def _resolve_faculty(token: Optional[str]) -> Dict[str, Any]:
                 if len(_faculty_cache) > 1000:
                     for _old_k, _ in sorted(_faculty_cache.items(), key=lambda kv: kv[1][0])[:250]:
                         _faculty_cache.pop(_old_k, None)
-                _faculty_cache[ck] = (time.time(), user)
+                _faculty_cache[ck] = (time.time(), user, remote_gen)
     if (
         not user
         or not user.get("is_active")
@@ -5158,7 +5166,7 @@ async def ws_student(websocket: WebSocket):
             pass
         return
     slot_id, roll, sid = ctx.slot["id"], ctx.cand["roll_number"], ctx.sid
-    sub = hub.subscribe_student(slot_id, roll)
+    sub = hub.subscribe_student(slot_id, roll, tenant_id=ctx.slot.get("tenant_id") or current_tenant_id())
     ws_key = (slot_id, roll.strip().upper())
     live_list = _active_student_ws.setdefault(ws_key, [])
     # If the client reconnected before its half-open prior WebSocket closed, evict the oldest socket
@@ -7560,6 +7568,7 @@ async def slot_evaluate_all(
                 "created_ts": time.time(),
                 "error": None,
             }
+            _shared_state.job_set("eval", job_id, _eval_jobs[job_id])
 
         async def _eval_job_runner():
             sem = asyncio.Semaphore(8)
@@ -7590,6 +7599,7 @@ async def slot_evaluate_all(
                         if job_id in _eval_jobs:
                             _eval_jobs[job_id]["done"] = done_count
                             _eval_jobs[job_id]["results"] = dict(job_results)
+                            _shared_state.job_set("eval", job_id, _eval_jobs[job_id])
                     try:
                         hub.publish_faculty(
                             "evaluate_progress",
@@ -7606,6 +7616,7 @@ async def slot_evaluate_all(
                 with _eval_jobs_lock:
                     if job_id in _eval_jobs:
                         _eval_jobs[job_id]["status"] = "COMPLETED"
+                        _shared_state.job_set("eval", job_id, _eval_jobs[job_id])
                 try:
                     hub.publish_faculty(
                         "evaluate_completed",
@@ -7620,6 +7631,7 @@ async def slot_evaluate_all(
                     if job_id in _eval_jobs:
                         _eval_jobs[job_id]["status"] = "ERROR"
                         _eval_jobs[job_id]["error"] = str(exc)
+                        _shared_state.job_set("eval", job_id, _eval_jobs[job_id])
                 try:
                     hub.publish_faculty(
                         "evaluate_error", slot["id"], job_id=job_id, error=str(exc)
@@ -7672,19 +7684,21 @@ def get_eval_job(slot_id: str, job_id: str, user=Depends(faculty_auth)):
     canonical_id = slot["id"] if slot else slot_id
     with _eval_jobs_lock:
         job = _eval_jobs.get(job_id)
-        if not job or job.get("slot_id") != canonical_id:
-            raise HTTPException(404, "Evaluation job not found.")
-        if not slot and job.get("tenant_id") and job.get("tenant_id") != (user.get("tenant_id") or current_tenant_id()):
-            raise HTTPException(404, "Evaluation job not found.")
-        if not slot:
-            owner_email = str(job.get("created_by") or "").strip().lower()
-            user_role = str(user.get("role") or "").strip().upper()
-            user_email = str(user.get("email") or "").strip().lower()
-            if owner_email and user_role not in ("SUPER_ADMIN", "ADMIN") and user_email != owner_email:
-                raise HTTPException(403, "Access denied to evaluation job.")
-        out = dict(job)
-        out["results"] = dict(job.get("results", {}))
-        return out
+    if job is None:
+        job = _shared_state.job_get("eval", job_id)
+    if not job or job.get("slot_id") != canonical_id:
+        raise HTTPException(404, "Evaluation job not found.")
+    if not slot and job.get("tenant_id") and job.get("tenant_id") != (user.get("tenant_id") or current_tenant_id()):
+        raise HTTPException(404, "Evaluation job not found.")
+    if not slot:
+        owner_email = str(job.get("created_by") or "").strip().lower()
+        user_role = str(user.get("role") or "").strip().upper()
+        user_email = str(user.get("email") or "").strip().lower()
+        if owner_email and user_role not in ("SUPER_ADMIN", "ADMIN") and user_email != owner_email:
+            raise HTTPException(403, "Access denied to evaluation job.")
+    out = dict(job)
+    out["results"] = dict(job.get("results", {}))
+    return out
 
 
 @app.get("/api/faculty/slots/{slot_id}/similarity")
@@ -8287,6 +8301,7 @@ async def create_export_job(slot_id: str, request: Request):
                 old_job["file_path"] = None
                 old_job["status"] = "SUPERSEDED"
                 _export_jobs.pop(old_id, None)
+                _shared_state.job_delete("export", old_id)
         active_for_tenant = sum(
             1
             for j in _export_jobs.values()
@@ -8315,6 +8330,7 @@ async def create_export_job(slot_id: str, request: Request):
             "file_path": None,
             "error": None,
         }
+        _shared_state.job_set("export", job_id, _export_jobs[job_id])
 
     def _worker():
         from tenant_context import reset_request_context, set_request_context
@@ -8325,6 +8341,7 @@ async def create_export_job(slot_id: str, request: Request):
                 if job_id in _export_jobs:
                     _export_jobs[job_id]["status"] = "READY"
                     _export_jobs[job_id]["file_path"] = path
+                    _shared_state.job_set("export", job_id, _export_jobs[job_id])
                 else:
                     try:
                         os.unlink(path)
@@ -8351,6 +8368,7 @@ async def create_export_job(slot_id: str, request: Request):
                 if job_id in _export_jobs:
                     _export_jobs[job_id]["status"] = "ERROR"
                     _export_jobs[job_id]["error"] = str(exc)
+                    _shared_state.job_set("export", job_id, _export_jobs[job_id])
             hub.publish_faculty(
                 "export_error", slot["id"], tenant_id=eff_tid_exp, job_id=job_id, error=str(exc)
             )
@@ -8376,21 +8394,23 @@ def get_export_job(slot_id: str, job_id: str, user=Depends(faculty_editor)):
     _assert_slot_access(slot, user, require_owner=True, action_hint="view_export_job")
     with _export_jobs_lock:
         job = _export_jobs.get(job_id)
-        if not job or job.get("slot_id") != slot["id"]:
-            raise HTTPException(404, "Export job not found.")
-        return {
-            "job_id": job["job_id"],
-            "status": job["status"],
-            "slot_id": job["slot_id"],
-            "filename": job["filename"],
-            "created_at": job["created_at"],
-            "download_url": (
-                f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download"
-                if job["status"] == "READY"
-                else None
-            ),
-            "error": job["error"],
-        }
+    if job is None:
+        job = _shared_state.job_get("export", job_id)
+    if not job or job.get("slot_id") != slot["id"]:
+        raise HTTPException(404, "Export job not found.")
+    return {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "slot_id": job["slot_id"],
+        "filename": job["filename"],
+        "created_at": job["created_at"],
+        "download_url": (
+            f"/api/faculty/slots/{slot['id']}/export-job/{job_id}/download"
+            if job["status"] == "READY"
+            else None
+        ),
+        "error": job["error"],
+    }
 
 
 @app.get("/api/faculty/slots/{slot_id}/export-job/{job_id}/download")
@@ -8400,12 +8420,14 @@ def download_export_job(slot_id: str, job_id: str, request: Request):
     _assert_slot_access(slot, user, require_owner=True, action_hint="download_export_job")
     with _export_jobs_lock:
         job = _export_jobs.get(job_id)
-        if not job or job.get("slot_id") != slot["id"]:
-            raise HTTPException(404, "Export job not found.")
-        if job["status"] != "READY" or not job.get("file_path"):
-            raise HTTPException(409, f"Export job is {job['status']}")
-        path = job["file_path"]
-        filename = job["filename"]
+    if job is None:
+        job = _shared_state.job_get("export", job_id)
+    if not job or job.get("slot_id") != slot["id"]:
+        raise HTTPException(404, "Export job not found.")
+    if job["status"] != "READY" or not job.get("file_path"):
+        raise HTTPException(409, f"Export job is {job['status']}")
+    path = job["file_path"]
+    filename = job["filename"]
     if not path or not os.path.exists(path):
         raise HTTPException(
             410, "Export file expired or not found. Please generate a new export."
@@ -8425,10 +8447,12 @@ def _sweep_jobs(max_age_s: float = 1800.0) -> None:
                     except OSError:
                         pass
                 _export_jobs.pop(jid, None)
+                _shared_state.job_delete("export", jid)
     with _eval_jobs_lock:
         for jid, job in list(_eval_jobs.items()):
             if now - job.get("created_ts", now) > max_age_s:
                 _eval_jobs.pop(jid, None)
+                _shared_state.job_delete("eval", jid)
 
 
 @app.get("/api/faculty/slots/{slot_id}/export.zip")
@@ -10108,16 +10132,22 @@ async def _startup():
     import anyio
 
     workers_env = os.environ.get("WEB_CONCURRENCY") or os.environ.get("UVICORN_WORKERS")
+    redis_url_env = (os.environ.get("REDIS_URL") or "").strip()
     if workers_env:
         try:
-            if int(workers_env) > 1:
-                raise RuntimeError(
-                    f"[FATAL CONFIGURATION ERROR] {workers_env} workers configured. "
-                    "ExamProctor relies on single-process in-memory session/presence synchronization. "
-                    "Multi-worker mode is strictly unsupported and causes state fragmentation. Set WEB_CONCURRENCY=1."
-                )
+            workers_count = int(workers_env)
         except ValueError:
-            pass
+            workers_count = 1
+        if workers_count > 1 and not redis_url_env:
+            raise RuntimeError(
+                f"[FATAL CONFIGURATION ERROR] {workers_env} workers configured without REDIS_URL. "
+                "Multi-worker mode requires Valkey/Redis (REDIS_URL) for shared session/presence/event synchronization. "
+                "Set REDIS_URL or set WEB_CONCURRENCY=1."
+            )
+        if workers_count > 1:
+            logger.info(
+                f"Multi-worker mode enabled ({workers_count} workers) with shared Valkey synchronization."
+            )
 
     thread_pool_size = max(64, int(os.environ.get("ANYIO_THREAD_POOL_SIZE", "512")))
     anyio.to_thread.current_default_thread_limiter().total_tokens = thread_pool_size

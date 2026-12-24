@@ -119,6 +119,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
 
 ENV HOST=0.0.0.0 \
     PORT=8000 \
+    UVICORN_WORKERS=1 \
     EXAM_DATA_DIR=/app/data \
     SQLITE_PATH=/app/data/local_exam_store_v7.sqlite3 \
     NVIDIA_VISIBLE_DEVICES=all \
@@ -133,4 +134,4 @@ HEALTHCHECK --interval=15s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -fs http://localhost:8000/api/health || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
-CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "asyncio", "--ws-max-size", "4194304", "--timeout-keep-alive", "15", "--limit-concurrency", "8000", "--backlog", "4096"]
+CMD ["sh", "-c", "exec python -m uvicorn main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-1} --loop asyncio --ws-max-size 4194304 --timeout-keep-alive 15 --limit-concurrency 8000 --backlog 4096"]

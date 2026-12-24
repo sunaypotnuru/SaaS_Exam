@@ -1,6 +1,8 @@
 # ExamProctor SaaS — Rollback Runbook
 
-Use this runbook to roll back an application release, desktop installer bundle, Docker image, or database migration cleanly without losing immutable audit or billing records.
+> **Deployment Note:** Active LAN & multi-college testing currently runs on **Windows + Docker Desktop (WSL2)** (6c/12t, 16 GB RAM, `~250 GB` SSD with `json-file` `10m × 3` log rotation, `UVICORN_WORKERS=3`, `MAX_CONCURRENT_PASSWORD_HASHES=2`, `4.5` CPUs; unused secondary `1 TB` HDD reserved for future backup/archive automation). Ubuntu files under `deploy/ubuntu/` are kept as future post-testing production reference.
+
+Use this runbook to roll back an application release, desktop installer bundle, Docker image, `APP_SECRET_KEY` slot-PIN encryption, or database migration cleanly without losing immutable audit or billing records.
 
 ## 1. Desktop Installer Rollback
 
@@ -60,3 +62,16 @@ Confirm post-rollback state:
 2. `public.tenants` and `public.invoice_sequences` are intact.
 3. Unauthenticated publishable-key probes remain denied across all public tables (`RLS=true`).
 4. Do NOT print or commit `.env` or `uai_admin_credentials.txt`.
+
+## 5. Rotating `APP_SECRET_KEY` / Slot PINs (`enc:v1:`)
+
+To rotate `APP_SECRET_KEY` without losing access to encrypted `exam_slots` PINs (`entry_password`, `viva_password`, `viva_end_password`, `finish_password`), run `scripts/reencrypt_slot_pins.py` first with `--dry-run`, then live, keeping secrets solely in environment variables (or interactive `getpass`):
+
+```powershell
+$env:OLD_APP_SECRET_KEY = "<old-secret>"
+$env:NEW_APP_SECRET_KEY = "<new-secret>"
+python scripts/reencrypt_slot_pins.py --backend supabase --old-secret-env OLD_APP_SECRET_KEY --new-secret-env NEW_APP_SECRET_KEY --dry-run
+python scripts/reencrypt_slot_pins.py --backend supabase --old-secret-env OLD_APP_SECRET_KEY --new-secret-env NEW_APP_SECRET_KEY
+```
+
+After updating `.env` with the new `APP_SECRET_KEY`, restart `exam-server`. Keep `OLD_APP_SECRET_KEY` out of git and clear both env vars immediately.

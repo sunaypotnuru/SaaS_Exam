@@ -667,38 +667,71 @@ class AccountLockout:
             for k in list(self._lockout_until.keys())[:excess]:
                 self._lockout_until.pop(k, None)
 
+    def _redis_keys(self, roll: str) -> Tuple[str, str]:
+        return (
+            f"ep:lock:fail:{self.max_failures}:{self.lockout_seconds}:{roll}",
+            f"ep:lock:until:{self.max_failures}:{self.lockout_seconds}:{roll}",
+        )
+
+    def _get_redis(self) -> Any:
+        if not REDIS_URL:
+            return None
+        try:
+            from shared_state import get_redis_client
+
+            return get_redis_client()
+        except Exception:
+            return None
+
     def record_failure(self, roll_number: str) -> None:
-        """Record a failed login attempt for a roll number."""
         now = time.time()
         roll = roll_number.strip().upper()
-
+        cli = self._get_redis()
+        if cli is not None:
+            try:
+                fk, uk = self._redis_keys(roll)
+                pipe = cli.pipeline()
+                pipe.incr(fk)
+                pipe.expire(fk, max(1, int(self.lockout_seconds)), nx=True)
+                cnt = int(pipe.execute()[0])
+                if cnt >= self.max_failures:
+                    cli.setex(uk, max(1, int(self.lockout_seconds)), "1")
+                return
+            except Exception:
+                pass
         with self._lock:
             self._clean_expired(now)
-
-            # Add failure timestamp
             self._failures[roll].append(now)
-
-            # Check if lockout threshold reached
             if len(self._failures[roll]) >= self.max_failures:
                 self._lockout_until[roll] = now + self.lockout_seconds
 
     def is_locked(self, roll_number: str) -> bool:
-        """Check if an account is currently locked."""
         now = time.time()
         roll = roll_number.strip().upper()
-
+        cli = self._get_redis()
+        if cli is not None:
+            try:
+                _, uk = self._redis_keys(roll)
+                return bool(cli.exists(uk))
+            except Exception:
+                pass
         with self._lock:
             self._clean_expired(now)
-
             if roll in self._lockout_until:
                 return now < self._lockout_until[roll]
             return False
 
     def get_remaining_lockout_seconds(self, roll_number: str) -> int:
-        """Get remaining lockout time in seconds, or 0 if not locked."""
         now = time.time()
         roll = roll_number.strip().upper()
-
+        cli = self._get_redis()
+        if cli is not None:
+            try:
+                _, uk = self._redis_keys(roll)
+                ttl = int(cli.ttl(uk))
+                return max(0, ttl)
+            except Exception:
+                pass
         with self._lock:
             if roll in self._lockout_until:
                 remaining = self._lockout_until[roll] - now
@@ -706,17 +739,29 @@ class AccountLockout:
             return 0
 
     def clear_lockout(self, roll_number: str) -> None:
-        """Clear failed attempts and lockout for a roll number (on successful login)."""
         roll = roll_number.strip().upper()
+        cli = self._get_redis()
+        if cli is not None:
+            try:
+                fk, uk = self._redis_keys(roll)
+                cli.delete(fk, uk)
+            except Exception:
+                pass
         with self._lock:
             self._failures.pop(roll, None)
             self._lockout_until.pop(roll, None)
 
     def get_failure_count(self, roll_number: str) -> int:
-        """Get current number of failed attempts for a roll number."""
         now = time.time()
         roll = roll_number.strip().upper()
-
+        cli = self._get_redis()
+        if cli is not None:
+            try:
+                fk, _ = self._redis_keys(roll)
+                val = cli.get(fk)
+                return int(val) if val is not None else 0
+            except Exception:
+                pass
         with self._lock:
             self._clean_expired(now)
             return len(self._failures.get(roll, []))

@@ -42,6 +42,7 @@ scripts/*
 !scripts/ExamProctor_Restore_Windows.bat
 !scripts/ExamProctor_Restore_macOS.sh
 !scripts/capacity_selftest.py
+!scripts/reencrypt_slot_pins.py
 release-assets/
 screenshots/
 markdown_files/

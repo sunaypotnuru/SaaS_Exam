@@ -65,8 +65,11 @@ class Presence:
             self.reported_browser[self._k(slot_id, roll)] = val
 
     def browser_seen(self, slot_id: str, roll: str) -> None:
+        key = self._k(slot_id, roll)
+        ts = time.time()
         with self._lock:
-            self._browser[self._k(slot_id, roll)] = time.time()
+            self._browser[key] = ts
+        self._sync_shared(key, {"b_ts": ts})
 
     def browser_heartbeat(
         self,
@@ -77,20 +80,36 @@ class Presence:
         fs: bool = True,
     ) -> None:
         key = self._k(slot_id, roll)
+        ts = time.time()
         with self._lock:
-            self._browser[key] = time.time()
+            self._browser[key] = ts
             self._browser_focus[key] = bool(focus)
             self._browser_visible[key] = bool(visible)
             self._browser_fs[key] = bool(fs)
+        self._sync_shared(key, {"b_ts": ts, "focus": bool(focus), "visible": bool(visible), "fs": bool(fs)})
+
+    def _sync_shared(self, key: Tuple[str, str], fields: Dict[str, Any]) -> None:
+        try:
+            from shared_state import presence_update
+
+            presence_update(key[0], key[1], fields, ttl_seconds=max(120, int(max(AGENT_TIMEOUT_SECONDS, HEARTBEAT_TIMEOUT_SECONDS) * 4)))
+        except Exception:
+            pass
 
     def browser_connected(self, slot_id: str, roll: str, delta: int) -> None:
+        key = self._k(slot_id, roll)
+        ts = time.time()
         with self._lock:
-            key = self._k(slot_id, roll)
             if delta < 0 and key not in self._browser_conns and key not in self._browser:
                 return
             self._browser_conns[key] = max(0, self._browser_conns.get(key, 0) + delta)
             if delta > 0 or self._browser.get(key, 0.0) > 0.0:
-                self._browser[key] = time.time()
+                self._browser[key] = ts
+            cur = self._browser_conns[key]
+        if delta > 0:
+            self._sync_shared(key, {"b_ts": ts, "b_online": True})
+        elif cur == 0:
+            self._sync_shared(key, {"b_online": False})
 
     def init_offline(self, slot_id: str, roll: str) -> None:
         with self._lock:
@@ -101,33 +120,49 @@ class Presence:
                 self._browser[key] = 0.0
 
     def agent_seen(self, slot_id: str, roll: str, info: Dict[str, Any]) -> None:
+        key = self._k(slot_id, roll)
+        ts = time.time()
         with self._lock:
-            key = self._k(slot_id, roll)
-            self._agent[key] = time.time()
+            self._agent[key] = ts
             self._agent_info[key] = info
+        self._sync_shared(key, {"a_ts": ts, "a_info": info or {}})
 
     def agent_gone(self, slot_id: str, roll: str) -> None:
+        key = self._k(slot_id, roll)
         with self._lock:
-            key = self._k(slot_id, roll)
             self._agent.pop(key, None)
             self._agent_info.pop(key, None)
             self.reported_agent.pop(key, None)
+        self._sync_shared(key, {"a_ts": 0})
 
     def set_evacuated(self, slot_id: str, roll: str, val: bool) -> None:
+        key = self._k(slot_id, roll)
         with self._lock:
-            key = self._k(slot_id, roll)
             if val:
                 self._evacuated[key] = True
             else:
                 self._evacuated.pop(key, None)
+        self._sync_shared(key, {"evac": bool(val)})
 
     def is_evacuated(self, slot_id: str, roll: str) -> bool:
+        key = self._k(slot_id, roll)
         with self._lock:
-            return self._evacuated.get(self._k(slot_id, roll), False)
+            local = self._evacuated.get(key, False)
+        if local:
+            return True
+        try:
+            from shared_state import presence_get
+
+            raw = presence_get(key[0], key[1])
+            if raw and "evac" in raw:
+                return str(raw["evac"]).lower() == "true"
+        except Exception:
+            pass
+        return False
 
     def clear_candidate(self, slot_id: str, roll: str) -> None:
+        key = self._k(slot_id, roll)
         with self._lock:
-            key = self._k(slot_id, roll)
             self._browser.pop(key, None)
             self._browser_conns.pop(key, None)
             self._browser_focus.pop(key, None)
@@ -138,6 +173,12 @@ class Presence:
             self._evacuated.pop(key, None)
             self.reported_browser.pop(key, None)
             self.reported_agent.pop(key, None)
+        try:
+            from shared_state import presence_delete
+
+            presence_delete(key[0], key[1])
+        except Exception:
+            pass
 
     # Alias for backwards compatibility
     student_left = clear_candidate
@@ -187,8 +228,28 @@ class Presence:
             focus = self._browser_focus.get(key, True)
             visible = self._browser_visible.get(key, True)
             fullscreen = self._browser_fs.get(key, True)
+        try:
+            import json as _json
+            from shared_state import presence_get
+
+            raw = presence_get(key[0], key[1])
+            remote_online = False
+            if raw:
+                rb = float(raw.get("b_ts") or 0)
+                if rb > b:
+                    b = rb
+                remote_online = str(raw.get("b_online") or "").lower() == "true"
+                ra = float(raw.get("a_ts") or 0)
+                if ra > a:
+                    a = ra
+                    if raw.get("a_info"):
+                        info = _json.loads(raw["a_info"])
+                if "evac" in raw and not evac:
+                    evac = str(raw["evac"]).lower() == "true"
+        except Exception:
+            remote_online = False
         return {
-            "browser_online": conns > 0 and now - b < HEARTBEAT_TIMEOUT_SECONDS,
+            "browser_online": (conns > 0 or remote_online) and now - b < HEARTBEAT_TIMEOUT_SECONDS,
             "browser_last_seen": b or None,
             "agent_online": now - a < AGENT_TIMEOUT_SECONDS,
             "agent_last_seen": a or None,
@@ -290,4 +351,5 @@ def get_http_metrics_snapshot() -> Dict[str, Any]:
             "latency_ms_p95": _percentile(samples, 0.95),
             "latency_ms_p99": _percentile(samples, 0.99),
             "latency_sample_count": len(samples),
+            "metrics_scope": "worker",
         }
