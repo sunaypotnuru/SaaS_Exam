@@ -152,7 +152,7 @@ const monacoMock = {
 
 registerPolyglotCompletions(monacoMock, () => ({ isCompletionEnabled: () => true }));
 
-function makeModel(lines, lang = 'python') {
+function makeModel(lines, lang = 'python', uriPath = null) {
   return {
     getLanguageId: () => lang,
     getLineContent: (ln) => lines[ln - 1] || '',
@@ -164,7 +164,7 @@ function makeModel(lines, lang = 'python') {
       const w = m ? m[0] : '';
       return { word: w, startColumn: pos.column - w.length, endColumn: pos.column };
     },
-    uri: { toString: () => `file:///test_${lang}` }
+    uri: { toString: () => uriPath || `file:///test_${lang}` }
   };
 }
 
@@ -230,10 +230,12 @@ if (figRes.some((s) => s.insertText.includes('${') || s.insertText.includes('10,
 }
 
 const jsModel = makeModel(['const [n, setN] = useSt', 'console.l'], 'javascript');
-const jsHook = providers.javascript.provideCompletionItems(jsModel, { lineNumber: 1, column: 24 }).suggestions.find((s) => s.label === 'useState');
+const plainJsHook = providers.javascript.provideCompletionItems(jsModel, { lineNumber: 1, column: 24 }).suggestions.find((s) => s.label === 'useState');
 const jsLog = providers.javascript.provideCompletionItems(jsModel, { lineNumber: 2, column: 10 }).suggestions.find((s) => s.label === 'log');
-if (!jsHook || jsHook.insertText !== 'useState($0)' || !jsLog || jsLog.insertText !== 'log($0)') {
-  throw new Error('Bad JS/React completion: ' + JSON.stringify({ jsHook, jsLog }));
+const reactModel = makeModel(['const [n, setN] = useSt'], 'javascript', 'file:///App.jsx');
+const jsHook = providers.javascript.provideCompletionItems(reactModel, { lineNumber: 1, column: 24 }).suggestions.find((s) => s.label === 'useState');
+if (plainJsHook || !jsHook || jsHook.insertText !== 'useState($0)' || !jsLog || jsLog.insertText !== 'log($0)') {
+  throw new Error('Bad JS/React completion: ' + JSON.stringify({ plainJsHook, jsHook, jsLog }));
 }
 
 const cModel = makeModel(['prin'], 'c');
@@ -273,7 +275,7 @@ if (!shellCmd || shellCmd.insertText !== 'grep' || shellCmd.insertTextRules !== 
 const sqlModel = makeModel(['SELECT ROW_N'], 'sql');
 const sqlRes = providers.sql.provideCompletionItems(sqlModel, { lineNumber: 1, column: 13 }).suggestions;
 const rowNum = sqlRes.find((s) => s.label === 'ROW_NUMBER');
-if (!rowNum || rowNum.insertText !== 'ROW_NUMBER' || rowNum.insertTextRules !== undefined) {
+if (!rowNum || rowNum.insertText !== 'ROW_NUMBER($0)' || rowNum.insertTextRules !== 4) {
   throw new Error('Bad SQL ROW_NUMBER completion: ' + JSON.stringify(rowNum));
 }
 

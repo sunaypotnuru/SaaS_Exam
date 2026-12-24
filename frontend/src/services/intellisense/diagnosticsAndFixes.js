@@ -139,6 +139,27 @@ function lintBracketsAndQuotes(code, langId, monaco) {
         continue;
       }
 
+      if (langId === 'cpp' && ch === 'R' && line[i + 1] === '"') {
+        const parenIdx = line.indexOf('(', i + 2);
+        if (parenIdx >= i + 2 && parenIdx - (i + 2) <= 16) {
+          const delim = line.slice(i + 2, parenIdx);
+          const endDelim = `)${delim}"`;
+          const closeIdx = line.indexOf(endDelim, parenIdx + 1);
+          if (closeIdx >= 0) {
+            i = closeIdx + endDelim.length;
+          } else {
+            inMultilineRaw = { mode: 'rust_raw', endDelim };
+            break;
+          }
+          continue;
+        }
+      }
+
+      if (langId === 'cpp' && ch === "'" && i > 0 && i + 1 < line.length && /[0-9a-fA-F]/.test(line[i - 1]) && /[0-9a-fA-F]/.test(line[i + 1])) {
+        i++;
+        continue;
+      }
+
       // Rust raw string r"..." / r#"..."# (multiline)
       if (langId === 'rust' && (ch === 'r' || ch === 'b')) {
         const rawM = line.slice(i).match(/^(?:b?r)(#*)"/);
@@ -443,6 +464,7 @@ function lintCOrCpp(model, langId, monaco, includeImportHints = true) {
 
   const hasBitsStdCpp = langId === 'cpp' && includes.has('bits/stdc++.h');
   const headerMap = langId === 'c' ? C_REQUIRED_HEADER_MAP : CPP_REQUIRED_HEADER_MAP;
+  let inRawStringEnd = null;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const lineNum = idx + 1;
@@ -450,6 +472,14 @@ function lintCOrCpp(model, langId, monaco, includeImportHints = true) {
     let cleanLine = '';
     let i = 0;
     while (i < raw.length) {
+      if (inRawStringEnd) {
+        const endPos = raw.indexOf(inRawStringEnd, i);
+        if (endPos === -1) break;
+        i = endPos + inRawStringEnd.length;
+        inRawStringEnd = null;
+        cleanLine += ' ';
+        continue;
+      }
       if (inBlockComment) {
         if (raw[i] === '*' && raw[i + 1] === '/') {
           inBlockComment = false;
@@ -463,6 +493,27 @@ function lintCOrCpp(model, langId, monaco, includeImportHints = true) {
       if (raw[i] === '/' && raw[i + 1] === '*') {
         inBlockComment = true;
         i += 2;
+        continue;
+      }
+      if (langId === 'cpp' && raw[i] === 'R' && raw[i + 1] === '"') {
+        const pIdx = raw.indexOf('(', i + 2);
+        if (pIdx >= i + 2 && pIdx - (i + 2) <= 16) {
+          const delim = raw.slice(i + 2, pIdx);
+          const endDelim = `)${delim}"`;
+          const closeIdx = raw.indexOf(endDelim, pIdx + 1);
+          cleanLine += ' ';
+          if (closeIdx >= 0) {
+            i = closeIdx + endDelim.length;
+          } else {
+            inRawStringEnd = endDelim;
+            break;
+          }
+          continue;
+        }
+      }
+      if (langId === 'cpp' && raw[i] === "'" && i > 0 && i + 1 < raw.length && /[0-9a-fA-F]/.test(raw[i - 1]) && /[0-9a-fA-F]/.test(raw[i + 1])) {
+        cleanLine += raw[i];
+        i++;
         continue;
       }
       if (raw[i] === '"' || raw[i] === "'") {
@@ -554,7 +605,8 @@ function lintCOrCpp(model, langId, monaco, includeImportHints = true) {
         }
         // Check if header (or C equivalent in C++) is included
         const cEquiv = reqHeader.startsWith('c') ? `${reqHeader.slice(1)}.h` : null;
-        if (!includes.has(reqHeader) && !(cEquiv && includes.has(cEquiv))) {
+        const altAbsOk = langId === 'cpp' && sym === 'abs' && (includes.has('cstdlib') || includes.has('stdlib.h') || includes.has('cmath') || includes.has('math.h'));
+        if (!altAbsOk && !includes.has(reqHeader) && !(cEquiv && includes.has(cEquiv))) {
           markers.push({
             startLineNumber: lineNum,
             startColumn: sm.index + 1,
@@ -751,6 +803,12 @@ export function registerDiagnosticsAndFixes(monaco, getOptions) {
 
             if (code.startsWith('missing-include:')) {
               const header = code.slice('missing-include:'.length);
+              let insertLine = 1;
+              if (model.getLineCount() >= 2 && /^\s*#\s*(?:ifndef|if\s+!defined)\b/.test(model.getLineContent(1)) && /^\s*#\s*define\b/.test(model.getLineContent(2))) {
+                insertLine = 3;
+              } else if (model.getLineCount() >= 1 && /^\s*#\s*pragma\s+once\b/.test(model.getLineContent(1))) {
+                insertLine = 2;
+              }
               actions.push({
                 title: `Add #include <${header}>`,
                 kind: 'quickfix',
@@ -762,7 +820,7 @@ export function registerDiagnosticsAndFixes(monaco, getOptions) {
                       resource: model.uri,
                       versionId: model.getVersionId(),
                       textEdit: {
-                        range: new monaco.Range(1, 1, 1, 1),
+                        range: new monaco.Range(insertLine, 1, insertLine, 1),
                         text: `#include <${header}>\n`
                       }
                     }
@@ -843,6 +901,7 @@ export function registerDiagnosticsAndFixes(monaco, getOptions) {
     disposables.push(
       monaco.languages.registerDocumentFormattingEditProvider(langId, {
         provideDocumentFormattingEdits: (model, options) => {
+          if (!getOptions().isCompletionEnabled()) return [];
           const text = model.getValue();
           const tabSize = options?.tabSize || 4;
           const indentStr = options?.insertSpaces === false ? '\t' : ' '.repeat(tabSize);

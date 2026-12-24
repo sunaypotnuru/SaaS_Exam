@@ -343,10 +343,9 @@ export default function PlatformAdminApp() {
     if (!user) return undefined;
     let cancelled = false;
     if (page === 'branding' && selectedTid) {
-      setBrandLoadedTid('');
-      setBrandError('');
       platformApi.getBranding(selectedTid).then((b) => {
         if (cancelled) return;
+        setBrandError('');
         const tc = b.theme_colors && Object.keys(b.theme_colors).length ? b.theme_colors : {};
         setBrand({
           display_name: b.display_name || '',
@@ -367,14 +366,12 @@ export default function PlatformAdminApp() {
         setBrandLoadedTid(selectedTid);
       }).catch((e) => {
         if (!cancelled) {
+          setBrandLoadedTid('');
           setBrandError(e?.message || 'Failed to load college branding.');
           flash(e.message, 'err');
         }
       });
     } else if (page === 'billing') {
-      setBillingError('');
-      setBankLoadError('');
-      setInvoicesError('');
       platformApi.billingSummary()
         .then((r) => { if (!cancelled) { setBilling(r); setBillingError(''); } })
         .catch((e) => { if (!cancelled) { setBillingError(e?.message || 'Failed to load billing summary.'); flash(e.message, 'err'); } });
@@ -406,9 +403,6 @@ export default function PlatformAdminApp() {
         .then((r) => { if (!cancelled) setAuditRows(r?.audit || []); })
         .catch((e) => { if (!cancelled) flash(e.message, 'err'); });
     } else if (page === 'support' && selectedTid) {
-      setSvLoadedTid('');
-      setSvError('');
-      setSvData({ dashboard: null, students: [], slots: [], billing: null, audit: [] });
       Promise.all([
         platformApi.supportGet(selectedTid, '/faculty/dashboard'),
         platformApi.supportGet(selectedTid, '/faculty/students'),
@@ -1655,6 +1649,7 @@ export default function PlatformAdminApp() {
           tenants={tenants}
           catalog={entCatalog}
           presets={entPresets}
+          platformConfig={platConfig}
           onClose={() => setShowWizard(false)}
           onCreated={async (t) => {
             await loadTenants();
@@ -1673,6 +1668,7 @@ export default function PlatformAdminApp() {
           initialTab={manageModal.tab || 'identity'}
           catalog={entCatalog}
           presets={entPresets}
+          platformConfig={platConfig}
           onClose={() => { setManageModal(null); loadTenants(); }}
           onSave={async (payload) => {
             await platformApi.updateTenant(manageModal.tenant.id, payload);

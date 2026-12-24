@@ -26,10 +26,32 @@ export const C_HEADERS = [
   { name: 'signal.h', doc: 'Signal handling (signal, raise, SIGINT, SIGTERM)' },
   { name: 'unistd.h', doc: 'POSIX operating system API (read, write, close, fork, sleep, usleep)' },
   { name: 'fcntl.h', doc: 'File control options (open, O_RDONLY, O_WRONLY, O_CREAT)' },
-  { name: 'pthread.h', doc: 'POSIX threads (pthread_create, pthread_join, pthread_mutex_lock)' }
+  { name: 'pthread.h', doc: 'POSIX threads (pthread_create, pthread_join, pthread_mutex_lock)' },
+  { name: 'strings.h', doc: 'POSIX string operations (strcasecmp, strncasecmp, bzero)' },
+  { name: 'inttypes.h', doc: 'Fixed-width integer format macros (PRId64, PRIu64, strtoimax)' },
+  { name: 'complex.h', doc: 'C99 complex arithmetic (double complex, creal, cimag, cabs)' },
+  { name: 'dirent.h', doc: 'Directory entry access (opendir, readdir, closedir, DIR)' },
+  { name: 'semaphore.h', doc: 'POSIX semaphores (sem_t, sem_init, sem_wait, sem_post)' },
+  { name: 'sys/types.h', doc: 'POSIX system data types (pid_t, ssize_t, off_t, mode_t)' },
+  { name: 'sys/stat.h', doc: 'File status utilities (stat, fstat, mkdir, S_ISDIR)' },
+  { name: 'sys/socket.h', doc: 'POSIX sockets API (socket, bind, listen, accept, connect, send, recv)' },
+  { name: 'sys/wait.h', doc: 'Process wait macros (wait, waitpid, WIFEXITED, WEXITSTATUS)' },
+  { name: 'sys/time.h', doc: 'POSIX time utilities (gettimeofday, struct timeval)' },
+  { name: 'arpa/inet.h', doc: 'IP address conversions (inet_pton, inet_ntop, htons, ntohl)' },
+  { name: 'netinet/in.h', doc: 'Internet address structures (struct sockaddr_in, INADDR_ANY)' },
+  { name: 'tgmath.h', doc: 'Type-generic math macros' },
+  { name: 'wchar.h', doc: 'Wide character handling (wchar_t, wcslen, wprintf)' },
+  { name: 'wctype.h', doc: 'Wide character classification (iswalpha, iswdigit)' },
+  { name: 'setjmp.h', doc: 'Non-local jumps (jmp_buf, setjmp, longjmp)' },
+  { name: 'locale.h', doc: 'Localization utilities (setlocale, struct lconv)' },
+  { name: 'stdalign.h', doc: 'Alignment specifiers (alignas, alignof)' },
+  { name: 'stdatomic.h', doc: 'C11 atomic operations (_Atomic, atomic_load, atomic_store)' }
 ];
 
 export const C_FUNCTIONS = [
+  { label: 'strcasecmp', header: 'strings.h', kind: 'Function', signature: 'int strcasecmp(const char *s1, const char *s2)', doc: 'Case-insensitive string comparison (POSIX).' },
+  { label: 'strdup', header: 'string.h', kind: 'Function', signature: 'char *strdup(const char *s)', doc: 'Duplicates a string on the heap (POSIX / C23).' },
+  { label: 'getline', header: 'stdio.h', kind: 'Function', signature: 'ssize_t getline(char **lineptr, size_t *n, FILE *stream)', doc: 'Reads an entire line from stream (POSIX).' },
   // <stdio.h>
   { label: 'printf', header: 'stdio.h', kind: 'Function', signature: 'int printf(const char *format, ...)', doc: 'Write formatted output to stdout.' },
   { label: 'fprintf', header: 'stdio.h', kind: 'Function', signature: 'int fprintf(FILE *stream, const char *format, ...)', doc: 'Write formatted output to a FILE stream.' },
@@ -172,12 +194,17 @@ export const C_SNIPPETS = [];
 // C++ STANDARD LIBRARY
 // =============================================================================
 export const CPP_HEADERS = [
-  'iostream', 'vector', 'string', 'algorithm', 'map', 'unordered_map',
-  'set', 'unordered_set', 'queue', 'stack', 'deque', 'list', 'array',
-  'tuple', 'utility', 'memory', 'functional', 'numeric', 'cmath', 'iomanip',
-  'sstream', 'fstream', 'bitset', 'climits', 'cctype', 'cstdint', 'cstring',
-  'cstdlib', 'cstdio', 'cassert', 'chrono', 'thread', 'mutex', 'random',
-  'optional', 'variant', 'string_view', 'iterator', 'stdexcept'
+  'bits/stdc++.h', 'iostream', 'vector', 'string', 'algorithm', 'map', 'unordered_map',
+  'set', 'unordered_set', 'queue', 'stack', 'deque', 'list', 'forward_list', 'array',
+  'tuple', 'utility', 'memory', 'functional', 'numeric', 'cmath', 'iomanip', 'limits',
+  'sstream', 'fstream', 'ios', 'iosfwd', 'istream', 'ostream', 'bitset', 'climits',
+  'cfloat', 'cctype', 'cstdint', 'cstddef', 'cstring', 'cstdlib', 'cstdio', 'cassert',
+  'csignal', 'cstdarg', 'ctime', 'cerrno', 'chrono', 'thread', 'mutex', 'shared_mutex',
+  'condition_variable', 'atomic', 'future', 'random', 'optional', 'variant', 'any',
+  'string_view', 'span', 'iterator', 'stdexcept', 'exception', 'system_error',
+  'filesystem', 'regex', 'ranges', 'ratio', 'numbers', 'charconv', 'complex',
+  'initializer_list', 'new', 'type_traits', 'typeindex', 'typeinfo', 'valarray',
+  'scoped_allocator', 'codecvt'
 ];
 
 export const CPP_CONTAINER_MEMBERS = {
@@ -438,7 +465,18 @@ export const CPP_STD_ITEMS = [
   { label: 'setprecision', kind: 'Function', doc: 'Sets decimal precision for floating-point output (<iomanip>).' },
   { label: 'setw', kind: 'Function', doc: 'Sets field width (<iomanip>).' },
   { label: 'move', kind: 'Function', doc: 'Obtains an rvalue reference to its argument (<utility>).' },
-  { label: 'numeric_limits', kind: 'Class', doc: 'Provides standardized way to query properties of arithmetic types (<limits>).' }
+  { label: 'numeric_limits', kind: 'Class', doc: 'Provides standardized way to query properties of arithmetic types (<limits>).' },
+  { label: 'chrono::steady_clock', kind: 'Class', doc: 'Monotonic clock suitable for measuring intervals (<chrono>).' },
+  { label: 'chrono::high_resolution_clock', kind: 'Class', doc: 'Clock with smallest tick period (<chrono>).' },
+  { label: 'chrono::duration_cast', kind: 'Function', doc: 'Converts a duration to another duration type (<chrono>).' },
+  { label: 'filesystem::path', kind: 'Class', doc: 'Represents a filesystem path (<filesystem>, C++17).' },
+  { label: 'filesystem::exists', kind: 'Function', doc: 'Checks whether a filesystem path exists (<filesystem>, C++17).' },
+  { label: 'ranges::sort', kind: 'Function', doc: 'Sorts a range in ascending order (<algorithm>, C++20).' },
+  { label: 'ranges::reverse', kind: 'Function', doc: 'Reverses elements in a range (<algorithm>, C++20).' },
+  { label: 'optional', kind: 'Class', doc: 'Manages an optional contained value (<optional>, C++17).' },
+  { label: 'variant', kind: 'Class', doc: 'Type-safe union (<variant>, C++17).' },
+  { label: 'string_view', kind: 'Class', doc: 'Non-owning view over a string (<string_view>, C++17).' },
+  { label: 'span', kind: 'Class', doc: 'Non-owning view over a contiguous sequence (<span>, C++20).' }
 ];
 
 export const CPP_KEYWORDS = [
@@ -474,6 +512,10 @@ export const C_REQUIRED_HEADER_MAP = (() => {
   m.int32_t = 'stdint.h';
   m.uint8_t = 'stdint.h';
   m.bool = 'stdbool.h';
+  m.M_PI = 'math.h';
+  m.strcasecmp = 'strings.h';
+  m.strdup = 'string.h';
+  m.getline = 'stdio.h';
   return m;
 })();
 

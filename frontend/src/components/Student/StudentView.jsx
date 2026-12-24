@@ -322,6 +322,7 @@ export default function StudentView({
   const knownPlotsRef = useRef(new Set());
   const boilerplatesRef = useRef({});
   const allowCodeCompletionRef = useRef(allowCodeCompletion);
+  const sqlDialectRef = useRef(state.slot?.sql_dialect || '');
   const allowCompletionCtxRef = useRef(null);
   const errorLensDispRef = useRef(null);
   const autoCloseDispRef = useRef(null);
@@ -348,13 +349,14 @@ export default function StudentView({
 
   useEffect(() => {
     allowCodeCompletionRef.current = allowCodeCompletion;
+    sqlDialectRef.current = state.slot?.sql_dialect || '';
     if (allowCompletionCtxRef.current) {
       allowCompletionCtxRef.current.set(!!allowCodeCompletion);
     }
     if (monacoRef.current) {
       setBuiltinWorkersCompletionEnabled(monacoRef.current, !!allowCodeCompletion);
     }
-  }, [allowCodeCompletion]);
+  }, [allowCodeCompletion, state.slot?.sql_dialect]);
 
   useEffect(() => () => {
     disposeEditorListeners();
@@ -996,14 +998,17 @@ export default function StudentView({
   const beforeMount = (monaco) => {
     registerObsidianDarkTheme(monaco);
     setBuiltinWorkersCompletionEnabled(monaco, !!allowCodeCompletionRef.current);
-    registerPylanceIntelliSense(monaco, () => allowCodeCompletionRef.current);
+    registerPylanceIntelliSense(monaco, () => ({
+      isCompletionEnabled: () => allowCodeCompletionRef.current,
+      getSqlDialect: () => sqlDialectRef.current,
+    }));
   };
   const onMount = (editor, monaco) => {
     disposeEditorListeners();
     editorRef.current = editor;
     monacoRef.current = monaco;
     errorLensDispRef.current = setupErrorLens(editor, monaco);
-    autoCloseDispRef.current = setupAutoCloseTag(editor, monaco, setInternalEdit);
+    autoCloseDispRef.current = setupAutoCloseTag(editor, monaco, setInternalEdit, () => allowCodeCompletionRef.current);
     allowCompletionCtxRef.current = editor.createContextKey('allowCodeCompletion', !!allowCodeCompletionRef.current);
     const K = monaco.KeyMod.CtrlCmd;
     const selText = () => {
@@ -2896,6 +2901,17 @@ export default function StudentView({
                       showUnits: allowCodeCompletion,
                       showEvents: allowCodeCompletion,
                       showOperators: allowCodeCompletion,
+                      showConstants: allowCodeCompletion,
+                      showEnums: allowCodeCompletion,
+                      showEnumMembers: allowCodeCompletion,
+                      showStructs: allowCodeCompletion,
+                      showTypeParameters: allowCodeCompletion,
+                      showReferences: allowCodeCompletion,
+                      showFolders: allowCodeCompletion,
+                      showFiles: allowCodeCompletion,
+                      showColors: allowCodeCompletion,
+                      showIssues: allowCodeCompletion,
+                      showUsers: allowCodeCompletion,
                     }
                   }}
                 />

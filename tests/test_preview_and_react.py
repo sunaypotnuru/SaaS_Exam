@@ -189,8 +189,7 @@ def test_monaco_html_tag_completion_and_js_dom_intellisense():
     student_jsx = (root / "frontend" / "src" / "components" / "Student" / "StudentView.jsx").read_text(encoding="utf-8")
     engine_js = (root / "frontend" / "src" / "services" / "intellisense" / "engine.js").read_text(encoding="utf-8")
 
-    # 1. Explicit ES2022 + DOM libs on Monaco TS/JS compiler options
-    assert "lib: ['es2022', 'dom', 'dom.iterable']" in main_jsx
+    assert "lib: ['es2020', 'dom', 'dom.iterable']" in main_jsx
 
     # 2. Brackets/quotes/tag-closing stay active even when allowCodeCompletion toggle is false
     for opt in (
@@ -369,8 +368,8 @@ def test_student_view_guards_preview_dirty_leak_and_basename_extension():
     assert "ev?.isFlush" in sv_src
     assert "modelPath && modelPath !== curActive" in sv_src
     assert "CanvasPdfViewer" in sv_src
-    assert "setupAutoCloseTag(editor, monaco, setInternalEdit)" in sv_src
-    assert "setupAutoCloseTag(editor, monaco, onInternalEdit = null)" in ext_src
+    assert "setupAutoCloseTag(editor, monaco, setInternalEdit, () => allowCodeCompletionRef.current)" in sv_src
+    assert "setupAutoCloseTag(editor, monaco, onInternalEdit = null, isCompletionEnabled = null)" in ext_src
     assert "setExternalInternal(true)" in ext_src
 
 
@@ -582,7 +581,6 @@ def test_bulk_insert_disabled_and_pdf_viewer_hardening(client, fac):
 
 def test_polyglot_java_extensions_and_preview_run_tests(client, fac, tmp_path):
     """Verify Java String[]args detection, case-insensitive _sources, .mjs MIME, and preview-only run_tests."""
-    import mimetypes
     import polyglot_sandbox as sandbox
 
     assert sandbox._JAVA_MAIN_METHOD.search("public static void main(String[]args){}")

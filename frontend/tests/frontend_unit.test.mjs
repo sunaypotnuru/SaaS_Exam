@@ -80,7 +80,7 @@ test('Phase 1 frontend hardening invariants (jitter, blob invoice print, Linux c
   const unlockCode = readSrc('components/Student/UnlockPortal.jsx');
   assert.ok(!unlockCode.includes("installerUrl('linux')"), 'UnlockPortal must not link Linux desktop installer');
   const wizCode = readSrc('components/PlatformAdmin/AddCollegeWizard.jsx');
-  assert.match(wizCode, /max_storage_mb:\s*'2048'/);
+  assert.match(wizCode, /max_storage_mb:\s*platformConfig\?\.default_max_storage_mb/);
   assert.match(wizCode, /GST rate must be between 0% and 100%/);
   const stuView = readSrc('components/Student/StudentView.jsx');
   const dpCode = readSrc('services/draftPersistence.js');
@@ -292,7 +292,76 @@ test('Prompt 9 StudentView, StudentMCQView, and DB-heavy toggle UI invariants', 
   assert.match(mcq, /role="alert"/);
 
   const wiz = readSrc('components/PlatformAdmin/AddCollegeWizard.jsx');
-  assert.match(wiz, /defOff\s*=\s*new Set\(\['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry'\]\)/);
+  assert.match(wiz, /'camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry'/);
   const slotForm = readSrc('components/Faculty/SlotFormModal.jsx');
   assert.match(slotForm, /Off by default \(saves database storage\)/);
+});
+
+test('Prompt 10 16-language IntelliSense parity, version guards, and toggle lock-down', async () => {
+  const py = await import('../src/services/intellisense/pythonData.js');
+  const cc = await import('../src/services/intellisense/cCppData.js');
+  const ld = await import('../src/services/intellisense/languagesData.js');
+  const eeSrc = readSrc('services/editorExtensions.js');
+  const dfSrc = readSrc('services/intellisense/diagnosticsAndFixes.js');
+  const engSrc = readSrc('services/intellisense/engine.js');
+  const mainSrc = readSrc('main.jsx');
+  const svSrc = readSrc('components/Student/StudentView.jsx');
+
+  const pyModNames = new Set(py.PY_MODULES.map((m) => m.name));
+  for (const mod of ['pymysql', 'psycopg2', 'psycopg2.extras', 'mysql.connector', 'sqlalchemy', 'openpyxl', 'sympy', 'statsmodels', 'torchvision', 'torchaudio', 'PIL', 'networkx', 'bs4', 'jinja2', 'yaml', 'h5py', 'joblib', 'keras']) {
+    assert.ok(pyModNames.has(mod), `missing python module ${mod}`);
+  }
+  assert.equal(py.PY_SNIPPETS.length, 0, 'PY_SNIPPETS kept empty for exam-safe completion');
+
+  const cHdrs = new Set(cc.C_HEADERS.map((h) => h.name));
+  for (const h of ['strings.h', 'inttypes.h', 'complex.h', 'dirent.h', 'semaphore.h', 'sys/socket.h', 'arpa/inet.h', 'pthread.h']) {
+    assert.ok(cHdrs.has(h), `missing C header ${h}`);
+  }
+  assert.ok(cc.CPP_HEADERS.includes('bits/stdc++.h'), 'missing bits/stdc++.h');
+  assert.ok(cc.CPP_HEADERS.includes('limits'), 'missing limits');
+  assert.match(dfSrc, /insertLine = 3/, 'header guard quick-fix inserts after #define');
+  assert.match(dfSrc, /langId === 'cpp' && ch === "'" && i > 0/, 'C++ digit separator guard present');
+  assert.match(dfSrc, /if \(!getOptions\(\)\.isCompletionEnabled\(\)\) return \[\];/, 'DocumentFormattingEditProvider gated');
+
+  assert.ok(ld.JAVAX_IMPORTS.length >= 4, 'javax imports present');
+  const goBuiltins = new Set(ld.GO_BUILTINS.map((x) => x.label));
+  assert.ok(!goBuiltins.has('min') && !goBuiltins.has('max') && !goBuiltins.has('clear'), 'no Go 1.21+ builtins');
+  assert.ok(!ld.GO_PACKAGES.slices, 'no Go 1.21+ slices package');
+  assert.ok(ld.GO_IMPORT_PATHS.includes('net/http') && ld.GO_IMPORT_PATHS.includes('context'));
+  assert.ok(ld.RUST_PATHS.Vec.some((x) => x.label === 'new'), 'Rust Vec::new present');
+  assert.ok(!JSON.stringify(ld.RUST_PATHS).includes('OnceLock'), 'no Rust 1.70+ OnceLock');
+  assert.ok(ld.PHP_BUILTINS.some((x) => x.label === '$_GET') && ld.PHP_CLASS_MEMBERS.some((x) => x.label === 'prepare'));
+  assert.ok(ld.RUBY_ITEMS.some((x) => x.label === 'gets.chomp') && ld.RUBY_ITEMS.some((x) => x.label === 'def'));
+  assert.deepEqual(ld.R_INSTALLED_PACKAGES, ['base', 'compiler', 'datasets', 'graphics', 'grDevices', 'grid', 'methods', 'parallel', 'splines', 'stats', 'stats4', 'tcltk', 'tools', 'utils']);
+  assert.ok(!ld.R_ITEMS.some((x) => x.label === 'ggplot'), 'no uninstalled ggplot');
+  const shLabels = new Set(ld.SHELL_ITEMS.map((x) => x.label));
+  for (const miss of ['bc', 'jq', 'nc', 'git']) {
+    assert.ok(!shLabels.has(miss), `bash must not advertise missing tool ${miss}`);
+  }
+  assert.ok(shLabels.has('$?') && shLabels.has('curl') && shLabels.has('tar'));
+  assert.ok(ld.getSqlItemsForDialect('sqlite').keywords.includes('AUTOINCREMENT'));
+  assert.ok(ld.getSqlItemsForDialect('sqlite').keywords.includes('PRAGMA'));
+  assert.ok(!ld.getSqlItemsForDialect('sqlite').keywords.includes('ILIKE'));
+  assert.ok(ld.getSqlItemsForDialect('mariadb').keywords.includes('AUTO_INCREMENT'));
+  assert.ok(ld.getSqlItemsForDialect('postgresql').keywords.includes('ILIKE'));
+  assert.ok(ld.getSqlItemsForDialect('postgresql').keywords.includes('SERIAL'));
+  assert.equal(ld.CSS_SNIPPETS.length, 0, 'CSS_SNIPPETS kept empty for exam-safe completion');
+  assert.ok(!ld.JS_TS_GLOBALS.some((x) => x.label === 'useState'), 'React hooks separated from plain JS/TS');
+  assert.ok(ld.REACT_HOOK_GLOBALS.some((x) => x.label === 'useState'));
+
+  assert.match(engSrc, /from\\s\+\(\[a-zA-Z_0-9\.\]\+\)\\s\+import\\s\*\\\(/, 'Python multiline from-import');
+  assert.match(engSrc, /skipParens: false/, 'SQL functions keep ($0)');
+  assert.match(engSrc, /ORDER\|GROUP\|LEFT/, 'SQL multi-word phrase matching');
+  assert.match(engSrc, /RUST_PATHS\[basePath\]/, 'Rust :: handler');
+  assert.match(engSrc, /macroM = lineUntilCursor\.match/, 'Rust println! macro guard');
+  assert.match(engSrc, /rDotM/, 'R dot-identifier range guard');
+  assert.match(engSrc, /rbDotM/, 'Ruby gets.c range guard');
+  assert.match(eeSrc, /if \(!checkCompletionEnabled\(\)\) return;/, 'HTML Tab Emmet gated');
+  assert.match(eeSrc, /inlayHints: flag/, 'TS worker inlayHints gated');
+  assert.match(mainSrc, /@types\/node\/index\.d\.ts/, 'Node v18 ambient d.ts bundled');
+  assert.match(mainSrc, /declare module 'react\/jsx-runtime'/, 'react/jsx-runtime bundled');
+  assert.match(mainSrc, /declare module 'react-dom\/client'/, 'react-dom/client bundled');
+  for (const flag of ['showConstants', 'showEnums', 'showEnumMembers', 'showStructs', 'showTypeParameters', 'showReferences', 'showFolders', 'showFiles', 'showColors', 'showIssues', 'showUsers']) {
+    assert.ok(svSrc.includes(`${flag}: allowCodeCompletion`), `missing ${flag} gate`);
+  }
 });

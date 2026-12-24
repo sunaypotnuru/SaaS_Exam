@@ -449,9 +449,9 @@ body.theme-contrast .ide-breadcrumbs .breadcrumb-item.active { color: #ffffff; }
 .ide-status-btn { background: transparent; border: 1px solid #cbd5e1; color: #475569; border-radius: 4px; padding: 3px 8px; min-height: 24px; font-size: 0.72rem; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; transition: all 0.15s ease; }
 .ide-status-btn:hover:not(:disabled) { background: #e2e8f0; color: #0f172a; }
 .ide-status-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.ide-status-btn.submit { background: #0284c7; border-color: #0369a1; color: #ffffff; font-weight: 600; padding: 3px 12px; }
-.ide-status-btn.submit:hover:not(:disabled) { background: #0369a1; }
-.ide-status-btn.viva { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); color: #f59e0b; font-weight: 500; }
+.ide-status-btn.submit { background: #0369a1; border-color: #075985; color: #ffffff; font-weight: 600; padding: 3px 12px; }
+.ide-status-btn.submit:hover:not(:disabled) { background: #075985; }
+.ide-status-btn.viva { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); color: #fbbf24; font-weight: 500; }
 .ide-status-btn.viva:hover:not(:disabled) { background: rgba(245, 158, 11, 0.25); color: #fbbf24; }
 .term { display: flex; flex-direction: column; height: 100%; background: #f8fafc; border-top: 1px solid var(--d-border); }
 .term-head { height: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; background: #f1f5f9; border-bottom: 1px solid var(--d-border); font-size: .72rem; font-weight: 700; color: #475569; letter-spacing: .04em; }
@@ -567,14 +567,14 @@ body.theme-light .ide-status-btn:hover:not(:disabled) {
   color: #0f172a;
 }
 body.theme-light .ide-status-btn.submit {
-  background: #0284c7;
-  border-color: #0369a1;
+  background: #0369a1;
+  border-color: #075985;
   color: #ffffff;
 }
 body.theme-light .ide-status-btn.viva {
   background: rgba(217, 119, 6, 0.12);
   border-color: rgba(217, 119, 6, 0.35);
-  color: #b45309;
+  color: #92400e;
   font-weight: 600;
 }
 body.theme-light .ide-status-btn.viva:hover:not(:disabled) {
@@ -937,10 +937,15 @@ body.theme-light .sidebar-split-handle.active {
 .question-zoom-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: #cbd5e1;
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 5px;
+  padding: 2px 6px;
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   border-radius: 3px;
 }
@@ -1134,9 +1139,14 @@ body.theme-light .sample-card-sec pre {
 .side-zoom-btn {
   background: #1e293b;
   border: 1px solid #334155;
-  color: #94a3b8;
+  color: #cbd5e1;
   border-radius: 4px;
   padding: 2px 6px;
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 11px;
   cursor: pointer;
   transition: all 0.15s ease;

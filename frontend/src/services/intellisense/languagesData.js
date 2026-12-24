@@ -8,11 +8,16 @@
 // =============================================================================
 export const JAVA_IMPORTS = [
   'util.*', 'util.Scanner', 'util.ArrayList', 'util.LinkedList', 'util.List',
-  'util.HashMap', 'util.TreeMap', 'util.Map', 'util.HashSet', 'util.TreeSet', 'util.Set',
+  'util.HashMap', 'util.TreeMap', 'util.LinkedHashMap', 'util.Map', 'util.HashSet', 'util.TreeSet', 'util.Set',
   'util.Queue', 'util.PriorityQueue', 'util.ArrayDeque', 'util.Stack', 'util.Arrays',
-  'util.Collections', 'util.Comparator', 'util.stream.*', 'util.regex.*',
+  'util.Collections', 'util.Comparator', 'util.Optional', 'util.stream.*', 'util.stream.Collectors',
+  'util.function.*', 'util.concurrent.*', 'util.regex.*', 'nio.file.*', 'time.*',
   'io.*', 'io.BufferedReader', 'io.InputStreamReader', 'io.IOException',
   'math.BigInteger', 'math.BigDecimal'
+];
+
+export const JAVAX_IMPORTS = [
+  'swing.*', 'swing.JFrame', 'swing.JPanel', 'crypto.*', 'crypto.Cipher', 'crypto.Mac', 'crypto.spec.SecretKeySpec'
 ];
 
 export const JAVA_CLASS_MEMBERS = {
@@ -269,14 +274,21 @@ export const JS_TS_MEMBERS = {
     { label: 'keys', kind: 'Method', signature: 'Object.keys(o: object)', doc: 'Returns the names of enumerable own properties.' },
     { label: 'values', kind: 'Method', signature: 'Object.values(o: object)', doc: 'Returns an array of values of enumerable own properties.' },
     { label: 'entries', kind: 'Method', signature: 'Object.entries(o: object)', doc: 'Returns an array of [key, value] pairs.' },
-    { label: 'assign', kind: 'Method', doc: 'Copies enumerable own properties from source objects to target.' }
+    { label: 'assign', kind: 'Method', doc: 'Copies enumerable own properties from source objects to target.' },
+    { label: 'freeze', kind: 'Method', doc: 'Freezes an object.' },
+    { label: 'fromEntries', kind: 'Method', doc: 'Transforms a list of key-value pairs into an object.' },
+    { label: 'hasOwn', kind: 'Method', doc: 'Returns true if the object has the specified property as its own property.' }
   ],
   Array: [
     { label: 'isArray', kind: 'Method', signature: 'Array.isArray(arg: any)', doc: 'Returns true if arg is an Array.' },
-    { label: 'from', kind: 'Method', signature: 'Array.from(iterable)', doc: 'Creates a new Array instance from an iterable.' }
+    { label: 'from', kind: 'Method', signature: 'Array.from(iterable)', doc: 'Creates a new Array instance from an iterable.' },
+    { label: 'of', kind: 'Method', signature: 'Array.of(...items)', doc: 'Creates a new Array instance from a variable number of arguments.' }
   ],
   Promise: [
     { label: 'all', kind: 'Method', signature: 'Promise.all(values)', doc: 'Waits for all promises to be resolved.' },
+    { label: 'allSettled', kind: 'Method', doc: 'Waits for all promises to settle (fulfilled or rejected).' },
+    { label: 'any', kind: 'Method', doc: 'Resolves as soon as any promise fulfills.' },
+    { label: 'race', kind: 'Method', doc: 'Settles as soon as the first promise settles.' },
     { label: 'resolve', kind: 'Method', doc: 'Returns a Promise resolved with given value.' },
     { label: 'reject', kind: 'Method', doc: 'Returns a Promise rejected with given reason.' }
   ],
@@ -459,6 +471,20 @@ export const JS_TS_INSTANCE_METHODS = [
   { label: 'catch', kind: 'Method', doc: 'Attaches callback for Promise rejection.' }
 ];
 
+export const REACT_HOOK_GLOBALS = [
+  { label: 'useState', kind: 'Function', signature: 'useState(initialState)', doc: 'React Hook: declare a state variable and setter.' },
+  { label: 'useEffect', kind: 'Function', signature: 'useEffect(effect, deps)', doc: 'React Hook: perform side effects in function components.' },
+  { label: 'useLayoutEffect', kind: 'Function', signature: 'useLayoutEffect(effect, deps)', doc: 'React Hook: synchronous layout side effect.' },
+  { label: 'useMemo', kind: 'Function', signature: 'useMemo(factory, deps)', doc: 'React Hook: memoize expensive computation.' },
+  { label: 'useCallback', kind: 'Function', signature: 'useCallback(callback, deps)', doc: 'React Hook: memoize callback reference.' },
+  { label: 'useRef', kind: 'Function', signature: 'useRef(initialValue)', doc: 'React Hook: create mutable ref container.' },
+  { label: 'useContext', kind: 'Function', signature: 'useContext(context)', doc: 'React Hook: subscribe to React context.' },
+  { label: 'useReducer', kind: 'Function', signature: 'useReducer(reducer, initialState)', doc: 'React Hook: manage complex state transitions.' },
+  { label: 'useId', kind: 'Function', signature: 'useId()', doc: 'React 18 Hook: generate stable unique ID.' },
+  { label: 'useTransition', kind: 'Function', signature: 'useTransition()', doc: 'React 18 Hook: mark non-urgent state updates.' },
+  { label: 'useDeferredValue', kind: 'Function', signature: 'useDeferredValue(value)', doc: 'React 18 Hook: defer updating a value.' }
+];
+
 export const JS_TS_GLOBALS = [
   { label: 'console.log', kind: 'Method', signature: 'console.log(...data)', doc: 'Log output to stdout / console.' },
   { label: 'document.getElementById', filterText: 'getElementById document.getElementById', kind: 'Method', signature: 'document.getElementById(id: string)', doc: 'DOM shortcut: returns the Element matching the given id.' },
@@ -467,18 +493,17 @@ export const JS_TS_GLOBALS = [
   { label: 'document.getElementsByClassName', filterText: 'getElementsByClassName document.getElementsByClassName', kind: 'Method', signature: 'document.getElementsByClassName(names: string)', doc: 'DOM shortcut: returns Elements with the given class name(s).' },
   { label: 'document.getElementsByTagName', filterText: 'getElementsByTagName document.getElementsByTagName', kind: 'Method', signature: 'document.getElementsByTagName(tagName: string)', doc: 'DOM shortcut: returns Elements with the given tag name.' },
   { label: 'document.createElement', filterText: 'createElement document.createElement', kind: 'Method', signature: 'document.createElement(tagName: string)', doc: 'DOM shortcut: creates an HTML element of the specified tag.' },
+  { label: 'document.createDocumentFragment', filterText: 'createDocumentFragment document.createDocumentFragment', kind: 'Method', signature: 'document.createDocumentFragment()', doc: 'DOM shortcut: creates a DocumentFragment.' },
   { label: 'document.addEventListener', filterText: 'addEventListener document.addEventListener DOMContentLoaded', kind: 'Method', signature: 'document.addEventListener(type, listener)', doc: 'DOM shortcut: attaches an event listener to document.' },
   { label: 'getComputedStyle', kind: 'Function', signature: 'getComputedStyle(element)', doc: 'Gets resolved CSS style properties of an element.' },
   { label: 'alert', kind: 'Function', signature: 'alert(message?: any)', doc: 'Displays a browser alert dialog.' },
   { label: 'confirm', kind: 'Function', signature: 'confirm(message?: string)', doc: 'Displays a confirmation dialog.' },
   { label: 'prompt', kind: 'Function', signature: 'prompt(message?: string, defaultText?: string)', doc: 'Displays a prompt dialog for text input.' },
-  { label: 'useState', kind: 'Function', signature: 'useState(initialState)', doc: 'React Hook: declare a state variable and setter.' },
-  { label: 'useEffect', kind: 'Function', signature: 'useEffect(effect, deps)', doc: 'React Hook: perform side effects in function components.' },
-  { label: 'useMemo', kind: 'Function', signature: 'useMemo(factory, deps)', doc: 'React Hook: memoize expensive computation.' },
-  { label: 'useCallback', kind: 'Function', signature: 'useCallback(callback, deps)', doc: 'React Hook: memoize callback reference.' },
-  { label: 'useRef', kind: 'Function', signature: 'useRef(initialValue)', doc: 'React Hook: create mutable ref container.' },
-  { label: 'useContext', kind: 'Function', signature: 'useContext(context)', doc: 'React Hook: subscribe to React context.' },
-  { label: 'useReducer', kind: 'Function', signature: 'useReducer(reducer, initialState)', doc: 'React Hook: manage complex state transitions.' },
+  { label: 'Error', kind: 'Class', signature: 'new Error(message?)', doc: 'Built-in Error constructor.' },
+  { label: 'encodeURIComponent', kind: 'Function', signature: 'encodeURIComponent(uriComponent)', doc: 'Encodes a URI component.' },
+  { label: 'decodeURIComponent', kind: 'Function', signature: 'decodeURIComponent(encoded)', doc: 'Decodes a URI component.' },
+  { label: 'structuredClone', kind: 'Function', signature: 'structuredClone(value)', doc: 'Deep clones a value using structured clone.' },
+  { label: 'event', kind: 'Variable', doc: 'Current event object reference.' },
   { label: 'fetch', kind: 'Function', signature: 'fetch(input, init?)', doc: 'Starts the process of fetching a resource.' },
   { label: 'parseInt', kind: 'Function', signature: 'parseInt(string, radix?)', doc: 'Parses a string argument and returns an integer.' },
   { label: 'parseFloat', kind: 'Function', signature: 'parseFloat(string)', doc: 'Parses an argument and returns a floating point number.' },
@@ -503,18 +528,38 @@ export const JS_TS_SUPPLEMENTAL = [];
 // =============================================================================
 // SQL
 // =============================================================================
-export const SQL_KEYWORDS = [
+export const SQL_KEYWORDS_COMMON = [
   'SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE FROM',
   'CREATE TABLE', 'CREATE INDEX', 'ALTER TABLE', 'DROP TABLE', 'PRIMARY KEY', 'FOREIGN KEY',
-  'REFERENCES', 'UNIQUE', 'NOT NULL', 'DEFAULT', 'CHECK', 'AUTO_INCREMENT', 'SERIAL', 'AUTOINCREMENT',
-  'JOIN', 'INNER JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'FULL OUTER JOIN', 'CROSS JOIN', 'ON', 'USING',
-  'GROUP BY', 'HAVING', 'ORDER BY', 'ASC', 'DESC', 'LIMIT', 'OFFSET', 'FETCH FIRST',
+  'REFERENCES', 'UNIQUE', 'NOT NULL', 'DEFAULT', 'CHECK', 'RETURNING',
+  'JOIN', 'INNER JOIN', 'LEFT JOIN', 'CROSS JOIN', 'ON', 'USING',
+  'GROUP BY', 'HAVING', 'ORDER BY', 'ASC', 'DESC', 'LIMIT', 'OFFSET',
   'DISTINCT', 'AS', 'WITH', 'UNION', 'UNION ALL', 'INTERSECT', 'EXCEPT',
-  'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'LIKE', 'ILIKE', 'IN', 'EXISTS', 'BETWEEN',
-  'AND', 'OR', 'NOT', 'NULL', 'IS NULL', 'IS NOT NULL', 'OVER', 'PARTITION BY', 'ROWS BETWEEN'
+  'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'LIKE', 'IN', 'EXISTS', 'BETWEEN',
+  'AND', 'OR', 'NOT', 'NULL', 'IS NULL', 'IS NOT NULL', 'OVER', 'PARTITION BY', 'ROWS BETWEEN',
+  'EXPLAIN', 'BEGIN', 'COMMIT', 'ROLLBACK'
 ];
 
-export const SQL_FUNCTIONS = [
+export const SQL_KEYWORDS_SQLITE = [
+  ...SQL_KEYWORDS_COMMON, 'AUTOINCREMENT', 'PRAGMA', 'WITHOUT ROWID', 'GLOB', 'VACUUM', 'ATTACH DATABASE'
+];
+
+export const SQL_KEYWORDS_MARIADB = [
+  ...SQL_KEYWORDS_COMMON, 'AUTO_INCREMENT', 'RIGHT JOIN', 'SHOW TABLES', 'SHOW DATABASES',
+  'DESCRIBE', 'USE', 'ENGINE=InnoDB', 'UNSIGNED', 'IF NOT EXISTS', 'ON DUPLICATE KEY UPDATE'
+];
+
+export const SQL_KEYWORDS_POSTGRES = [
+  ...SQL_KEYWORDS_COMMON, 'SERIAL', 'BIGSERIAL', 'GENERATED ALWAYS AS IDENTITY', 'RIGHT JOIN',
+  'FULL OUTER JOIN', 'ILIKE', 'JSONB', 'FETCH FIRST', 'FILTER', 'EXPLAIN ANALYZE', 'ARRAY',
+  'LATERAL', 'DISTINCT ON', 'SIMILAR TO', 'CONFLICT DO NOTHING', 'CONFLICT DO UPDATE'
+];
+
+export const SQL_KEYWORDS = Array.from(new Set([
+  ...SQL_KEYWORDS_SQLITE, ...SQL_KEYWORDS_MARIADB, ...SQL_KEYWORDS_POSTGRES
+]));
+
+export const SQL_FUNCTIONS_COMMON = [
   { label: 'COUNT', signature: 'COUNT(expression)', doc: 'Returns the number of input rows.' },
   { label: 'SUM', signature: 'SUM(expression)', doc: 'Returns the sum of non-null values.' },
   { label: 'AVG', signature: 'AVG(expression)', doc: 'Returns the average (arithmetic mean) of non-null values.' },
@@ -532,11 +577,48 @@ export const SQL_FUNCTIONS = [
   { label: 'UPPER', doc: 'Converts string to uppercase.' },
   { label: 'TRIM', doc: 'Removes leading and trailing spaces.' },
   { label: 'SUBSTRING', doc: 'Extracts substring.' },
-  { label: 'CONCAT', doc: 'Concatenates two or more strings.' },
-  { label: 'ROUND', doc: 'Rounds number to specified decimals.' },
-  { label: 'DATE_TRUNC', doc: 'Truncates date/timestamp to specified precision.' },
-  { label: 'EXTRACT', doc: 'Extracts subfield from date/time.' }
+  { label: 'ROUND', doc: 'Rounds number to specified decimals.' }
 ];
+
+export const SQL_FUNCTIONS_SQLITE = [
+  ...SQL_FUNCTIONS_COMMON,
+  { label: 'GROUP_CONCAT', signature: 'GROUP_CONCAT(expr[, sep])', doc: 'Concatenates non-null values across a group (SQLite).' },
+  { label: 'STRFTIME', signature: 'STRFTIME(format, timestring)', doc: 'Formats date/time string (SQLite).' },
+  { label: 'JSON_EXTRACT', signature: 'JSON_EXTRACT(json, path)', doc: 'Extracts value from JSON text (SQLite).' },
+  { label: 'IFNULL', signature: 'IFNULL(a, b)', doc: 'Returns first non-null value (SQLite).' },
+  { label: 'LENGTH', doc: 'Returns length of string in characters.' }
+];
+
+export const SQL_FUNCTIONS_MARIADB = [
+  ...SQL_FUNCTIONS_COMMON,
+  { label: 'GROUP_CONCAT', signature: 'GROUP_CONCAT(expr SEPARATOR sep)', doc: 'Concatenates non-null values across a group (MariaDB).' },
+  { label: 'DATE_FORMAT', signature: 'DATE_FORMAT(date, format)', doc: 'Formats date value (MariaDB).' },
+  { label: 'IFNULL', signature: 'IFNULL(a, b)', doc: 'Returns first non-null value (MariaDB).' },
+  { label: 'CONCAT', signature: 'CONCAT(s1, s2, ...)', doc: 'Concatenates two or more strings.' },
+  { label: 'JSON_EXTRACT', signature: 'JSON_EXTRACT(json, path)', doc: 'Extracts value from JSON document (MariaDB).' },
+  { label: 'NOW', signature: 'NOW()', doc: 'Current date and time.' }
+];
+
+export const SQL_FUNCTIONS_POSTGRES = [
+  ...SQL_FUNCTIONS_COMMON,
+  { label: 'STRING_AGG', signature: 'STRING_AGG(expr, sep)', doc: 'Concatenates non-null values with delimiter (PostgreSQL).' },
+  { label: 'ARRAY_AGG', signature: 'ARRAY_AGG(expr)', doc: 'Collects input values into an array (PostgreSQL).' },
+  { label: 'TO_CHAR', signature: 'TO_CHAR(value, format)', doc: 'Formats timestamp/number to text (PostgreSQL).' },
+  { label: 'DATE_TRUNC', signature: 'DATE_TRUNC(field, source)', doc: 'Truncates date/timestamp to precision (PostgreSQL).' },
+  { label: 'EXTRACT', signature: 'EXTRACT(field FROM source)', doc: 'Extracts subfield from date/time (PostgreSQL).' },
+  { label: 'CONCAT', signature: 'CONCAT(s1, s2, ...)', doc: 'Concatenates arguments ignoring NULL.' },
+  { label: 'JSONB_BUILD_OBJECT', signature: 'JSONB_BUILD_OBJECT(k, v, ...)', doc: 'Builds a JSONB object (PostgreSQL).' }
+];
+
+export const SQL_FUNCTIONS = SQL_FUNCTIONS_POSTGRES;
+
+export function getSqlItemsForDialect(dialect) {
+  const d = String(dialect || '').trim().toLowerCase();
+  if (d === 'sqlite' || d === 'sqlite3') return { keywords: SQL_KEYWORDS_SQLITE, functions: SQL_FUNCTIONS_SQLITE };
+  if (d === 'mysql' || d === 'mariadb') return { keywords: SQL_KEYWORDS_MARIADB, functions: SQL_FUNCTIONS_MARIADB };
+  if (d === 'postgres' || d === 'postgresql' || d === 'pg') return { keywords: SQL_KEYWORDS_POSTGRES, functions: SQL_FUNCTIONS_POSTGRES };
+  return { keywords: SQL_KEYWORDS, functions: SQL_FUNCTIONS_POSTGRES };
+}
 
 export const SQL_SNIPPETS = [];
 
@@ -576,11 +658,54 @@ export const GO_PACKAGES = {
     { label: 'Slice', kind: 'Function', doc: 'Sorts slice x given the provided less function.' },
     { label: 'SearchInts', kind: 'Function', doc: 'Searches for x in a sorted slice of ints.' }
   ],
-  slices: [
-    { label: 'Sort', kind: 'Function', doc: 'Sorts a slice of any ordered type in ascending order.' },
-    { label: 'SortFunc', kind: 'Function', doc: 'Sorts slice using comparison function.' },
-    { label: 'Reverse', kind: 'Function', doc: 'Reverses elements of slice in place.' },
-    { label: 'Contains', kind: 'Function', doc: 'Reports whether v is present in s.' }
+  io: [
+    { label: 'ReadAll', kind: 'Function', doc: 'Reads from r until an error or EOF.' },
+    { label: 'Copy', kind: 'Function', doc: 'Copies from src to dst until EOF.' },
+    { label: 'WriteString', kind: 'Function', doc: 'Writes string s to w.' }
+  ],
+  errors: [
+    { label: 'New', kind: 'Function', doc: 'Returns an error with the given text.' },
+    { label: 'Is', kind: 'Function', doc: 'Reports whether any error in tree matches target.' },
+    { label: 'As', kind: 'Function', doc: 'Finds the first error in tree that matches target.' }
+  ],
+  time: [
+    { label: 'Now', kind: 'Function', doc: 'Returns the current local time.' },
+    { label: 'Since', kind: 'Function', doc: 'Returns the time elapsed since t.' },
+    { label: 'Sleep', kind: 'Function', doc: 'Pauses the current goroutine for at least duration d.' },
+    { label: 'Second', kind: 'Constant', doc: 'One second duration.' }
+  ],
+  bytes: [
+    { label: 'Buffer', kind: 'Class', doc: 'Variable-sized buffer of bytes.' },
+    { label: 'Split', kind: 'Function', doc: 'Slices s into subslices separated by sep.' },
+    { label: 'Join', kind: 'Function', doc: 'Concatenates elements of s with sep.' }
+  ],
+  regexp: [
+    { label: 'MustCompile', kind: 'Function', doc: 'Compiles a regular expression or panics.' },
+    { label: 'Compile', kind: 'Function', doc: 'Compiles a regular expression.' }
+  ],
+  'math/big': [
+    { label: 'NewInt', kind: 'Function', doc: 'Allocates and returns a new Int set to x.' },
+    { label: 'Int', kind: 'Class', doc: 'Represents a signed multi-precision integer.' }
+  ],
+  http: [
+    { label: 'HandleFunc', kind: 'Function', doc: 'Registers handler function for pattern.' },
+    { label: 'ListenAndServe', kind: 'Function', doc: 'Listens on TCP address and serves HTTP requests.' },
+    { label: 'Get', kind: 'Function', doc: 'Issues a GET to the specified URL.' }
+  ],
+  context: [
+    { label: 'Background', kind: 'Function', doc: 'Returns a non-nil, empty Context.' },
+    { label: 'WithTimeout', kind: 'Function', doc: 'Returns a copy of parent with deadline.' },
+    { label: 'WithCancel', kind: 'Function', doc: 'Returns a copy of parent with a new Done channel.' }
+  ],
+  flag: [
+    { label: 'String', kind: 'Function', doc: 'Defines a string flag.' },
+    { label: 'Int', kind: 'Function', doc: 'Defines an int flag.' },
+    { label: 'Bool', kind: 'Function', doc: 'Defines a bool flag.' },
+    { label: 'Parse', kind: 'Function', doc: 'Parses command-line flags.' }
+  ],
+  log: [
+    { label: 'Println', kind: 'Function', doc: 'Logs formatted output with timestamp.' },
+    { label: 'Fatal', kind: 'Function', doc: 'Logs and exits with status 1.' }
   ],
   math: [
     { label: 'Max', kind: 'Function', doc: 'Returns the larger of x or y (float64).' },
@@ -616,24 +741,32 @@ export const GO_PACKAGES = {
 
 export const GO_BUILTINS = [
   { label: 'make', kind: 'Function', signature: 'func make(t Type, size ...IntegerType) Type', doc: 'Allocates and initializes a slice, map, or chan.' },
+  { label: 'new', kind: 'Function', signature: 'func new(Type) *Type', doc: 'Allocates memory and returns a pointer to zero value.' },
   { label: 'append', kind: 'Function', signature: 'func append(slice []Type, elems ...Type) []Type', doc: 'Appends elements to the end of a slice.' },
   { label: 'len', kind: 'Function', signature: 'func len(v Type) int', doc: 'Returns the length of v.' },
   { label: 'cap', kind: 'Function', signature: 'func cap(v Type) int', doc: 'Returns the capacity of v.' },
   { label: 'copy', kind: 'Function', doc: 'Copies elements from src slice into dst slice.' },
   { label: 'delete', kind: 'Function', doc: 'Deletes element with specified key from map.' },
-  { label: 'min', kind: 'Function', doc: 'Returns smallest value (Go 1.21+).' },
-  { label: 'max', kind: 'Function', doc: 'Returns largest value (Go 1.21+).' },
-  { label: 'clear', kind: 'Function', doc: 'Deletes all elements from map or zeroes slice (Go 1.21+).' },
-  { label: 'panic', kind: 'Function', doc: 'Stops normal execution of current goroutine.' },
-  { label: 'fmt.Println', kind: 'Function', doc: 'Formats and writes to stdout with newline.' },
-  { label: 'fmt.Printf', kind: 'Function', doc: 'Formatted print to stdout.' }
+  { label: 'close', kind: 'Function', doc: 'Closes a channel.' },
+  { label: 'recover', kind: 'Function', doc: 'Regains control of a panicking goroutine.' },
+  { label: 'complex', kind: 'Function', doc: 'Constructs a complex value from two floating-point values.' },
+  { label: 'real', kind: 'Function', doc: 'Returns the real part of a complex number.' },
+  { label: 'imag', kind: 'Function', doc: 'Returns the imaginary part of a complex number.' },
+  { label: 'panic', kind: 'Function', doc: 'Stops normal execution of current goroutine.' }
+];
+
+export const GO_IMPORT_PATHS = [
+  'fmt', 'strings', 'strconv', 'sort', 'math', 'math/big', 'os', 'io', 'bufio',
+  'bytes', 'errors', 'time', 'regexp', 'encoding/json', 'net/http', 'context', 'flag', 'log', 'sync'
 ];
 
 export const GO_KEYWORDS = [
   'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else',
   'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface',
   'map', 'package', 'range', 'return', 'select', 'struct', 'switch', 'type',
-  'var', 'true', 'false', 'nil', 'iota', 'int', 'int64', 'float64', 'string', 'bool', 'byte', 'rune', 'error'
+  'var', 'true', 'false', 'nil', 'iota', 'int', 'int8', 'int16', 'int32', 'int64',
+  'uint', 'uint8', 'uint16', 'uint32', 'uint64', 'uintptr', 'float32', 'float64',
+  'complex64', 'complex128', 'string', 'bool', 'byte', 'rune', 'any', 'comparable', 'error'
 ];
 
 export const GO_SNIPPETS = [];
@@ -700,6 +833,77 @@ export const RUST_KEYWORDS = [
   'i32', 'i64', 'u32', 'u64', 'usize', 'isize', 'f64', 'bool', 'char', 'str', 'String', 'Vec', 'Option', 'Result', 'Some', 'None', 'Ok', 'Err'
 ];
 
+export const RUST_PATHS = {
+  Vec: [
+    { label: 'new', kind: 'Function', doc: 'Constructs a new, empty Vec<T>.' },
+    { label: 'with_capacity', kind: 'Function', doc: 'Constructs a new Vec<T> with preallocated capacity.' },
+    { label: 'from', kind: 'Function', doc: 'Constructs a Vec from an array or slice.' }
+  ],
+  String: [
+    { label: 'new', kind: 'Function', doc: 'Creates a new empty String.' },
+    { label: 'from', kind: 'Function', doc: 'Converts &str into String.' },
+    { label: 'with_capacity', kind: 'Function', doc: 'Creates a String with capacity.' }
+  ],
+  HashMap: [
+    { label: 'new', kind: 'Function', doc: 'Creates an empty HashMap.' },
+    { label: 'with_capacity', kind: 'Function', doc: 'Creates a HashMap with capacity.' },
+    { label: 'from', kind: 'Function', doc: 'Creates a HashMap from array of pairs.' }
+  ],
+  HashSet: [
+    { label: 'new', kind: 'Function', doc: 'Creates an empty HashSet.' },
+    { label: 'with_capacity', kind: 'Function', doc: 'Creates a HashSet with capacity.' },
+    { label: 'from', kind: 'Function', doc: 'Creates a HashSet from array.' }
+  ],
+  BTreeMap: [{ label: 'new', kind: 'Function', doc: 'Makes a new, empty BTreeMap.' }],
+  BTreeSet: [{ label: 'new', kind: 'Function', doc: 'Makes a new, empty BTreeSet.' }],
+  VecDeque: [{ label: 'new', kind: 'Function', doc: 'Creates an empty deque.' }],
+  BinaryHeap: [{ label: 'new', kind: 'Function', doc: 'Creates an empty max-heap.' }],
+  Option: [
+    { label: 'Some', kind: 'EnumMember', doc: 'Wraps a present value.' },
+    { label: 'None', kind: 'EnumMember', doc: 'Represents absence of a value.' }
+  ],
+  Result: [
+    { label: 'Ok', kind: 'EnumMember', doc: 'Contains the success value.' },
+    { label: 'Err', kind: 'EnumMember', doc: 'Contains the error value.' }
+  ],
+  Box: [{ label: 'new', kind: 'Function', doc: 'Allocates memory on the heap.' }],
+  Rc: [
+    { label: 'new', kind: 'Function', doc: 'Constructs a new Rc<T>.' },
+    { label: 'clone', kind: 'Function', doc: 'Clones the Rc pointer.' }
+  ],
+  Arc: [
+    { label: 'new', kind: 'Function', doc: 'Constructs a new Arc<T>.' },
+    { label: 'clone', kind: 'Function', doc: 'Clones the Arc pointer.' }
+  ],
+  'std::io': [
+    { label: 'stdin', kind: 'Function', doc: 'Handle to standard input.' },
+    { label: 'stdout', kind: 'Function', doc: 'Handle to standard output.' },
+    { label: 'stderr', kind: 'Function', doc: 'Handle to standard error.' },
+    { label: 'Read', kind: 'Interface', doc: 'Trait for reading bytes.' },
+    { label: 'Write', kind: 'Interface', doc: 'Trait for writing bytes.' },
+    { label: 'BufRead', kind: 'Interface', doc: 'Trait for buffered reading.' }
+  ],
+  'std::fs': [
+    { label: 'read_to_string', kind: 'Function', doc: 'Reads entire contents of file into a String.' },
+    { label: 'write', kind: 'Function', doc: 'Writes slice as entire contents of file.' },
+    { label: 'File', kind: 'Class', doc: 'Reference to an open file on the filesystem.' }
+  ],
+  'std::collections': [
+    { label: 'HashMap', kind: 'Class', doc: 'Hash map implemented with SipHash.' },
+    { label: 'HashSet', kind: 'Class', doc: 'Hash set implemented as HashMap.' },
+    { label: 'BTreeMap', kind: 'Class', doc: 'Ordered map based on B-Tree.' },
+    { label: 'BTreeSet', kind: 'Class', doc: 'Ordered set based on B-Tree.' },
+    { label: 'VecDeque', kind: 'Class', doc: 'Double-ended queue.' },
+    { label: 'BinaryHeap', kind: 'Class', doc: 'Priority queue implemented with binary heap.' }
+  ],
+  'std::cmp': [
+    { label: 'Ordering', kind: 'Enum', doc: 'Result of a comparison.' },
+    { label: 'Reverse', kind: 'Class', doc: 'Helper for reversed ordering.' },
+    { label: 'min', kind: 'Function', doc: 'Returns the minimum of two values.' },
+    { label: 'max', kind: 'Function', doc: 'Returns the maximum of two values.' }
+  ]
+};
+
 export const RUST_SNIPPETS = [];
 
 // =============================================================================
@@ -736,7 +940,44 @@ export const PHP_BUILTINS = [
   { label: 'strtoupper', kind: 'Function', doc: 'Make a string uppercase' },
   { label: 'json_encode', kind: 'Function', doc: 'Returns the JSON representation of a value' },
   { label: 'json_decode', kind: 'Function', doc: 'Decodes a JSON string' },
-  { label: 'preg_match', kind: 'Function', doc: 'Perform a regular expression match' }
+  { label: 'preg_match', kind: 'Function', doc: 'Perform a regular expression match' },
+  { label: 'preg_replace', kind: 'Function', doc: 'Perform a regular expression search and replace' },
+  { label: 'file_get_contents', kind: 'Function', doc: 'Reads entire file into a string' },
+  { label: 'file_put_contents', kind: 'Function', doc: 'Write data to a file' },
+  { label: 'fopen', kind: 'Function', doc: 'Opens file or URL' },
+  { label: 'fgets', kind: 'Function', doc: 'Gets line from file pointer' },
+  { label: 'fclose', kind: 'Function', doc: 'Closes an open file pointer' },
+  { label: 'is_array', kind: 'Function', doc: 'Checks whether variable is an array' },
+  { label: 'is_string', kind: 'Function', doc: 'Checks whether variable is a string' },
+  { label: 'is_int', kind: 'Function', doc: 'Checks whether variable is an integer' },
+  { label: 'is_null', kind: 'Function', doc: 'Checks whether variable is null' },
+  { label: '$_GET', kind: 'Variable', noParens: true, doc: 'HTTP GET variables superglobal' },
+  { label: '$_POST', kind: 'Variable', noParens: true, doc: 'HTTP POST variables superglobal' },
+  { label: '$_SERVER', kind: 'Variable', noParens: true, doc: 'Server and execution environment info' },
+  { label: '$_SESSION', kind: 'Variable', noParens: true, doc: 'Session variables superglobal' },
+  { label: '$_COOKIE', kind: 'Variable', noParens: true, doc: 'HTTP cookies superglobal' },
+  { label: '$_FILES', kind: 'Variable', noParens: true, doc: 'HTTP file upload variables' },
+  { label: '$_REQUEST', kind: 'Variable', noParens: true, doc: 'HTTP request variables' },
+  { label: '$_ENV', kind: 'Variable', noParens: true, doc: 'Environment variables superglobal' },
+  { label: 'function', kind: 'Keyword', noParens: true, doc: 'Define a function' },
+  { label: 'class', kind: 'Keyword', noParens: true, doc: 'Define a class' },
+  { label: 'public', kind: 'Keyword', noParens: true, doc: 'Public visibility' },
+  { label: 'private', kind: 'Keyword', noParens: true, doc: 'Private visibility' },
+  { label: 'protected', kind: 'Keyword', noParens: true, doc: 'Protected visibility' },
+  { label: 'foreach', kind: 'Keyword', noParens: true, doc: 'Iterate over array or Traversable' },
+  { label: 'return', kind: 'Keyword', noParens: true, doc: 'Return value from function' },
+  { label: 'match', kind: 'Keyword', noParens: true, doc: 'PHP 8 match expression' }
+];
+
+export const PHP_CLASS_MEMBERS = [
+  { label: 'prepare', kind: 'Method', doc: 'PDO::prepare — prepares an SQL statement for execution.' },
+  { label: 'execute', kind: 'Method', doc: 'PDOStatement::execute — executes a prepared statement.' },
+  { label: 'fetch', kind: 'Method', doc: 'PDOStatement::fetch — fetches the next row.' },
+  { label: 'fetchAll', kind: 'Method', doc: 'PDOStatement::fetchAll — returns all result rows.' },
+  { label: 'query', kind: 'Method', doc: 'Executes an SQL query.' },
+  { label: 'format', kind: 'Method', doc: 'DateTime::format — formats date according to pattern.' },
+  { label: 'modify', kind: 'Method', doc: 'DateTime::modify — alters the timestamp.' },
+  { label: 'getTimestamp', kind: 'Method', doc: 'DateTime::getTimestamp — returns Unix timestamp.' }
 ];
 
 export const PHP_SNIPPETS = [];
@@ -766,7 +1007,23 @@ export const RUBY_ITEMS = [
   { label: 'join', kind: 'Method', doc: 'Join array elements into string' },
   { label: 'to_i', kind: 'Method', noParens: true, doc: 'Convert to Integer' },
   { label: 'to_f', kind: 'Method', noParens: true, doc: 'Convert to Float' },
-  { label: 'to_s', kind: 'Method', noParens: true, doc: 'Convert to String' }
+  { label: 'to_s', kind: 'Method', noParens: true, doc: 'Convert to String' },
+  { label: 'def', kind: 'Keyword', noParens: true, doc: 'Define a Ruby method' },
+  { label: 'end', kind: 'Keyword', noParens: true, doc: 'Close a Ruby block or definition' },
+  { label: 'class', kind: 'Keyword', noParens: true, doc: 'Define a Ruby class' },
+  { label: 'module', kind: 'Keyword', noParens: true, doc: 'Define a Ruby module' },
+  { label: 'elsif', kind: 'Keyword', noParens: true, doc: 'Conditional branch' },
+  { label: 'unless', kind: 'Keyword', noParens: true, doc: 'Negated conditional' },
+  { label: 'begin', kind: 'Keyword', noParens: true, doc: 'Start exception block' },
+  { label: 'rescue', kind: 'Keyword', noParens: true, doc: 'Handle exception' },
+  { label: 'ensure', kind: 'Keyword', noParens: true, doc: 'Always-executed cleanup block' },
+  { label: 'require', kind: 'Function', doc: 'Load a library or gem' },
+  { label: 'attr_accessor', kind: 'Keyword', noParens: true, doc: 'Define getter and setter' }
+];
+
+export const R_INSTALLED_PACKAGES = [
+  'base', 'compiler', 'datasets', 'graphics', 'grDevices', 'grid', 'methods',
+  'parallel', 'splines', 'stats', 'stats4', 'tcltk', 'tools', 'utils'
 ];
 
 // =============================================================================
@@ -812,8 +1069,25 @@ export const R_ITEMS = [
   { label: 'glm', kind: 'Function', doc: 'Fit generalized linear models' },
   { label: 'predict', kind: 'Function', doc: 'Model predictions' },
   { label: 't.test', kind: 'Function', doc: 'Student t-test' },
-  { label: 'library', kind: 'Function', doc: 'Load and attach add-on package' },
-  { label: 'ggplot', kind: 'Function', doc: 'Create a new ggplot' }
+  { label: 'library', kind: 'Function', signature: 'library(package)', doc: 'Load and attach one of the 14 installed R 4.2.2 base/recommended packages' },
+  { label: 'require', kind: 'Function', signature: 'require(package)', doc: 'Load package returning TRUE/FALSE' },
+  { label: 'paste', kind: 'Function', doc: 'Concatenate vectors after converting to character' },
+  { label: 'paste0', kind: 'Function', doc: 'Concatenate strings with no separator' },
+  { label: 'sprintf', kind: 'Function', doc: 'C-style formatted string' },
+  { label: 'cat', kind: 'Function', doc: 'Concatenate and print' },
+  { label: 'print', kind: 'Function', doc: 'Print R object' },
+  { label: 'which', kind: 'Function', doc: 'Which indices are TRUE' },
+  { label: 'order', kind: 'Function', doc: 'Ordering permutation' },
+  { label: 'sort', kind: 'Function', doc: 'Sort a vector' },
+  { label: 'unique', kind: 'Function', doc: 'Extract unique elements' },
+  { label: 'merge', kind: 'Function', doc: 'Merge two data frames' },
+  { label: 'rbind', kind: 'Function', doc: 'Combine objects by rows' },
+  { label: 'cbind', kind: 'Function', doc: 'Combine objects by columns' },
+  { label: 'rnorm', kind: 'Function', signature: 'rnorm(n, mean = 0, sd = 1)', doc: 'Random normal samples (stats)' },
+  { label: 'runif', kind: 'Function', signature: 'runif(n, min = 0, max = 1)', doc: 'Random uniform samples (stats)' },
+  { label: 'set.seed', kind: 'Function', doc: 'Set RNG seed for reproducibility' },
+  { label: 'solve', kind: 'Function', doc: 'Solve linear system / invert matrix' },
+  { label: 'eigen', kind: 'Function', doc: 'Eigenvalues and eigenvectors' }
 ];
 
 // =============================================================================
@@ -839,8 +1113,47 @@ export const SHELL_ITEMS = [
   { label: 'mkdir', kind: 'Function', doc: 'Make directories' },
   { label: 'chmod', kind: 'Function', doc: 'Change file mode bits' },
   { label: 'export', kind: 'Keyword', doc: 'Set environment variable' },
-  { label: 'local', kind: 'Keyword', doc: 'Declare local variable inside function' }
+  { label: 'local', kind: 'Keyword', doc: 'Declare local variable inside function' },
+  { label: 'curl', kind: 'Function', signature: 'curl [options] <url>', doc: 'Transfer data from or to a server' },
+  { label: 'tar', kind: 'Function', signature: 'tar -czf archive.tar.gz dir', doc: 'Archive files' },
+  { label: 'gzip', kind: 'Function', doc: 'Compress files' },
+  { label: 'unzip', kind: 'Function', doc: 'Extract ZIP archives' },
+  { label: 'tee', kind: 'Function', doc: 'Read stdin and write to stdout and files' },
+  { label: 'diff', kind: 'Function', doc: 'Compare files line by line' },
+  { label: 'stat', kind: 'Function', doc: 'Display file status' },
+  { label: 'seq', kind: 'Function', doc: 'Print sequence of numbers' },
+  { label: 'expr', kind: 'Function', doc: 'Evaluate arithmetic/string expression' },
+  { label: 'if', kind: 'Keyword', doc: 'Conditional branch (if ...; then ...; fi)' },
+  { label: 'then', kind: 'Keyword', doc: 'Start if/elif body' },
+  { label: 'elif', kind: 'Keyword', doc: 'Else-if branch' },
+  { label: 'else', kind: 'Keyword', doc: 'Else branch' },
+  { label: 'fi', kind: 'Keyword', doc: 'End if block' },
+  { label: 'for', kind: 'Keyword', doc: 'For loop (for x in ...; do ...; done)' },
+  { label: 'while', kind: 'Keyword', doc: 'While loop' },
+  { label: 'case', kind: 'Keyword', doc: 'Case statement (case $x in ... esac)' },
+  { label: 'esac', kind: 'Keyword', doc: 'End case statement' },
+  { label: 'function', kind: 'Keyword', doc: 'Declare a shell function' },
+  { label: 'shift', kind: 'Keyword', doc: 'Shift positional parameters' },
+  { label: 'source', kind: 'Keyword', doc: 'Execute commands from file in current shell' },
+  { label: 'trap', kind: 'Keyword', doc: 'Catch signals and run cleanup command' },
+  { label: 'readonly', kind: 'Keyword', doc: 'Mark variable read-only' },
+  { label: 'declare', kind: 'Keyword', doc: 'Declare variable with attributes' },
+  { label: '$1', kind: 'Variable', doc: 'First positional argument' },
+  { label: '$2', kind: 'Variable', doc: 'Second positional argument' },
+  { label: '$@', kind: 'Variable', doc: 'All positional arguments separately quoted' },
+  { label: '$*', kind: 'Variable', doc: 'All positional arguments as one string' },
+  { label: '$#', kind: 'Variable', doc: 'Number of positional arguments' },
+  { label: '$?', kind: 'Variable', doc: 'Exit status of last command' },
+  { label: '$$', kind: 'Variable', doc: 'PID of current shell' },
+  { label: '$!', kind: 'Variable', doc: 'PID of last background command' },
+  { label: '$PATH', kind: 'Variable', doc: 'Executable search path' },
+  { label: '$HOME', kind: 'Variable', doc: 'Current user home directory' },
+  { label: '$PWD', kind: 'Variable', doc: 'Current working directory' },
+  { label: '$USER', kind: 'Variable', doc: 'Current username' },
+  { label: '$IFS', kind: 'Variable', doc: 'Internal field separator' }
 ];
+
+export const CSS_SNIPPETS = [];
 
 // =============================================================================
 // SIGNATURES LOOKUP FOR NON-PYTHON/C/CPP LANGUAGES

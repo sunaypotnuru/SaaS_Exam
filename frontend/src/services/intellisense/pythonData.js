@@ -79,7 +79,27 @@ export const PY_MODULES = [
   { name: 'argparse', doc: 'Parser for command-line options, arguments and sub-commands.' },
   { name: 'unittest', doc: 'Unit testing framework (TestCase, main).' },
   { name: 'urllib', doc: 'URL handling modules.' },
-  { name: 'urllib.request', doc: 'Extensible library for opening URLs (urlopen, Request).' }
+  { name: 'urllib.request', doc: 'Extensible library for opening URLs (urlopen, Request).' },
+  { name: 'sympy', doc: 'SymPy: symbolic mathematics library (Symbol, diff, integrate, solve).' },
+  { name: 'statsmodels', doc: 'Statsmodels: statistical modeling & econometrics.' },
+  { name: 'statsmodels.api', doc: 'Statsmodels API (OLS, Logit, add_constant, summary).' },
+  { name: 'torchvision', doc: 'TorchVision: datasets, transforms, and vision models.' },
+  { name: 'torchaudio', doc: 'TorchAudio: audio I/O and transforms for PyTorch.' },
+  { name: 'keras', doc: 'Keras 3: high-level deep learning API (Sequential, layers, optimizers).' },
+  { name: 'networkx', doc: 'NetworkX: graph creation, algorithms, and network analysis.' },
+  { name: 'bs4', doc: 'BeautifulSoup4: HTML/XML parsing and scraping.' },
+  { name: 'PIL', doc: 'Pillow: image processing (Image, ImageDraw, ImageFilter).' },
+  { name: 'PIL.Image', doc: 'Pillow Image module (open, new, resize, save).' },
+  { name: 'openpyxl', doc: 'OpenPyXL: read/write Excel .xlsx workbooks.' },
+  { name: 'pymysql', doc: 'PyMySQL: pure-Python MySQL/MariaDB client.' },
+  { name: 'psycopg2', doc: 'psycopg2: PostgreSQL database adapter.' },
+  { name: 'psycopg2.extras', doc: 'psycopg2 extras (RealDictCursor, execute_values).' },
+  { name: 'mysql.connector', doc: 'MySQL Connector/Python database driver.' },
+  { name: 'sqlalchemy', doc: 'SQLAlchemy: SQL toolkit and ORM (create_engine, text, Session).' },
+  { name: 'jinja2', doc: 'Jinja2: fast templating engine (Template, Environment).' },
+  { name: 'yaml', doc: 'PyYAML: YAML parser and emitter (safe_load, dump).' },
+  { name: 'h5py', doc: 'h5py: HDF5 binary data format interface.' },
+  { name: 'joblib', doc: 'Joblib: model persistence and parallelism (dump, load, Parallel).' }
 ];
 
 export const PY_MEMBERS = {
@@ -1002,12 +1022,98 @@ PY_MEMBERS.nn = PY_MEMBERS['torch.nn'];
 PY_MEMBERS.optim = PY_MEMBERS['torch.optim'];
 PY_MEMBERS['np.random'] = PY_MEMBERS['numpy.random'];
 PY_MEMBERS['np.linalg'] = PY_MEMBERS['numpy.linalg'];
-PY_MEMBERS.model = PY_MEMBERS.estimator;
-PY_MEMBERS.clf = PY_MEMBERS.estimator;
-PY_MEMBERS.reg = PY_MEMBERS.estimator;
-PY_MEMBERS.lr = PY_MEMBERS.estimator;
-PY_MEMBERS.rf = PY_MEMBERS.estimator;
-PY_MEMBERS.scaler = PY_MEMBERS.estimator;
+PY_MEMBERS['sympy'] = [
+  { label: 'symbols', kind: 'Function', signature: 'symbols(names)', doc: 'Create symbolic variables.' },
+  { label: 'Symbol', kind: 'Class', doc: 'Symbolic variable.' },
+  { label: 'diff', kind: 'Function', signature: 'diff(expr, var)', doc: 'Differentiate expression.' },
+  { label: 'integrate', kind: 'Function', signature: 'integrate(expr, var)', doc: 'Integrate expression.' },
+  { label: 'solve', kind: 'Function', signature: 'solve(eq, var)', doc: 'Solve algebraic equation.' },
+  { label: 'simplify', kind: 'Function', doc: 'Simplify symbolic expression.' },
+  { label: 'Matrix', kind: 'Class', doc: 'Symbolic matrix.' }
+];
+PY_MEMBERS['statsmodels.api'] = [
+  { label: 'OLS', kind: 'Class', signature: 'OLS(endog, exog)', doc: 'Ordinary Least Squares regression.' },
+  { label: 'Logit', kind: 'Class', doc: 'Logistic regression model.' },
+  { label: 'add_constant', kind: 'Function', doc: 'Prepend column of ones to array/DataFrame.' }
+];
+PY_MEMBERS['networkx'] = [
+  { label: 'Graph', kind: 'Class', doc: 'Undirected graph.' },
+  { label: 'DiGraph', kind: 'Class', doc: 'Directed graph.' },
+  { label: 'shortest_path', kind: 'Function', doc: 'Compute shortest path in graph.' },
+  { label: 'pagerank', kind: 'Function', doc: 'Compute PageRank of nodes.' },
+  { label: 'connected_components', kind: 'Function', doc: 'Generate connected components.' }
+];
+PY_MEMBERS['bs4'] = [
+  { label: 'BeautifulSoup', kind: 'Class', signature: 'BeautifulSoup(markup, parser="html.parser")', doc: 'Parse HTML or XML document.' }
+];
+PY_MEMBERS['PIL.Image'] = [
+  { label: 'open', kind: 'Function', signature: 'open(fp)', doc: 'Open and identify image file.' },
+  { label: 'new', kind: 'Function', signature: 'new(mode, size, color=0)', doc: 'Create new image.' }
+];
+PY_MEMBERS['openpyxl'] = [
+  { label: 'load_workbook', kind: 'Function', doc: 'Open an existing .xlsx workbook.' },
+  { label: 'Workbook', kind: 'Class', doc: 'Create a new Excel workbook.' }
+];
+PY_MEMBERS['pymysql'] = [
+  { label: 'connect', kind: 'Function', signature: 'connect(host, user, password, database)', doc: 'Connect to MySQL/MariaDB server.' }
+];
+PY_MEMBERS['psycopg2'] = [
+  { label: 'connect', kind: 'Function', signature: 'connect(dsn, **kwargs)', doc: 'Connect to PostgreSQL server.' }
+];
+PY_MEMBERS['psycopg2.extras'] = [
+  { label: 'RealDictCursor', kind: 'Class', doc: 'Cursor returning rows as dicts.' },
+  { label: 'execute_values', kind: 'Function', doc: 'Batch insert helper.' }
+];
+PY_MEMBERS['mysql.connector'] = [
+  { label: 'connect', kind: 'Function', doc: 'Connect to MySQL/MariaDB server.' }
+];
+PY_MEMBERS['sqlalchemy'] = [
+  { label: 'create_engine', kind: 'Function', signature: 'create_engine(url)', doc: 'Create SQLAlchemy Engine.' },
+  { label: 'text', kind: 'Function', signature: 'text(sql)', doc: 'Construct textual SQL statement.' }
+];
+PY_MEMBERS['jinja2'] = [
+  { label: 'Template', kind: 'Class', signature: 'Template(source)', doc: 'Compile Jinja2 template string.' },
+  { label: 'Environment', kind: 'Class', doc: 'Jinja2 environment configuration.' }
+];
+PY_MEMBERS['yaml'] = [
+  { label: 'safe_load', kind: 'Function', doc: 'Safely parse YAML document.' },
+  { label: 'safe_dump', kind: 'Function', doc: 'Serialize Python object to YAML.' }
+];
+PY_MEMBERS['h5py'] = [
+  { label: 'File', kind: 'Class', signature: 'File(name, mode="r")', doc: 'Open HDF5 file.' }
+];
+PY_MEMBERS['joblib'] = [
+  { label: 'dump', kind: 'Function', doc: 'Persist Python object to disk.' },
+  { label: 'load', kind: 'Function', doc: 'Load persisted Python object.' },
+  { label: 'Parallel', kind: 'Class', doc: 'Parallel loop helper.' },
+  { label: 'delayed', kind: 'Function', doc: 'Decorator capturing function call for Parallel.' }
+];
+PY_MEMBERS['torchvision'] = [
+  { label: 'datasets', kind: 'Module', doc: 'Standard vision datasets (MNIST, CIFAR10, ImageFolder).' },
+  { label: 'transforms', kind: 'Module', doc: 'Image transformations (Compose, ToTensor, Normalize).' },
+  { label: 'models', kind: 'Module', doc: 'Pretrained vision models (resnet18, vgg16).' }
+];
+PY_MEMBERS['torchaudio'] = [
+  { label: 'load', kind: 'Function', doc: 'Load audio file as tensor.' },
+  { label: 'save', kind: 'Function', doc: 'Save tensor as audio file.' },
+  { label: 'transforms', kind: 'Module', doc: 'Audio transforms (MelSpectrogram, Resample).' }
+];
+PY_MEMBERS['keras'] = PY_MEMBERS['tensorflow.keras'] || [
+  { label: 'Sequential', kind: 'Class', doc: 'Linear stack of layers.' },
+  { label: 'Model', kind: 'Class', doc: 'Functional model API.' },
+  { label: 'layers', kind: 'Module', doc: 'Neural network layers.' },
+  { label: 'optimizers', kind: 'Module', doc: 'Optimizers (Adam, SGD).' },
+  { label: 'losses', kind: 'Module', doc: 'Loss functions.' }
+];
+PY_MEMBERS['tf'] = PY_MEMBERS['tensorflow'] || [];
+PY_MEMBERS['requests.Response'] = [
+  { label: 'status_code', kind: 'Property', doc: 'HTTP status code integer.' },
+  { label: 'text', kind: 'Property', doc: 'Response body as unicode string.' },
+  { label: 'content', kind: 'Property', doc: 'Response body as raw bytes.' },
+  { label: 'json', kind: 'Method', signature: 'json()', doc: 'Parse response body as JSON.' },
+  { label: 'raise_for_status', kind: 'Method', doc: 'Raise HTTPError if status >= 400.' },
+  { label: 'headers', kind: 'Property', doc: 'Case-insensitive response headers dict.' }
+];
 
 export const PY_BUILTINS = [
   { label: 'True', kind: 'Keyword', doc: 'Boolean true singleton.' },

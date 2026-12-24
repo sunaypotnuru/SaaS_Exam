@@ -4,7 +4,7 @@ import { facultyApi } from '../../services/api';
 import { backdropDismissHandlers } from '../../utils/backdropDismiss';
 
 export function AuthImage({ path, alt = '', onLoad, onError, loading, ...rest }) {
-  const [src, setSrc] = useState('');
+  const [srcState, setSrcState] = useState({ path: '', url: '' });
   const [visible, setVisible] = useState(() => loading !== 'lazy');
   const holderRef = useRef(null);
 
@@ -12,8 +12,8 @@ export function AuthImage({ path, alt = '', onLoad, onError, loading, ...rest })
     if (visible || loading !== 'lazy') return undefined;
     const el = holderRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
-      return undefined;
+      const id = setTimeout(() => setVisible(true), 0);
+      return () => clearTimeout(id);
     }
     const obs = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) {
@@ -26,19 +26,15 @@ export function AuthImage({ path, alt = '', onLoad, onError, loading, ...rest })
   }, [loading, visible]);
 
   useEffect(() => {
-    if (!path || !visible) {
-      setSrc('');
-      return undefined;
-    }
+    if (!path || !visible) return undefined;
     let revoked = false;
     let url = '';
-    setSrc('');
     const ac = new AbortController();
     facultyApi.fetchBlobUrl(path, ac.signal)
       .then((u) => {
         if (revoked) { window.URL.revokeObjectURL(u); return; }
         url = u;
-        setSrc(u);
+        setSrcState({ path, url: u });
       })
       .catch((err) => {
         if (!revoked && err?.name !== 'AbortError' && onError) onError(err);
@@ -49,7 +45,7 @@ export function AuthImage({ path, alt = '', onLoad, onError, loading, ...rest })
       if (url) window.URL.revokeObjectURL(url);
     };
   }, [path, visible]); // eslint-disable-line react-hooks/exhaustive-deps
-  const activeSrc = path ? src : '';
+  const activeSrc = path && visible && srcState.path === path ? srcState.url : '';
   if (!activeSrc) return <div ref={holderRef} className="f-muted" style={{ fontSize: '.78rem' }}>Loading image…</div>;
   return <img src={activeSrc} alt={alt} decoding="async" onLoad={onLoad} onError={onError} {...rest} />;
 }

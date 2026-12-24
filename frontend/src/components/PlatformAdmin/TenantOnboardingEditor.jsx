@@ -72,6 +72,7 @@ export default function TenantOnboardingEditor({
   initialTab = 'identity',
   catalog = [],
   presets = {},
+  platformConfig = null,
   onSave,
   onSaveEntitlements,
   onClose,
@@ -88,7 +89,7 @@ export default function TenantOnboardingEditor({
   const [adminForm, setAdminForm] = useState({
     full_name: '',
     email: '',
-    department: 'Administration',
+    department: platformConfig?.default_department || 'Administration',
     designation: 'College Exam Administrator',
     password: '',
   });
@@ -114,7 +115,7 @@ export default function TenantOnboardingEditor({
     state: initialTenant.state || '',
     state_code: initialTenant.state_code || '',
     postal_code: initialTenant.postal_code || '',
-    country: initialTenant.country || 'India',
+    country: initialTenant.country || platformConfig?.default_country || 'India',
     primary_contact_name: initialTenant.primary_contact_name || '',
     primary_contact_designation: initialTenant.primary_contact_designation || '',
     primary_contact_email: initialTenant.primary_contact_email || '',

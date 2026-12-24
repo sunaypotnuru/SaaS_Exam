@@ -882,7 +882,7 @@ export default function StudentMCQView({
               alignItems: 'center',
               gap: 5,
               fontWeight: 600,
-              color: (state.violation_points ?? 0) === 0 ? '#10b981' : (state.violation_points ?? 0) >= (state.max_violations ?? state.slot?.max_violations ?? 10) * 0.6 ? '#ef4444' : '#f59e0b',
+              color: (state.violation_points ?? 0) === 0 ? '#047857' : (state.violation_points ?? 0) >= (state.max_violations ?? state.slot?.max_violations ?? 10) * 0.6 ? '#b91c1c' : '#b45309',
               borderColor: (state.violation_points ?? 0) === 0 ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.45)',
             }}
           >
@@ -897,7 +897,7 @@ export default function StudentMCQView({
               gap: 5,
               fontSize: '.74rem',
               fontWeight: 600,
-              color: connected ? '#10b981' : '#f59e0b',
+              color: connected ? '#047857' : '#b45309',
             }}
           >
             <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#10b981' : '#f59e0b' }} />
@@ -1072,7 +1072,7 @@ export default function StudentMCQView({
                     {currentQ.section || 'Section A'}
                   </span>
                   {currentQ.max_attempt && (
-                    <span style={{ fontSize: '.75rem', color: '#059669', background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+                    <span style={{ fontSize: '.75rem', color: '#047857', background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
                       Attempt any {currentQ.max_attempt} in this section
                     </span>
                   )}
@@ -1127,7 +1127,7 @@ export default function StudentMCQView({
                       {mcqSaveError}
                     </span>
                   )}
-                  <span style={{ fontSize: '.8rem', color: '#10b981', fontWeight: 600 }}>
+                  <span style={{ fontSize: '.8rem', color: '#047857', fontWeight: 600 }}>
                     +{currentQ.points || 1} Mark{(currentQ.points || 1) > 1 ? 's' : ''}
                   </span>
                   {paper?.negative_marking && (
@@ -1593,7 +1593,7 @@ export default function StudentMCQView({
               color: mcqColors.text
             }}>
               <div>Total Questions: <b>{totalCount}</b></div>
-              <div>Answered: <b style={{ color: '#059669' }}>{answeredCount}</b></div>
+              <div>Answered: <b style={{ color: '#047857' }}>{answeredCount}</b></div>
               <div>Unattempted: <b style={{ color: '#dc2626' }}>{totalCount - answeredCount}</b></div>
               <div>Marked Review: <b style={{ color: '#8b5cf6' }}>{markedCount}</b></div>
             </div>
@@ -1611,7 +1611,7 @@ export default function StudentMCQView({
                     return (
                       <div key={sec.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '.82rem' }}>
                         <span><b>{sec.name}</b> {sec.max_attempt ? `(Attempt max ${sec.max_attempt})` : '(All compulsory)'}</span>
-                        <span style={{ fontWeight: 600, color: ansCount >= (sec.max_attempt || sec.count) ? '#10b981' : '#f59e0b' }}>
+                        <span style={{ fontWeight: 600, color: ansCount >= (sec.max_attempt || sec.count) ? '#047857' : '#b45309' }}>
                           {ansCount} of {sec.count} answered
                         </span>
                       </div>

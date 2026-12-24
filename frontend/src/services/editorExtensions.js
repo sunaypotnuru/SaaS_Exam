@@ -195,9 +195,12 @@ export function getEmbeddedHtmlContext(model, position) {
   return active;
 }
 
-function extractOpeningTagName(tagPrefix) {
+export function extractOpeningTagName(tagPrefix) {
   if (!tagPrefix) return null;
   if (tagPrefix.endsWith('=') || tagPrefix.endsWith('/')) return null;
+  if (/[a-zA-Z0-9_)\]]\s*<[a-zA-Z][a-zA-Z0-9._-]*$/.test(tagPrefix) && !/\breturn\s*<[a-zA-Z]/.test(tagPrefix)) {
+    return null;
+  }
   const match = tagPrefix.match(
     /(?:^|[\s(=:?{[,>]|return)\s*<([a-zA-Z][a-zA-Z0-9._-]*)(?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+))?)*\s*$/
   );
@@ -264,9 +267,16 @@ export function buildHtmlTagTabExpansion(rawToken, indent = '', hadLessThan = fa
   return { text: `${openTag}</${tag}>`, cursorOffset: openTag.length };
 }
 
-export function setupAutoCloseTag(editor, monaco, onInternalEdit = null) {
+export function setupAutoCloseTag(editor, monaco, onInternalEdit = null, isCompletionEnabled = null) {
   const tagLangs = new Set(['html', 'javascript', 'typescript', 'xml', 'php']);
   let internalEdit = false;
+  const checkCompletionEnabled = () => {
+    if (typeof isCompletionEnabled === 'function') {
+      try { return Boolean(isCompletionEnabled()); } catch { return false; }
+    }
+    if (typeof isCompletionEnabled === 'boolean') return isCompletionEnabled;
+    return true;
+  };
 
   const setExternalInternal = (active) => {
     try {
@@ -299,8 +309,9 @@ export function setupAutoCloseTag(editor, monaco, onInternalEdit = null) {
 
     const lang = model.getLanguageId();
     if (!tagLangs.has(lang)) return;
-    // Avoid triggering on TypeScript generics unless the file is JSX/TSX
-    if (lang === 'typescript' && !/\.tsx$/i.test(model.uri?.path || '')) return;
+    const modelPath = model.uri?.path || '';
+    if (lang === 'typescript' && !/\.tsx$/i.test(modelPath)) return;
+    if (lang === 'javascript' && !/\.jsx$/i.test(modelPath)) return;
 
     for (const change of event.changes) {
       const pos = editor.getPosition();
@@ -410,6 +421,7 @@ export function setupAutoCloseTag(editor, monaco, onInternalEdit = null) {
 
     // C. Tab expansion for HTML tags (`html`, `div`, `<html|>`, `<div.box`, `!`) even when suggestions are OFF
     if (e.keyCode === monaco.KeyCode.Tab && !e.shiftKey) {
+      if (!checkCompletionEnabled()) return;
       const domNode = editor.getDomNode?.();
       if (domNode?.querySelector('.suggest-widget.visible')) return;
       if (getEmbeddedHtmlContext(model, pos) !== 'markup') return;
@@ -471,6 +483,10 @@ export function setBuiltinWorkersCompletionEnabled(monaco, enabled) {
     signatureHelp: flag,
     inlayHints: flag,
     codeActions: flag,
+    rename: flag,
+    definitions: flag,
+    references: flag,
+    documentHighlights: flag,
     diagnostics: true
   };
 
@@ -571,6 +587,20 @@ export function registerPylanceIntelliSense(monaco, optionsOrGetter) {
           return Boolean(opts?.isCompletionEnabled?.());
         } catch {
           return true;
+        }
+      },
+      getSqlDialect: () => {
+        try {
+          return String(opts?.getSqlDialect?.() || '');
+        } catch {
+          return '';
+        }
+      },
+      getSqlSchema: () => {
+        try {
+          return opts?.getSqlSchema?.() || null;
+        } catch {
+          return null;
         }
       }
     };

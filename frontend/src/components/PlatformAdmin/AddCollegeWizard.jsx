@@ -63,6 +63,7 @@ export default function AddCollegeWizard({
   tenants = [],
   catalog = [],
   presets = {},
+  platformConfig = null,
   onClose,
   onCreated,
 }) {
@@ -113,48 +114,47 @@ export default function AddCollegeWizard({
   const [admin, setAdmin] = useState({
     full_name: '',
     email: '',
-    department: 'Administration',
+    department: platformConfig?.default_department || 'Administration',
     designation: 'College Exam Administrator',
     password: '',
   });
 
   const [plan, setPlan] = useState({
-    active_semester_code: '2026-ODD',
+    active_semester_code: platformConfig?.default_semester_code || '2026-ODD',
     plan_type: 'PAYG',
-    unit_price_inr: '100',
-    gst_rate_pct: '18',
+    unit_price_inr: platformConfig?.default_unit_price_paise != null ? String(Math.round(Number(platformConfig.default_unit_price_paise) / 100)) : '100',
+    gst_rate_pct: platformConfig?.default_gst_rate_bps != null ? String(Number(platformConfig.default_gst_rate_bps) / 100) : '18',
     seat_quota: '',
     max_students: '',
     max_faculty: '',
     max_concurrent_candidates: '',
-    max_storage_mb: '2048',
+    max_storage_mb: platformConfig?.default_max_storage_mb != null ? String(platformConfig.default_max_storage_mb) : '',
     contract_start_date: '',
     contract_end_date: '',
     auto_expire_to_read_only: false,
     is_sandbox: false,
   });
 
-  const [mods, setMods] = useState(() => {
+  const defaultFalseSet = useMemo(
+    () => new Set(platformConfig?.new_tenant_default_false_keys || ['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry']),
+    [platformConfig?.new_tenant_default_false_keys]
+  );
+
+  const [modsOverride, setModsOverride] = useState(null);
+  const mods = useMemo(() => {
+    if (modsOverride) return modsOverride;
     const out = {};
-    const defOff = new Set(['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry']);
     catalog.forEach((m) => {
-      out[m.key] = !defOff.has(m.key);
+      out[m.key] = !defaultFalseSet.has(m.key);
     });
     return out;
-  });
-
-  React.useEffect(() => {
-    if (!catalog.length) return;
-    const defOff = new Set(['camera_proctoring', 'code_history_snapshots', 'student_avatars', 'store_info_telemetry']);
-    setMods((prev) => {
-      if (Object.keys(prev).length > 0) return prev;
-      const out = {};
-      catalog.forEach((m) => {
-        out[m.key] = !defOff.has(m.key);
-      });
-      return out;
+  }, [modsOverride, catalog, defaultFalseSet]);
+  const setMods = (updater) => {
+    setModsOverride((prev) => {
+      const base = prev || mods;
+      return typeof updater === 'function' ? updater(base) : updater;
     });
-  }, [catalog]);
+  };
 
   const baseDomain = getBaseDomain();
   const previewStudentUrl = identity.slug ? buildTenantUrl(identity.slug) : '';

@@ -11,11 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import io
 import json
-import subprocess
 import sys
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -28,7 +25,6 @@ if str(BACKEND_DIR) not in sys.path:
 from config import PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD
 from database import SupabaseBackend, repo, utcnow
 from events import hub
-from evidence_packager import package_draft_files, verify_and_unpack
 from exam_service import service
 from security import derive_secret
 import tenant_context as tc
@@ -110,6 +106,7 @@ def _make_tenant(
         ("docs.10.0.11.155.sslip.io", True, "not_found"),
         ("nonexistent.10.0.11.155.sslip.io", False, "not_found"),
         ("nonexistent.10.0.11.155.sslip.io", True, "not_found"),
+        ("admin.9.9.9.9.sslip.io", True, "not_found"),
         ("localhost:8473", False, "tenant"),
         ("127.0.0.1", False, "tenant"),
         ("10.0.11.155", False, "tenant"),
@@ -121,6 +118,7 @@ def _make_tenant(
 def test_host_resolution_matrix(monkeypatch, host, strict, expected_mode):
     service.seed()
     monkeypatch.setattr(tc, "MULTI_TENANT_STRICT", strict)
+    monkeypatch.setattr(tc, "ALLOWED_BASE_DOMAINS", ["10.0.11.155.sslip.io"])
     mode, _, _ = tc.resolve_host(host)
     assert mode == expected_mode, f"host={host!r} strict={strict} got={mode}"
 
