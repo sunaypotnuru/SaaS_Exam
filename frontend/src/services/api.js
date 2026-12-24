@@ -457,15 +457,11 @@ function _triggerBlobDownload(blob, disposition, fallbackName = 'download') {
   return filename;
 }
 
-export function downloadUrl(path) {
-  const t = tokens.faculty();
-  return `${API}${path}${path.includes('?') ? '&' : '?'}token=${enc(t || '')}`;
-}
-
 export const studentApi = {
   login: (body) => request(null, 'POST', '/student/login', body),
   bootstrapLogin: (body) => request(null, 'POST', '/student/bootstrap-login', body),
   portalLogin: (body) => request(null, 'POST', '/student/portal-login', body),
+  downloadTicket: (path) => s('POST', '/student/download-ticket', { path }),
   portalExams: () => pApi('GET', '/student/portal/exams'),
   portalExamDetail: (slotId) => pApi('GET', `/student/portal/exams/${enc(slotId)}`),
   portalTranscript: (slotId) => pApi('GET', `/student/portal/exams/${enc(slotId)}/transcript`),
@@ -546,7 +542,6 @@ export const studentApi = {
   sqlReset: () => s('POST', '/student/sql/reset'),
   anomalies: (limit = 100) => s('GET', `/student/anomalies?limit=${enc(limit)}`),
   artifacts: () => s('GET', '/student/artifacts'),
-  artifactUrl: (filePath) => `${API}/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}?token=${enc(tokens.student() || '')}`,
   fetchArtifactBlobUrl: async (filePath, v = '', signal) => {
     const cleanPath = `/student/artifacts/${encodeURIComponent(filePath).replace(/%2F/g, '/')}${v ? `?v=${enc(v)}` : ''}`;
     const { blob } = await _fetchBlob('student', cleanPath, { signal, fallbackError: 'Artifact fetch failed' });
@@ -594,11 +589,12 @@ export const publicApi = {
 };
 
 export const unlockApi = {
-  verify: (uuid, email, password) => request(null, 'POST', '/unlock/verify', { uuid, email, password }),
+  verify: (uuid, email, password, turnstile_token = '') => request(null, 'POST', '/unlock/verify', { uuid, email, password, ...(turnstile_token ? { turnstile_token } : {}) }),
 };
 
 export const facultyApi = {
-  login: (email, password) => request(null, 'POST', '/faculty/login', { email, password }),
+  login: (email, password, turnstile_token = '') => request(null, 'POST', '/faculty/login', { email, password, ...(turnstile_token ? { turnstile_token } : {}) }),
+  downloadTicket: (path) => f('POST', '/faculty/download-ticket', { path }),
   logout: () => f('POST', '/faculty/logout'),
   me: () => f('GET', '/faculty/me'),
   changePassword: (current_password, new_password) => f('POST', '/faculty/me/password', { current_password, new_password }),

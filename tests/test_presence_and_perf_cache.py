@@ -57,7 +57,7 @@ def test_candidate_summaries_pic_cache_and_invalidation(client, monkeypatch):
             "subject_name": "Systems",
             "faculty_in_charge": "Prof. Test",
             "target_year": "2nd Year",
-            "duration_minutes": 30,
+            "duration_mins": 30,
             "entry_password": "CachePass#99",
             "viva_password": "Viva#99",
             "finish_password": "Finish#99",
@@ -138,7 +138,7 @@ def test_ws_student_evicts_oldest_socket_instead_of_rejecting_reconnect(client):
             "subject_name": "Networks",
             "faculty_in_charge": "Prof. WS",
             "target_year": "2nd Year",
-            "duration_minutes": 30,
+            "duration_mins": 30,
             "entry_password": "WsPass#123",
             "viva_password": "Viva#123",
             "finish_password": "Finish#123",
@@ -235,7 +235,7 @@ def test_ws_faculty_realtime_events_and_deleted_slot_rbac(client):
             "faculty_email": owner_email,
             "assigned_invigilators": [invig_email],
             "target_year": "2nd Year",
-            "duration_minutes": 30,
+            "duration_mins": 30,
             "entry_password": "RtEntry#99",
             "viva_password": "RtViva#99",
             "finish_password": "RtFinish#99",
@@ -347,7 +347,7 @@ def test_ws_faculty_realtime_events_and_deleted_slot_rbac(client):
                 client.post(
                     f"/api/faculty/slots/{slot_id}/message",
                     headers=owner_hdr,
-                    json={"message": "Check live broadcast", "roll_number": roll},
+                    json={"message": "Check live broadcast"},
                 ).status_code
                 == 200
             )
@@ -372,7 +372,7 @@ def test_ws_faculty_realtime_events_and_deleted_slot_rbac(client):
                 client.put(
                     f"/api/faculty/slots/{slot_id}/candidates/{roll}/marks",
                     headers=owner_hdr,
-                    json={"marks": 92.5, "remarks": "Great work"},
+                    json={"faculty_marks": 92.5, "faculty_remarks": "Great work"},
                 ).status_code
                 == 200
             )

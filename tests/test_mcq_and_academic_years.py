@@ -56,8 +56,12 @@ def test_lab_slot_viva_pause_conditional():
     slot1 = service.create_slot(slot_no_viva_data, admin_actor)
     assert slot1["exam_type"] == "LAB"
     assert slot1["allow_viva_pause"] is False
-    assert slot1["entry_password"] == "entry-pass-1"
-    assert slot1["finish_password"] == "finish-pass-1"
+    from security import decrypt_slot_pin
+
+    assert slot1["entry_password"].startswith("enc:v1:")
+    assert slot1["finish_password"].startswith("enc:v1:")
+    assert decrypt_slot_pin(slot1["entry_password"]) == "entry-pass-1"
+    assert decrypt_slot_pin(slot1["finish_password"]) == "finish-pass-1"
 
     # 2. LAB slot with allow_viva_pause=True requires 3 distinct passwords
     slot_viva_data = {

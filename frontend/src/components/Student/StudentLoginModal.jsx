@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Key, User, Hash, Lock, AlertCircle, ArrowRight, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
+import TurnstileWidget from '../Common/TurnstileWidget';
 import { useBranding } from '../../hooks/useBranding';
 import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
 import { voiceAnnouncer } from '../../services/voice';
@@ -19,6 +20,8 @@ export default function StudentLoginModal({ onLoginSuccess, onBackToPortal }) {
   const [showCandidatePw, setShowCandidatePw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   if (isMobile) {
     return (
@@ -62,10 +65,12 @@ export default function StudentLoginModal({ onLoginSuccess, onBackToPortal }) {
         password: candidatePassword.trim(),
         fingerprint: deviceFingerprint(),
         vm_hint: detectVirtualMachine(),
+        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
       });
       onLoginSuccess(data);
     } catch (err) {
       setError(err.message);
+      setTurnstileReset((n) => n + 1);
     } finally {
       setLoading(false);
     }
@@ -121,6 +126,12 @@ export default function StudentLoginModal({ onLoginSuccess, onBackToPortal }) {
           {pwField('2. Exam Entry Password', <Key size={16} />, entryPassword, setEntryPassword, showEntryPw, () => setShowEntryPw((v) => !v), 'Announced by the invigilator')}
           {field('3. Roll Number / Student ID', <User size={16} />, rollNumber, setRollNumber, { placeholder: 'e.g. 2026CS101 / Roll Number', className: 'mono' })}
           {pwField('4. Your Password', <Lock size={16} />, candidatePassword, setCandidatePassword, showCandidatePw, () => setShowCandidatePw((v) => !v), 'Candidate password')}
+          <TurnstileWidget
+            enabled={Boolean(branding?.turnstile_enabled)}
+            siteKey={branding?.turnstile_site_key || ''}
+            resetKey={turnstileReset}
+            onToken={setTurnstileToken}
+          />
           <button type="submit" disabled={loading} className="stu-btn stu-btn-primary stu-btn-lg">
             {loading ? 'Verifying…' : (<><span>Enter Secure Exam Kiosk</span><ArrowRight size={18} /></>)}
           </button>

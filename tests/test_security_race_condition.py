@@ -84,7 +84,7 @@ def test_single_login_still_works(test_slot_and_cand):
         "/api/student/login",
         json={
             "exam_lab_id": slot["exam_lab_id"],
-            "entry_password": slot["entry_password"],
+            "entry_password": "race-entry-pw",
             "roll_number": cand["roll_number"],
             "password": "race-password",
         },
@@ -124,7 +124,7 @@ def test_concurrent_login_race_condition_prevented(test_slot_and_cand):
                 "/api/student/login",
                 json={
                     "exam_lab_id": slot["exam_lab_id"],
-                    "entry_password": slot["entry_password"],
+                    "entry_password": "race-entry-pw",
                     "roll_number": cand["roll_number"],
                     "password": "race-password",
                 },
@@ -199,7 +199,7 @@ def test_session_resumption_with_race_fix(test_slot_and_cand):
         "/api/student/login",
         json={
             "exam_lab_id": slot["exam_lab_id"],
-            "entry_password": slot["entry_password"],
+            "entry_password": "race-entry-pw",
             "roll_number": cand["roll_number"],
             "password": "race-password",
         },
@@ -224,7 +224,7 @@ def test_session_resumption_with_race_fix(test_slot_and_cand):
         "/api/student/login",
         json={
             "exam_lab_id": slot["exam_lab_id"],
-            "entry_password": slot["entry_password"],
+            "entry_password": "race-entry-pw",
             "roll_number": cand["roll_number"],
             "password": "race-password",
         },
@@ -268,7 +268,7 @@ def test_concurrent_login_with_different_ips(test_slot_and_cand):
                 "/api/student/login",
                 json={
                     "exam_lab_id": slot["exam_lab_id"],
-                    "entry_password": slot["entry_password"],
+                    "entry_password": "race-entry-pw",
                     "roll_number": cand["roll_number"],
                     "password": "race-password",
                 },
@@ -414,7 +414,7 @@ def test_concurrent_login_stress_test(test_slot_and_cand):
                 "/api/student/login",
                 json={
                     "exam_lab_id": slot["exam_lab_id"],
-                    "entry_password": slot["entry_password"],
+                    "entry_password": "race-entry-pw",
                     "roll_number": cand["roll_number"],
                     "password": "race-password",
                 },
@@ -485,7 +485,7 @@ def test_registered_candidate_first_login(test_slot_and_cand):
         "/api/student/login",
         json={
             "exam_lab_id": slot["exam_lab_id"],
-            "entry_password": slot["entry_password"],
+            "entry_password": "race-entry-pw",
             "roll_number": cand["roll_number"],
             "password": "race-password",
         },

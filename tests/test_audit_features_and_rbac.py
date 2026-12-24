@@ -805,7 +805,7 @@ def test_exam_start_anomaly_grace_window_pauses_score_but_preserves_blacklist(cl
             "exam_title": "Warmup Grace Exam",
             "faculty_in_charge": "Dr. Grace",
             "duration_mins": 60,
-            "question_sets_count": 1,
+            "num_sets": 1,
             "entry_password": "enter-240",
             "viva_password": "viva-240",
             "finish_password": "finish-240",

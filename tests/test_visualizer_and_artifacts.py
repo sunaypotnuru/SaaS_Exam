@@ -162,30 +162,33 @@ def test_student_artifacts_api_workflow(client, fac):
     assert dl1.headers["content-type"] == "image/png"
     assert dl1.content.startswith(b"\x89PNG")
 
-    # 5. Download artifact via query parameter ?token=... (for <img> and <iframe> tags)
-    dl2 = client.get(f"/api/student/artifacts/plot_1.png?token={token}")
+    assert client.get(f"/api/student/artifacts/plot_1.png?token={token}").status_code == 401
+
+    def _stk(path: str) -> str:
+        r = client.post("/api/student/download-ticket", headers={"Authorization": f"Bearer {token}"}, json={"path": path})
+        assert r.status_code == 200, r.text
+        return r.json()["ticket"]
+
+    dl2 = client.get(f"/api/student/artifacts/plot_1.png?ticket={_stk('/api/student/artifacts/plot_1.png')}")
     assert dl2.status_code == 200
     assert dl2.headers["content-type"] == "image/png"
 
-    # 6. Verify HTML CSP headers
-    dl_html = client.get(f"/api/student/artifacts/dashboard.html?token={token}")
+    dl_html = client.get(f"/api/student/artifacts/dashboard.html?ticket={_stk('/api/student/artifacts/dashboard.html')}")
     assert dl_html.status_code == 200
     assert dl_html.headers["content-type"].startswith("text/html")
     assert "Content-Security-Policy" in dl_html.headers
 
-    # 7. Security: Path traversal rejected
     bad_traversal = client.get(
-        f"/api/student/artifacts/..%2F..%2Fsecret.txt?token={token}"
+        "/api/student/artifacts/..%2F..%2Fsecret.txt",
+        headers={"Authorization": f"Bearer {token}"},
     )
     assert bad_traversal.status_code in (400, 403, 404)
 
-    # 8. Security: Non-visual file extension rejected
-    bad_ext = client.get(f"/api/student/artifacts/model.py?token={token}")
+    bad_ext = client.get(f"/api/student/artifacts/model.py?ticket={_stk('/api/student/artifacts/model.py')}")
     assert bad_ext.status_code == 400
     assert "not a viewable artifact" in bad_ext.json()["detail"]
 
-    # 9. Non-existent artifact returns 404
-    not_found = client.get(f"/api/student/artifacts/missing.png?token={token}")
+    not_found = client.get(f"/api/student/artifacts/missing.png?ticket={_stk('/api/student/artifacts/missing.png')}")
     assert not_found.status_code == 404
 
 
@@ -298,13 +301,16 @@ def test_visual_artifacts_multi_format_support(client, fac):
     assert "vector_chart.svg" in names
     assert "photo.jpg" in names
 
-    # Download SVG
-    res_svg = client.get(f"/api/student/artifacts/vector_chart.svg?token={token}")
+    def _stk2(path: str) -> str:
+        r = client.post("/api/student/download-ticket", headers={"Authorization": f"Bearer {token}"}, json={"path": path})
+        assert r.status_code == 200, r.text
+        return r.json()["ticket"]
+
+    res_svg = client.get(f"/api/student/artifacts/vector_chart.svg?ticket={_stk2('/api/student/artifacts/vector_chart.svg')}")
     assert res_svg.status_code == 200
     assert "image/svg+xml" in res_svg.headers["content-type"]
 
-    # Download JPEG
-    res_jpg = client.get(f"/api/student/artifacts/photo.jpg?token={token}")
+    res_jpg = client.get(f"/api/student/artifacts/photo.jpg?ticket={_stk2('/api/student/artifacts/photo.jpg')}")
     assert res_jpg.status_code == 200
     assert "image/jpeg" in res_jpg.headers["content-type"]
 
@@ -468,10 +474,13 @@ def test_pdf_and_document_workflow(client, fac):
     assert "application/pdf" in pdf_get.headers.get("content-type", "")
     assert pdf_get.content.startswith(b"%PDF-")
 
-    # 4. Stream artifact via Query Token (for iframe preview)
-    pdf_query = client.get(
-        f"/api/student/artifacts/Problem_Statement.pdf?token={raw_tok}"
-    )
+    assert client.get(f"/api/student/artifacts/Problem_Statement.pdf?token={raw_tok}").status_code == 401
+    ptk = client.post(
+        "/api/student/download-ticket",
+        headers=h,
+        json={"path": "/api/student/artifacts/Problem_Statement.pdf"},
+    ).json()["ticket"]
+    pdf_query = client.get(f"/api/student/artifacts/Problem_Statement.pdf?ticket={ptk}")
     assert pdf_query.status_code == 200
     assert "application/pdf" in pdf_query.headers.get("content-type", "")
     assert pdf_query.content == raw_pdf_bytes

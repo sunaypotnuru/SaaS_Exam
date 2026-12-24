@@ -166,7 +166,7 @@ def test_student_profile_pic_and_directory_realtime_sync(client, monkeypatch):
             "subject_name": "Data Structures",
             "faculty_in_charge": "Dr. Test Faculty",
             "target_year": "2nd Year",
-            "duration_minutes": 60,
+            "duration_mins": 60,
             "entry_password": "SlotEntry#99",
             "viva_password": "Viva#99",
             "finish_password": "Finish#99",

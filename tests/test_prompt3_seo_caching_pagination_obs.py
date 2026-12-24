@@ -119,9 +119,9 @@ def test_extra_forbid_on_strict_models_and_agent_models_open(client):
     assert r_bad.status_code == 422
 
     import main
-    assert main.AgentBeat.model_config.get("extra") != "forbid"
-    assert main.AgentRegister.model_config.get("extra") != "forbid"
-    assert main.AgentOsShutdownReq.model_config.get("extra") != "forbid"
+    assert main.AgentBeat.model_config.get("extra") == "forbid"
+    assert main.AgentRegister.model_config.get("extra") == "forbid"
+    assert main.AgentOsShutdownReq.model_config.get("extra") == "forbid"
 
 
 def test_pagination_headers_and_bounds(client, fac):

@@ -229,7 +229,6 @@ def test_multitenant_downtime_compensation_isolation(client, monkeypatch):
                 "exam_type": "LAB",
                 "allowed_languages": ["python"],
                 "num_sets": 1,
-                "auto_generate": False,
                 "entry_password": "entry-pw",
                 "viva_password": "viva-pw",
                 "viva_end_password": "viva-end-pw",

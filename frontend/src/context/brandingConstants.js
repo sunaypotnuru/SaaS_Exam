@@ -12,6 +12,8 @@ export const DEFAULT_BRANDING = {
   login_bg_url: '',
   login_bg_color: '',
   status: 'ACTIVE',
+  turnstile_enabled: false,
+  turnstile_site_key: '',
 };
 
 export const BrandingContext = createContext({

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Lock, Mail, ArrowRight, Eye, EyeOff, Menu, RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
+import TurnstileWidget from '../Common/TurnstileWidget';
 import ErrorBoundary from '../Common/ErrorBoundary';
 import { useBranding } from '../../hooks/useBranding';
 import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
@@ -54,6 +55,8 @@ function FacultyLogin({ onLogin }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   useEffect(() => {
     syncDesktopChrome({
@@ -78,11 +81,12 @@ function FacultyLogin({ onLogin }) {
     setError('');
     setBusy(true);
     try {
-      const res = await facultyApi.login(email, password);
+      const res = await facultyApi.login(email, password, turnstileToken);
       tokens.setFaculty(res.token);
       onLogin(res.faculty);
     } catch (ex) {
       setError(ex.message);
+      setTurnstileReset((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -129,6 +133,12 @@ function FacultyLogin({ onLogin }) {
             </button>
           </div>
         </label>
+        <TurnstileWidget
+          enabled={Boolean(branding?.turnstile_enabled)}
+          siteKey={branding?.turnstile_site_key || ''}
+          resetKey={turnstileReset}
+          onToken={setTurnstileToken}
+        />
         <button className="f-btn f-btn-primary f-btn-block" disabled={busy}>{busy ? 'Signing in…' : <>Sign in <ArrowRight size={16} /></>}</button>
         <p className="f-muted" style={{ fontSize: '.75rem', marginTop: 14 }}>Access is restricted to authorised faculty. Every action is recorded in the audit log.</p>
       </form>

@@ -30,7 +30,7 @@ def _make_live_slot(client, fac, suffix: str):
         headers=fac,
         json={
             "exam_title": f"Security Hardening Test {suffix}",
-            "course_code": "CSSEC",
+            "subject_code": "CSSEC",
             "exam_lab_id": lab_id,
             "faculty_in_charge": "Dr. Hardening",
             "entry_password": "entry-pw",
@@ -49,7 +49,6 @@ def _make_live_slot(client, fac, suffix: str):
         json={
             "roll_number": f"SEC{suffix}01",
             "full_name": "Hardening Candidate",
-            "email": f"sec{suffix}@example.com",
             "password": "stu-pw",
         },
     )

@@ -975,3 +975,130 @@ class TokenBucketShield:
     def clear(self) -> None:
         with self._lock:
             self._buckets.clear()
+
+
+_SLOT_PIN_PREFIX = "enc:v1:"
+_SLOT_PIN_KEY_LOCK = threading.Lock()
+_SLOT_PIN_KEY: Optional[bytes] = None
+_DOWNLOAD_TICKET_PREFIX = "dt1."
+
+
+def _get_slot_pin_key() -> bytes:
+    global _SLOT_PIN_KEY
+    if _SLOT_PIN_KEY is None:
+        with _SLOT_PIN_KEY_LOCK:
+            if _SLOT_PIN_KEY is None:
+                from cryptography.hazmat.primitives import hashes
+                from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+                hkdf = HKDF(
+                    algorithm=hashes.SHA256(),
+                    length=32,
+                    salt=b"examproctor-slot-pin-salt-v1",
+                    info=b"exam_slots_pins_aesgcm_v1",
+                )
+                _SLOT_PIN_KEY = hkdf.derive(APP_SECRET_KEY)
+    return _SLOT_PIN_KEY
+
+
+def encrypt_slot_pin(plain: Optional[str]) -> str:
+    s = "" if plain is None else str(plain)
+    if not s:
+        return ""
+    if s.startswith(_SLOT_PIN_PREFIX):
+        return s
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = secrets.token_bytes(12)
+    ct = AESGCM(_get_slot_pin_key()).encrypt(nonce, s.encode("utf-8"), None)
+    return _SLOT_PIN_PREFIX + base64.urlsafe_b64encode(nonce + ct).decode("ascii")
+
+
+def decrypt_slot_pin(stored: Optional[str]) -> str:
+    s = "" if stored is None else str(stored)
+    if not s or not s.startswith(_SLOT_PIN_PREFIX):
+        return s
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    raw = base64.urlsafe_b64decode(s[len(_SLOT_PIN_PREFIX):].encode("ascii"))
+    nonce, ct = raw[:12], raw[12:]
+    return AESGCM(_get_slot_pin_key()).decrypt(nonce, ct, None).decode("utf-8")
+
+
+def create_download_ticket(
+    path: str,
+    tenant_id: str,
+    role: str,
+    sub: str,
+    slot_id: str = "",
+    roll: str = "",
+    sid: str = "",
+    ttl_seconds: int = 60,
+    extra: Optional[Dict[str, Any]] = None,
+) -> str:
+    now = int(time.time())
+    payload: Dict[str, Any] = {
+        "p": str(path or "").split("?", 1)[0],
+        "tid": str(tenant_id or ""),
+        "r": str(role or ""),
+        "s": str(sub or ""),
+        "sl": str(slot_id or ""),
+        "rl": str(roll or "").upper(),
+        "sid": str(sid or ""),
+        "iat": now,
+        "exp": now + max(5, min(300, int(ttl_seconds))),
+        "n": secrets.token_hex(6),
+    }
+    if extra:
+        payload["x"] = extra
+    b64 = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).rstrip(b"=").decode("ascii")
+    sig = hmac.new(
+        APP_SECRET_KEY,
+        f"{_DOWNLOAD_TICKET_PREFIX}{b64}".encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+    return f"{_DOWNLOAD_TICKET_PREFIX}{b64}.{sig_b64}"
+
+
+def verify_download_ticket(
+    ticket: Optional[str],
+    expected_path: str,
+    expected_tenant_id: str = "",
+    expected_role: str = "",
+) -> Optional[Dict[str, Any]]:
+    raw = str(ticket or "").strip()
+    if not raw.startswith(_DOWNLOAD_TICKET_PREFIX):
+        return None
+    rest = raw[len(_DOWNLOAD_TICKET_PREFIX):]
+    if rest.count(".") != 1:
+        return None
+    b64, sig_b64 = rest.split(".", 1)
+    expected_sig = hmac.new(
+        APP_SECRET_KEY,
+        f"{_DOWNLOAD_TICKET_PREFIX}{b64}".encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    expected_sig_b64 = base64.urlsafe_b64encode(expected_sig).rstrip(b"=").decode("ascii")
+    if not hmac.compare_digest(sig_b64, expected_sig_b64):
+        return None
+    try:
+        pad = "=" * ((4 - len(b64) % 4) % 4)
+        payload = json.loads(base64.urlsafe_b64decode((b64 + pad).encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    now = int(time.time())
+    if int(payload.get("exp") or 0) < now:
+        return None
+    clean_expected = str(expected_path or "").split("?", 1)[0]
+    if str(payload.get("p") or "") != clean_expected:
+        return None
+    if expected_tenant_id and str(payload.get("tid") or "") != str(expected_tenant_id):
+        return None
+    if expected_role and str(payload.get("r") or "") != str(expected_role):
+        return None
+    return payload

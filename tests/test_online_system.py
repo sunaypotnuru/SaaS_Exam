@@ -846,10 +846,11 @@ def test_exports(client, fac, live_slot):
         == 200
     )
     token = fac["Authorization"].split()[1]
-    assert (
-        client.get(f"/api/faculty/slots/{sid}/results.csv?token={token}").status_code
-        == 200
-    )  # download links
+    assert client.get(f"/api/faculty/slots/{sid}/results.csv?token={token}").status_code == 401
+    rt = client.post("/api/faculty/download-ticket", headers=fac, json={"path": f"/api/faculty/slots/{sid}/results.csv"})
+    assert rt.status_code == 200, rt.text
+    ticket = rt.json()["ticket"]
+    assert client.get(f"/api/faculty/slots/{sid}/results.csv?ticket={ticket}").status_code == 200
     assert (
         client.get(f"/api/faculty/slots/{sid}/similarity", headers=fac).status_code
         == 200

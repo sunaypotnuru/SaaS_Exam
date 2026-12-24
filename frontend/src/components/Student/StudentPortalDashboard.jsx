@@ -5,6 +5,7 @@ import {
   Moon, Play, RefreshCw, Search, Shield, ShieldCheck, Sun, User, Wifi, WifiOff, X,
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
+import TurnstileWidget from '../Common/TurnstileWidget';
 import { useBranding } from '../../hooks/useBranding';
 import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
 import { detectNativeRuntime, detectPlatform, studentApi, syncDesktopChrome, tokens } from '../../services/api';
@@ -86,6 +87,8 @@ export default function StudentPortalDashboard() {
   const [loading, setLoading] = useState(false);
   const [booting, setBooting] = useState(!!tokens.portal());
   const [error, setError] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   const [portalPage, setPortalPage] = useState(isStudentNative ? 'overview' : 'download');
   const [dpdpBusy, setDpdpBusy] = useState(false);
@@ -335,6 +338,7 @@ export default function StudentPortalDashboard() {
       const res = await studentApi.portalLogin({
         identifier: identifier.trim(),
         password: password.trim(),
+        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
       });
       tokens.setPortal(res.token);
       setStudent(res.student || { roll_number: identifier.trim().toUpperCase() });
@@ -342,6 +346,7 @@ export default function StudentPortalDashboard() {
       await loadExams();
     } catch (err) {
       setError(err?.message || 'Sign-in failed.');
+      setTurnstileReset((n) => n + 1);
       setLoading(false);
     }
   };
@@ -690,6 +695,13 @@ export default function StudentPortalDashboard() {
                 </button>
               </div>
             </label>
+
+            <TurnstileWidget
+              enabled={Boolean(branding?.turnstile_enabled)}
+              siteKey={branding?.turnstile_site_key || ''}
+              resetKey={turnstileReset}
+              onToken={setTurnstileToken}
+            />
 
             <button type="submit" className="stu-pbtn primary block" disabled={loading}>
               {loading ? 'Signing in…' : <>Open Student Portal <ArrowRight size={16} /></>}

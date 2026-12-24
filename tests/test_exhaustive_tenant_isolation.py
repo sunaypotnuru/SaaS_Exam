@@ -101,7 +101,7 @@ def test_c2_c3_dashboard_telemetry_and_idor_strictly_isolated(client: TestClient
             "exam_title": "Alpha Secret Exam",
             "faculty_in_charge": "HOD A",
             "faculty_email": client.get("/api/faculty/me", headers=auth_a).json()["email"],
-            "year": "2026",
+            "target_year": "2026",
             "duration_mins": 60,
             "exam_type": "CODING",
             "entry_password": "Entry#2026",

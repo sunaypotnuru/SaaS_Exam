@@ -80,8 +80,6 @@ def audit_system_env(client, fac):
         json={
             "title": "Data Structures & Visual Computing Audit",
             "description": "Implement a data pipeline and generate analysis plots and a web dashboard.",
-            "starter_code": "# Welcome to the exam\nprint('Starter ready')\n",
-            "starter_filename": "main.py",
             "files": [
                 {
                     "file_path": "main.py",
@@ -311,25 +309,32 @@ def test_polyglot_artifacts_detection_and_viewer(client, fac, audit_system_env):
     ).json()
     stu_token = login_info["token"]
 
-    img_get = client.get(f"/api/student/artifacts/plot_1.png?token={stu_token}")
+    assert client.get(f"/api/student/artifacts/plot_1.png?token={stu_token}").status_code == 401
+
+    def _ticket(path: str) -> str:
+        r = client.post("/api/student/download-ticket", headers={"Authorization": f"Bearer {stu_token}"}, json={"path": path})
+        assert r.status_code == 200, r.text
+        return r.json()["ticket"]
+
+    img_get = client.get(f"/api/student/artifacts/plot_1.png?ticket={_ticket('/api/student/artifacts/plot_1.png')}")
     assert img_get.status_code == 200
     assert img_get.headers["content-type"] == "image/png"
     assert img_get.content.startswith(b"\x89PNG")
 
     svg_get = client.get(
-        f"/api/student/artifacts/chart_distribution.svg?token={stu_token}"
+        f"/api/student/artifacts/chart_distribution.svg?ticket={_ticket('/api/student/artifacts/chart_distribution.svg')}"
     )
     assert svg_get.status_code == 200
     assert "image/svg+xml" in svg_get.headers["content-type"]
 
-    html_get = client.get(f"/api/student/artifacts/report.html?token={stu_token}")
+    html_get = client.get(f"/api/student/artifacts/report.html?ticket={_ticket('/api/student/artifacts/report.html')}")
     assert html_get.status_code == 200
     assert "text/html" in html_get.headers["content-type"]
     assert "Content-Security-Policy" in html_get.headers
 
-    # Path traversal protection
     traversal = client.get(
-        f"/api/student/artifacts/..%2F..%2Fetc/passwd?token={stu_token}"
+        "/api/student/artifacts/..%2F..%2Fetc/passwd",
+        headers={"Authorization": f"Bearer {stu_token}"},
     )
     assert traversal.status_code in (400, 403, 404)
 

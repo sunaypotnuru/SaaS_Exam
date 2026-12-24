@@ -59,4 +59,5 @@ coverage_html/
 .coverage.*
 test-results/
 playwright-report/
+tests/load/results/
 

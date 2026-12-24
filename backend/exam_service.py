@@ -59,7 +59,15 @@ from events import hub
 from evidence_packager import package_draft_files
 from grading import output_matches, public_view, sanitize_test_cases, similarity_report
 from polyglot_sandbox import LANGUAGES, detect_language, safe_rel_path
-from security import agent_key, hash_password, hmac_hex, needs_rehash, verify_password
+from security import (
+    agent_key,
+    decrypt_slot_pin,
+    encrypt_slot_pin,
+    hash_password,
+    hmac_hex,
+    needs_rehash,
+    verify_password,
+)
 from seed_content import DEMO_SETS, GENERIC_SET_TEMPLATE
 from tenant_context import (
     check_concurrent_candidate_quota,
@@ -1202,10 +1210,10 @@ class ExamService:
                     "department": "Computer Science & AI",
                     "room": "Lab 1",
                     "instructions": "Demo slot. Students: UAI05BT12500 / exam2026. Entry password exam2026.",
-                    "entry_password": "exam2026",
-                    "viva_password": "viva2026",
-                    "viva_end_password": "vivaend2026",
-                    "finish_password": "finish2026",
+                    "entry_password": encrypt_slot_pin("exam2026"),
+                    "viva_password": encrypt_slot_pin("viva2026"),
+                    "viva_end_password": encrypt_slot_pin("vivaend2026"),
+                    "finish_password": encrypt_slot_pin("finish2026"),
                     "duration_mins": 180,
                     "num_sets": 4,
                     "allowed_languages": [],
@@ -1710,6 +1718,9 @@ class ExamService:
             "negative_factor": 0.25,
         }
         row.update(clean)
+        for _pf in ("entry_password", "viva_password", "viva_end_password", "finish_password"):
+            if _pf in row:
+                row[_pf] = encrypt_slot_pin(row[_pf])
         repo.insert("exam_slots", row)
         for code in set_codes(row["num_sets"]):
             if row.get("exam_type") == "MCQ":
@@ -1777,9 +1788,6 @@ class ExamService:
                 "department",
                 "room",
                 "instructions",
-                "entry_password",
-                "viva_password",
-                "finish_password",
                 "duration_mins",
                 "num_sets",
                 "allowed_languages",
@@ -1913,18 +1921,20 @@ class ExamService:
                 merged_end = str(
                     clean.get("viva_end_password")
                     if "viva_end_password" in clean
-                    else (slot.get("viva_end_password") or "")
+                    else decrypt_slot_pin(slot.get("viva_end_password") or "")
                 ).strip()
                 if "viva_end_password" in clean and clean["viva_end_password"]:
                     if len(clean["viva_end_password"]) < 4:
                         raise ServiceError(400, "viva_end_password must be at least 4 characters.")
                 merged_pw = {
                     "entry_password": clean.get(
-                        "entry_password", slot.get("entry_password")
+                        "entry_password", decrypt_slot_pin(slot.get("entry_password"))
                     ),
-                    "viva_password": clean.get("viva_password", slot.get("viva_password")),
+                    "viva_password": clean.get(
+                        "viva_password", decrypt_slot_pin(slot.get("viva_password"))
+                    ),
                     "finish_password": clean.get(
-                        "finish_password", slot.get("finish_password")
+                        "finish_password", decrypt_slot_pin(slot.get("finish_password"))
                     ),
                 }
                 if len(set(merged_pw.values())) < 3:
@@ -1943,14 +1953,17 @@ class ExamService:
                 for f in ("entry_password", "finish_password"):
                     if f in clean and len(clean[f]) < 4:
                         raise ServiceError(400, f"{f} must be at least 4 characters.")
-                e_pw = clean.get("entry_password", slot.get("entry_password"))
-                f_pw = clean.get("finish_password", slot.get("finish_password"))
+                e_pw = clean.get("entry_password", decrypt_slot_pin(slot.get("entry_password")))
+                f_pw = clean.get("finish_password", decrypt_slot_pin(slot.get("finish_password")))
                 if e_pw and f_pw and e_pw == f_pw:
                     raise ServiceError(400, "Entry and finish passwords must be different.")
             clean["updated_at"] = utcnow()
             old_sets = slot["num_sets"]
             old_exam_type = slot.get("exam_type", "LAB")
             new_exam_type = clean.get("exam_type", old_exam_type)
+            for _pf in ("entry_password", "viva_password", "viva_end_password", "finish_password"):
+                if _pf in clean:
+                    clean[_pf] = encrypt_slot_pin(clean[_pf])
             repo.update("exam_slots", clean, {"id": slot["id"]})
             self._invalidate_slot(slot)
             new_sets = clean.get("num_sets", old_sets)
@@ -4509,7 +4522,7 @@ class ExamService:
                 401, "Invalid Exam Lab ID, entry password, roll number or password."
             )
         import hmac as _hmac
-        expected_entry = (slot.get("entry_password") or "").strip()
+        expected_entry = decrypt_slot_pin(slot.get("entry_password") or "").strip()
         provided_entry = (entry_password or "").strip()
         if not provided_entry or not _hmac.compare_digest(provided_entry, expected_entry):
             self.audit(
@@ -6065,7 +6078,7 @@ th{{background:#f1f5f9;}}
         if slot.get("status") != "LAUNCHED":
             raise ServiceError(403, f"'{slot.get('exam_title')}' is not currently live.")
         if require_entry_pw:
-            expected_entry = (slot.get("entry_password") or "").strip()
+            expected_entry = decrypt_slot_pin(slot.get("entry_password") or "").strip()
             provided_entry = (entry_password or "").strip()
             if not provided_entry or not _hmac.compare_digest(provided_entry, expected_entry):
                 raise ServiceError(403, "Invalid Exam Entry Password.")
@@ -9535,6 +9548,7 @@ th{{background:#f1f5f9;}}
                 "login_bg_color": "",
                 "status": "ACTIVE",
                 "features": {},
+                **__import__("turnstile").public_turnstile_config(),
             }
         eff_tid = (tenant_id or effective_tenant_id()).strip()
         tenant = get_tenant_by_id(eff_tid)

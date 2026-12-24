@@ -89,8 +89,11 @@ def env_int(name: str, default: int) -> int:
 
 
 def env_float(name: str, default: float) -> float:
+    import math
+
     try:
-        return float(os.environ.get(name, default))
+        v = float(os.environ.get(name, default))
+        return v if math.isfinite(v) else default
     except (TypeError, ValueError):
         return default
 
@@ -295,6 +298,12 @@ ENABLE_API_DOCS = env_bool("ENABLE_API_DOCS", not MULTI_TENANT_STRICT)
 FACULTY_IDLE_TIMEOUT_MINUTES = max(0, env_int("FACULTY_IDLE_TIMEOUT_MINUTES", 120))
 MAX_CONCURRENT_PASSWORD_HASHES = max(1, min(32, env_int("MAX_CONCURRENT_PASSWORD_HASHES", 6)))
 REDIS_URL = env_str("REDIS_URL", "").strip()
+TURNSTILE_ENABLED = env_bool("TURNSTILE_ENABLED", False)
+TURNSTILE_SITE_KEY = env_str("TURNSTILE_SITE_KEY", "").strip()
+TURNSTILE_SECRET_KEY = env_str("TURNSTILE_SECRET_KEY", "").strip()
+TURNSTILE_APPLY_TO_NATIVE = env_bool("TURNSTILE_APPLY_TO_NATIVE", False)
+TURNSTILE_FAIL_OPEN = env_bool("TURNSTILE_FAIL_OPEN", False)
+TURNSTILE_TIMEOUT_SECONDS = max(1.0, min(15.0, env_float("TURNSTILE_TIMEOUT_SECONDS", 5.0)))
 
 # ---- Observability -------------------------------------------------------------
 LOG_FORMAT = env_str("LOG_FORMAT", "text").strip().lower() or "text"

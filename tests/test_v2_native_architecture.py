@@ -1177,7 +1177,6 @@ def test_false_positive_anomaly_safeguards(client, fac, monkeypatch):
             "entry_password": "fp-entry",
             "finish_password": "fp-finish",
             "viva_password": "fp-viva",
-            "assistant_password": "fp-assist",
             "max_violations": 10,
             "auto_lock": False,
         },
@@ -1187,7 +1186,7 @@ def test_false_positive_anomaly_safeguards(client, fac, monkeypatch):
     enr = client.post(
         f"/api/faculty/slots/{slot_id}/candidates/enroll",
         headers=fac,
-        json={"candidates": [{"roll_number": "2026FP01", "full_name": "FP Student", "assigned_set": "SET-A"}]},
+        json={"roll_numbers": ["2026FP01"]},
     )
     assert enr.status_code == 200
     assert client.post(f"/api/faculty/slots/{slot_id}/launch", headers=fac).status_code == 200

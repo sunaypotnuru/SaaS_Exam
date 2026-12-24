@@ -34,14 +34,17 @@ def test_clone_slot_distinct_entry_password():
     # 1. Clone without providing new password -> should auto-generate a fresh distinct password
     cloned = service.clone_slot(slot["id"], "UAIEXAM-CLONETEST2", actor)
     assert cloned["exam_lab_id"] == "UAIEXAM-CLONETEST2"
-    assert cloned["entry_password"] != slot["entry_password"]
-    assert len(cloned["entry_password"]) >= 4
+    from security import decrypt_slot_pin
 
-    # 2. Clone with explicit new entry password
+    assert cloned["entry_password"] != slot["entry_password"]
+    assert cloned["entry_password"].startswith("enc:v1:")
+    assert len(decrypt_slot_pin(cloned["entry_password"])) >= 4
+
     cloned2 = service.clone_slot(
         slot["id"], "UAIEXAM-CLONETEST3", actor, entry_password="custom_fresh_pw"
     )
-    assert cloned2["entry_password"] == "custom_fresh_pw"
+    assert cloned2["entry_password"].startswith("enc:v1:")
+    assert decrypt_slot_pin(cloned2["entry_password"]) == "custom_fresh_pw"
 
 
 def test_seal_submission_defends_draft_and_clears_session():

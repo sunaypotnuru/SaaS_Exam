@@ -466,7 +466,17 @@ def format_public_branding(tenant: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "contract_expired": is_contract_expired(t),
         "active_semester_code": t.get("active_semester_code") or DEFAULT_SEMESTER_CODE,
         "features": feats,
+        **_turnstile_pub(),
     }
+
+
+def _turnstile_pub() -> Dict[str, Any]:
+    try:
+        from turnstile import public_turnstile_config
+
+        return public_turnstile_config()
+    except Exception:
+        return {"turnstile_enabled": False, "turnstile_site_key": ""}
 
 
 def check_entitlement(tenant_id_or_row: Any, key: str) -> Tuple[bool, Optional[Dict[str, Any]]]:

@@ -137,6 +137,8 @@ from security import (
     RateLimiter,
     TokenBucketShield,
     agent_key,
+    create_download_ticket,
+    decrypt_slot_pin,
     hash_password,
     hash_password_async,
     is_allowed_chrome_browser,
@@ -144,10 +146,13 @@ from security import (
     is_native_examproctor_runtime,
     needs_rehash,
     sign_token,
+    verify_download_ticket,
     verify_password,
     verify_password_async,
     verify_token,
 )
+import config as _app_config
+from turnstile import is_turnstile_active, verify_turnstile_token
 from snapshot_manager import snapshot_manager
 from sql_engines import DIALECT_LABELS, sql_engines
 from gpu_config import (
@@ -632,14 +637,16 @@ async def security_headers(request: Request, call_next):
         if request.url.path.startswith("/api/") and "text/html" not in (response.headers.get("content-type") or "").lower():
             response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         else:
+            ts_active = is_turnstile_active()
+            ts_src = " https://challenges.cloudflare.com" if ts_active else ""
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
+                f"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:{ts_src}; "
                 "style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob: https:; font-src 'self' data:; "
                 "worker-src 'self' blob:; "
-                f"connect-src {connect_endpoints}; "
-                "frame-src 'self' blob: data:; frame-ancestors 'none'; "
+                f"connect-src {connect_endpoints}{ts_src}; "
+                f"frame-src 'self' blob: data:{ts_src}; frame-ancestors 'none'; "
                 "object-src 'self' blob:; base-uri 'self'; form-action 'self'"
             )
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -776,7 +783,19 @@ def _token_from(request: Request, allow_query: bool = False) -> Optional[str]:
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
     if allow_query:
-        return request.query_params.get("token")
+        qtok = request.query_params.get("token")
+        if qtok and not qtok.startswith("dt1."):
+            raise HTTPException(
+                401,
+                "Raw session tokens are not allowed in query strings. Use Authorization header or a signed download ticket.",
+            )
+    return None
+
+
+def _ticket_from(request: Request) -> Optional[str]:
+    raw = request.query_params.get("ticket") or request.query_params.get("token")
+    if raw and raw.startswith("dt1."):
+        return raw.strip()
     return None
 
 
@@ -929,9 +948,32 @@ def student_auth(request: Request) -> StudentCtx:
         chrome_ok, chrome_reason = is_allowed_chrome_browser(ua, request.headers)
         if not chrome_ok:
             raise HTTPException(403, chrome_reason)
-    ctx = _resolve_student(
-        _token_from(request, allow_query=allow_query), req_ip=client_ip(request)
-    )
+    hdr_tok = _token_from(request, allow_query=allow_query)
+    if hdr_tok:
+        ctx = _resolve_student(hdr_tok, req_ip=client_ip(request))
+    elif allow_query:
+        ticket_raw = _ticket_from(request)
+        t_payload = verify_download_ticket(
+            ticket_raw,
+            expected_path=request.url.path,
+            expected_tenant_id=current_tenant_id(),
+            expected_role="student",
+        )
+        if not t_payload:
+            raise HTTPException(401, "Invalid or expired download ticket.")
+        slot = service.get_slot(t_payload.get("sl") or "", use_cache=True)
+        cand = service.get_candidate(t_payload.get("sl") or "", t_payload.get("rl") or "") if slot else None
+        if not slot or not cand:
+            raise HTTPException(401, "Download ticket target not found.")
+        if slot.get("tenant_id") and slot.get("tenant_id") != current_tenant_id():
+            raise HTTPException(403, "Download ticket does not belong to this institution.")
+        if cand.get("active_session_id") != t_payload.get("sid") and cand.get("status") not in (
+            "SUBMITTED", "COMPLETED", "FINISHED", "EVALUATED", "GRADED"
+        ):
+            raise HTTPException(401, "Download ticket session is no longer active.")
+        ctx = StudentCtx(slot, cand, t_payload.get("sid") or "")
+    else:
+        raise HTTPException(401, "Session expired. Please log in again.")
     skey = f"sapi|{ctx.slot['id']}|{ctx.cand['roll_number']}"
     if not student_api_limiter.hit(skey):
         raise HTTPException(
@@ -1190,7 +1232,44 @@ def faculty_auth(request: Request) -> Dict[str, Any]:
         )
         or "/snapshot" in request.url.path
     )
-    user = _resolve_faculty(_token_from(request, allow_query=allow_query))
+    hdr_tok = _token_from(request, allow_query=allow_query)
+    if hdr_tok:
+        user = _resolve_faculty(hdr_tok)
+    elif allow_query:
+        ticket_raw = _ticket_from(request)
+        t_payload = verify_download_ticket(
+            ticket_raw,
+            expected_path=request.url.path,
+            expected_tenant_id=current_tenant_id(),
+            expected_role="faculty",
+        )
+        if not t_payload:
+            raise HTTPException(401, "Invalid or expired download ticket.")
+        email = str(t_payload.get("s") or "").strip().lower()
+        t_extra = t_payload.get("x") or {}
+        on_plat = bool(t_extra.get("plat"))
+        lookup_tid = None if on_plat else current_tenant_id()
+        rows = repo.select("faculty_users", {"tenant_id": lookup_tid, "email": email}, limit=1)
+        urow = rows[0] if rows else None
+        if not urow or not urow.get("is_active"):
+            raise HTTPException(401, "Download ticket account is inactive.")
+        if int(urow.get("token_version") or 1) != int(t_extra.get("tv") or 1):
+            raise HTTPException(401, "Download ticket revoked.")
+        user = {
+            "id": urow.get("id") or "",
+            "tenant_id": urow.get("tenant_id"),
+            "support_view_tenant_id": t_extra.get("sv_tid") or None,
+            "email": email,
+            "full_name": urow.get("full_name", ""),
+            "role": urow.get("role", "FACULTY"),
+            "department": urow.get("department", ""),
+            "designation": urow.get("designation") or "Assistant Professor",
+            "assigned_years": urow.get("assigned_years") or [],
+            "can_publish_transcripts": bool(urow.get("can_publish_transcripts", False)),
+            "profile_pic_b64": urow.get("profile_pic_b64") or "",
+        }
+    else:
+        raise HTTPException(401, "Invalid or expired faculty session.")
     sv_tid = user.get("support_view_tenant_id")
     path = request.url.path or ""
     if is_platform_context() and path.startswith("/api/faculty/"):
@@ -1356,6 +1435,7 @@ class StudentLogin(_StrictReqModel):
     password: str
     fingerprint: Optional[str] = ""
     vm_hint: Optional[str] = ""
+    turnstile_token: Optional[str] = ""
 
 
 class StudentStartReq(_StrictReqModel):
@@ -1366,6 +1446,7 @@ class UnlockVerifyReq(_StrictReqModel):
     uuid: str
     email: str
     password: str
+    turnstile_token: Optional[str] = ""
 
 
 class FileItem(_StrictReqModel):
@@ -1440,6 +1521,7 @@ class DepartmentsReq(_StrictReqModel):
 class FacultyLogin(_StrictReqModel):
     email: str
     password: str
+    turnstile_token: Optional[str] = ""
 
 
 class PasswordChange(_StrictReqModel):
@@ -1447,7 +1529,7 @@ class PasswordChange(_StrictReqModel):
     new_password: str
 
 
-class SlotIn(BaseModel):
+class SlotIn(_StrictReqModel):
     exam_lab_id: Optional[str] = None
     exam_title: Optional[str] = None
     subject_id: Optional[str] = None
@@ -1486,6 +1568,8 @@ class SlotIn(BaseModel):
     shuffle_options: Optional[bool] = True
     negative_marking: Optional[bool] = False
     negative_factor: Optional[float] = 0.25
+    semester_code: Optional[str] = None
+    is_test: Optional[bool] = None
 
 
 class CloneReq(_StrictReqModel):
@@ -1493,14 +1577,14 @@ class CloneReq(_StrictReqModel):
     entry_password: Optional[str] = None
 
 
-class CandidateIn(BaseModel):
+class CandidateIn(_StrictReqModel):
     roll_number: str
     full_name: Optional[str] = ""
     password: Optional[str] = ""
     assigned_set: Optional[str] = ""
 
 
-class EnrollReq(BaseModel):
+class EnrollReq(_StrictReqModel):
     year: Optional[str] = ""
     department: Optional[str] = None
     roll_numbers: Optional[List[str]] = None
@@ -1518,7 +1602,7 @@ class MinutesReq(_StrictReqModel):
     minutes: int
 
 
-class MessageReq(BaseModel):
+class MessageReq(_StrictReqModel):
     message: str
     announce_audio: bool = False
 
@@ -1527,7 +1611,7 @@ class ShuffleReq(_StrictReqModel):
     mode: str = "random"
 
 
-class PaperIn(BaseModel):
+class PaperIn(_StrictReqModel):
     title: Optional[str] = None
     description: Optional[str] = None
     files: Optional[List[Dict[str, Any]]] = None
@@ -1540,7 +1624,7 @@ class PaperIn(BaseModel):
     question_paper_pdf_name: Optional[str] = None
 
 
-class MarksReq(BaseModel):
+class MarksReq(_StrictReqModel):
     faculty_marks: Optional[float] = None
     faculty_remarks: Optional[str] = ""
 
@@ -1627,14 +1711,14 @@ class BrandingReq(_StrictReqModel):
     login_bg_color: Optional[str] = None
 
 
-class AgentRegister(BaseModel):
+class AgentRegister(_StrictReqModel):
     exam_lab_id: str
     entry_password: str
     roll_number: str
     vm_hint: Optional[str] = ""
 
 
-class AgentBeat(BaseModel):
+class AgentBeat(_StrictReqModel):
     slot_id: str
     roll_number: str
     agent_key: str
@@ -1645,6 +1729,11 @@ class AgentBeat(BaseModel):
 class PortalLoginReq(_StrictReqModel):
     identifier: str
     password: str
+    turnstile_token: Optional[str] = ""
+
+
+class DownloadTicketReq(_StrictReqModel):
+    path: str
 
 
 class PortalLaunchReq(_StrictReqModel):
@@ -1774,6 +1863,15 @@ async def student_login(req: StudentLogin, request: Request):
     if not chrome_ok:
         raise HTTPException(403, chrome_reason)
     ip = client_ip(request)
+    if is_turnstile_active() and (
+        not is_native_examproctor_runtime(ua, request.headers)
+        or _app_config.TURNSTILE_APPLY_TO_NATIVE
+    ):
+        ts_ok, ts_reason = await verify_turnstile_token(
+            req.turnstile_token or "", ip, request.headers.get("host", "")
+        )
+        if not ts_ok:
+            raise HTTPException(403, f"Security verification failed ({ts_reason}). Please try again.")
     roll = req.roll_number.strip().upper()
     req_tid = current_tenant_id()
     lockout_key = f"{req_tid}|{req.exam_lab_id.strip().upper()}|{roll}" if req.exam_lab_id else f"{req_tid}|{roll}"
@@ -1881,7 +1979,7 @@ async def student_login(req: StudentLogin, request: Request):
 
 
 @app.post("/api/student/portal-login")
-def student_portal_login(req: PortalLoginReq, request: Request):
+async def student_portal_login(req: PortalLoginReq, request: Request):
     ua = request.headers.get("user-agent", "")
     if is_mobile_user_agent(ua, request.headers):
         raise HTTPException(
@@ -1889,11 +1987,17 @@ def student_portal_login(req: PortalLoginReq, request: Request):
             "Mobile devices, smartphones, and tablets are strictly prohibited.",
         )
     ip = client_ip(request)
+    if is_turnstile_active():
+        ts_ok, ts_reason = await verify_turnstile_token(
+            req.turnstile_token or "", ip, request.headers.get("host", "")
+        )
+        if not ts_ok:
+            raise HTTPException(403, f"Security verification failed ({ts_reason}). Please try again.")
     ident = (req.identifier or "").strip()
     req_tid = current_tenant_id()
     if not ip_limiter.hit(f"stu_portal|{ip}") or not login_limiter.hit(f"portal|{req_tid}|{ip}|{ident.upper()}"):
         raise HTTPException(429, "Too many portal login attempts. Please wait a moment.")
-    student = service.student_portal_login(ident, req.password, ip=ip)
+    student = await run_in_threadpool(service.student_portal_login, ident, req.password, ip)
     login_limiter.reset(f"portal|{req_tid}|{ip}|{ident.upper()}")
     token = sign_token(
         "student_portal",
@@ -2645,8 +2749,8 @@ def student_viva(req: AssistantReq, ctx: StudentCtx = Depends(student_auth)):
             "Too many incorrect authorization password attempts. Please wait 5 minutes.",
         )
     is_pause = action in ("PAUSE", "PAUSE_VIVA")
-    configured_start = (fresh_slot.get("viva_password") or "").strip()
-    configured_end = (fresh_slot.get("viva_end_password") or "").strip()
+    configured_start = decrypt_slot_pin(fresh_slot.get("viva_password") or "").strip()
+    configured_end = decrypt_slot_pin(fresh_slot.get("viva_end_password") or "").strip()
     configured = configured_start if is_pause else (configured_end or configured_start)
     is_override, actor_desc = (False, "")
     if not configured or not hmac.compare_digest(pw, configured):
@@ -2705,7 +2809,7 @@ def student_submit(
         raise HTTPException(409, "Exam not started.")
     ctx.cand = fresh_cand
     pw = (req.password or "").strip()
-    configured = (ctx.slot.get("finish_password") or "").strip()
+    configured = decrypt_slot_pin(ctx.slot.get("finish_password") or "").strip()
     is_time_over = service.is_time_over(ctx.slot, ctx.cand)
     is_override = False
     password_verified = False
@@ -2839,9 +2943,9 @@ def student_in_person_unlock(
             429,
             "Too many incorrect unlock password attempts. Please wait 5 minutes.",
         )
-    configured_finish = (fresh_slot.get("finish_password") or "").strip()
-    configured_viva_end = (fresh_slot.get("viva_end_password") or "").strip()
-    configured_viva_start = (fresh_slot.get("viva_password") or "").strip()
+    configured_finish = decrypt_slot_pin(fresh_slot.get("finish_password") or "").strip()
+    configured_viva_end = decrypt_slot_pin(fresh_slot.get("viva_end_password") or "").strip()
+    configured_viva_start = decrypt_slot_pin(fresh_slot.get("viva_password") or "").strip()
     if configured_viva_end.startswith("NO_VIVA_"):
         configured_viva_end = ""
     if configured_viva_start.startswith("NO_VIVA_"):
@@ -2964,7 +3068,7 @@ def student_mcq_submit(
         if fresh_cand["status"] != "ACTIVE":
             raise HTTPException(409, "Exam not started.")
 
-        configured = (fresh_slot.get("finish_password") or "").strip()
+        configured = decrypt_slot_pin(fresh_slot.get("finish_password") or "").strip()
         pw = (req.password or "").strip()
         is_time_over = service.is_time_over(fresh_slot, fresh_cand)
         is_override = False
@@ -3482,8 +3586,14 @@ def kiosk_restore_sh():
 
 @app.post("/api/unlock/verify")
 @app.post("/api/student/unlock-verify")
-def api_unlock_verify(req: UnlockVerifyReq, request: Request):
+async def api_unlock_verify(req: UnlockVerifyReq, request: Request):
     ip = client_ip(request)
+    if is_turnstile_active():
+        ts_ok, ts_reason = await verify_turnstile_token(
+            req.turnstile_token or "", ip, request.headers.get("host", "")
+        )
+        if not ts_ok:
+            raise HTTPException(403, f"Security verification failed ({ts_reason}). Please try again.")
     clean_uuid = (req.uuid or "").strip().upper()
     clean_email = (req.email or "").strip().lower()
     unlock_key = f"unlock|{clean_uuid}" if clean_uuid else f"unlock_em|{clean_email}"
@@ -3501,7 +3611,7 @@ def api_unlock_verify(req: UnlockVerifyReq, request: Request):
             429, "Too many verification attempts from your IP. Please wait 2 minutes."
         )
     try:
-        res = service.verify_student_credentials(req.uuid, req.email, req.password, ip=ip)
+        res = await run_in_threadpool(service.verify_student_credentials, req.uuid, req.email, req.password, ip)
     except ServiceError as e:
         if e.status == 401:
             if clean_uuid:
@@ -4127,7 +4237,7 @@ def agent_register(req: AgentRegister, request: Request):
     if not ip_limiter.peek(ip_bad_key) or not login_limiter.hit(limiter_key):
         raise HTTPException(429, "Too many attempts.")
     slot = service.get_slot(req.exam_lab_id.strip().upper())
-    configured = (slot.get("entry_password") or "").strip() if slot else ""
+    configured = decrypt_slot_pin(slot.get("entry_password") or "").strip() if slot else ""
     given = req.entry_password.strip()
     if not slot or not configured or not given or not hmac.compare_digest(given, configured):
         ip_limiter.hit(ip_bad_key)
@@ -4550,7 +4660,7 @@ def agent_heartbeat(req: AgentBeat, request: Request):
     }
 
 
-class AgentOsShutdownReq(BaseModel):
+class AgentOsShutdownReq(_StrictReqModel):
     slot_id: str
     roll_number: str
     agent_key: str
@@ -5570,9 +5680,57 @@ async def ws_faculty_run(websocket: WebSocket):
 _DUMMY_HASH = hash_password("UaiDummyConstantTime#2026!", validate_strength=False)
 
 
+@app.post("/api/student/download-ticket")
+def student_issue_download_ticket(req: DownloadTicketReq, ctx: StudentCtx = Depends(student_auth)):
+    clean_path = urllib.parse.urlparse(req.path or "").path
+    if not any(clean_path.startswith(p) for p in ("/api/student/kiosk", "/api/student/download", "/api/student/artifacts")):
+        raise HTTPException(400, "Unsupported download ticket path.")
+    ticket = create_download_ticket(
+        path=clean_path,
+        tenant_id=current_tenant_id(),
+        role="student",
+        sub=ctx.cand["roll_number"],
+        slot_id=ctx.slot["id"],
+        roll=ctx.cand["roll_number"],
+        sid=ctx.sid,
+        ttl_seconds=60,
+    )
+    return {"ticket": ticket, "expires_in": 60, "path": clean_path}
+
+
+@app.post("/api/faculty/download-ticket")
+def faculty_issue_download_ticket(req: DownloadTicketReq, user=Depends(faculty_auth)):
+    clean_path = urllib.parse.urlparse(req.path or "").path
+    allowed = clean_path.startswith("/api/faculty/") and (
+        any(clean_path.endswith(ext) for ext in (".zip", ".csv", ".xlsx", "/evidence", "/download", "/template", "/snapshot"))
+        or "/snapshot" in clean_path
+    )
+    if not allowed:
+        raise HTTPException(400, "Unsupported download ticket path.")
+    on_plat = user.get("tenant_id") is None and user.get("role") == "SUPER_ADMIN"
+    lookup_tid = None if on_plat else current_tenant_id()
+    rows = repo.select("faculty_users", {"tenant_id": lookup_tid, "email": user["email"]}, limit=1)
+    tv = int(rows[0].get("token_version") or 1) if rows else 1
+    ticket = create_download_ticket(
+        path=clean_path,
+        tenant_id=current_tenant_id(),
+        role="faculty",
+        sub=user["email"],
+        ttl_seconds=60,
+        extra={"plat": on_plat, "tv": tv, "sv_tid": user.get("support_view_tenant_id") or ""},
+    )
+    return {"ticket": ticket, "expires_in": 60, "path": clean_path}
+
+
 @app.post("/api/faculty/login")
 async def faculty_login(req: FacultyLogin, request: Request):
     ip = client_ip(request)
+    if is_turnstile_active():
+        ts_ok, ts_reason = await verify_turnstile_token(
+            req.turnstile_token or "", ip, request.headers.get("host", "")
+        )
+        if not ts_ok:
+            raise HTTPException(403, f"Security verification failed ({ts_reason}). Please try again.")
     email = req.email.strip().lower()
     on_platform = is_platform_context()
     req_tid = None if on_platform else current_tenant_id()
@@ -6175,13 +6333,13 @@ def reveal_passwords(slot_id: str, user=Depends(faculty_editor)):
         slot["exam_lab_id"],
     )
     allow_viva = slot.get("exam_type") != "MCQ" and slot.get("allow_viva_pause", True)
-    v_pw = (slot.get("viva_password") or "") if allow_viva else ""
-    v_end_pw = (slot.get("viva_end_password") or "") if allow_viva else ""
+    v_pw = decrypt_slot_pin(slot.get("viva_password") or "") if allow_viva else ""
+    v_end_pw = decrypt_slot_pin(slot.get("viva_end_password") or "") if allow_viva else ""
     return {
-        "entry_password": slot.get("entry_password") or "",
+        "entry_password": decrypt_slot_pin(slot.get("entry_password") or ""),
         "viva_password": v_pw,
         "viva_end_password": v_end_pw,
-        "finish_password": slot.get("finish_password") or "",
+        "finish_password": decrypt_slot_pin(slot.get("finish_password") or ""),
     }
 
 

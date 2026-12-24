@@ -19,6 +19,7 @@ import {
   KeyRound
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
+import TurnstileWidget from '../Common/TurnstileWidget';
 import { useBranding } from '../../hooks/useBranding';
 import { unlockApi, studentApi } from '../../services/api';
 
@@ -28,6 +29,8 @@ export default function UnlockPortal() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [verifiedData, setVerifiedData] = useState(null);
@@ -60,10 +63,11 @@ export default function UnlockPortal() {
 
     setLoading(true);
     try {
-      const res = await unlockApi.verify(uuid.trim(), email.trim(), password);
+      const res = await unlockApi.verify(uuid.trim(), email.trim(), password, turnstileToken);
       setVerifiedData(res);
     } catch (err) {
       setError(err.message || 'Verification failed. Please check your credentials.');
+      setTurnstileReset((n) => n + 1);
     } finally {
       setLoading(false);
     }
@@ -537,6 +541,13 @@ export default function UnlockPortal() {
                     </button>
                   </div>
                 </div>
+
+                <TurnstileWidget
+                  enabled={Boolean(branding?.turnstile_enabled)}
+                  siteKey={branding?.turnstile_site_key || ''}
+                  resetKey={turnstileReset}
+                  onToken={setTurnstileToken}
+                />
 
                 <button type="submit" disabled={loading} className="rec-btn-primary" style={{ marginTop: 6 }}>
                   {loading ? (

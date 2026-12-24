@@ -153,3 +153,56 @@ test('Prompt 5 DPDP UI controls, API helpers, and CandidateDrawer identity refre
   assert.match(monitor, /aria-label="Sort candidates"/);
   assert.match(anom, /aria-label="Filter anomalies by minimum severity"/);
 });
+
+test('Prompt 6 themePalettes full helper coverage & WCAG contrast >= 4.5:1 across all 10 palettes', async () => {
+  const tp = await import('../src/components/PlatformAdmin/themePalettes.js');
+  const lum = (h) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+    const ch = (v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+  };
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  assert.equal(tp.COLLEGE_PALETTES.length, 10);
+  for (const pal of tp.COLLEGE_PALETTES) {
+    assert.ok(ratio(pal.primary, '#FFFFFF') >= 4.5, `${pal.id} primary contrast < 4.5`);
+    assert.ok(ratio(pal.primary_dark, '#FFFFFF') >= 4.5, `${pal.id} primary_dark contrast < 4.5`);
+  }
+  const picked = tp.pickUniquePalette([{ id: 't1', theme_colors: { primary: tp.COLLEGE_PALETTES[0].primary } }]);
+  assert.notEqual(picked.primary.toUpperCase(), tp.COLLEGE_PALETTES[0].primary.toUpperCase());
+  const allUsed = tp.COLLEGE_PALETTES.map((p, i) => ({ id: `t${i}`, theme_colors: { primary: p.primary } }));
+  assert.ok(tp.pickUniquePalette(allUsed).primary);
+  assert.equal(tp.findDuplicatePalette({ primary: '#2563EB', accent: '#38BDF8' }, [{ id: 'x', theme_colors: { primary: '#2563EB', accent: '#38BDF8' } }], 'x'), null);
+  assert.ok(tp.findDuplicatePalette({ primary: '#2563EB', accent: '#38BDF8' }, [{ id: 'x', theme_colors: { primary: '#2563EB', accent: '#38BDF8' } }], 'y'));
+  assert.equal(tp.isValidGstinChecksum('').empty, true);
+  assert.equal(tp.isValidGstinChecksum('BAD').valid, false);
+  assert.equal(tp.isValidGstinChecksum('27AAPFU0939F1ZV').valid, true);
+  assert.equal(tp.isValidGstinChecksum('27AAPFU0939F1Z0').valid, false);
+  assert.equal(tp.suggestSlugFromName('Universal AI University!'), 'universal-ai-university');
+  assert.equal(tp.suggestShortName('Universal AI University'), 'UAU');
+  assert.equal(tp.suggestShortName('Stanford'), 'STANFORD');
+  assert.equal(tp.slugIsValid('admin'), false);
+  assert.equal(tp.slugIsValid('uai'), true);
+  assert.equal(tp.slugIsValid('-bad-'), false);
+  const pw = tp.generateStrongPassword(16);
+  assert.equal(pw.length, 16);
+  assert.match(pw, /[A-Z]/);
+  assert.match(pw, /[a-z]/);
+  assert.match(pw, /[2-9]/);
+  assert.equal(tp.getBaseDomain(), '');
+  assert.equal(tp.buildTenantUrl('uai', '/faculty'), '');
+  await assert.rejects(() => tp.readFileAsDataUrl(null), /No file selected/);
+  await assert.rejects(() => tp.readFileAsDataUrl({ type: 'image/svg+xml', size: 10 }), /SVG is blocked/);
+  await assert.rejects(() => tp.readFileAsDataUrl({ type: 'image/png', size: 5_000_000 }), /must be under/);
+});
+
+test('Prompt 6 Turnstile default-OFF invariants and removal of raw ?token= builders', () => {
+  const api = readSrc('services/api.js');
+  assert.ok(!/export function downloadUrl/.test(api));
+  assert.ok(!/artifactUrl:/.test(api));
+  assert.match(api, /downloadTicket/);
+  const bc = readSrc('context/brandingConstants.js');
+  assert.match(bc, /turnstile_enabled:\s*false/);
+  const ts = readSrc('components/Common/TurnstileWidget.jsx');
+  assert.match(ts, /if \(!enabled \|\| !siteKey\) return null;/);
+  assert.match(ts, /aria-live="polite"/);
+});

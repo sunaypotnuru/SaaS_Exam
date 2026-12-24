@@ -26,6 +26,7 @@ services:
       POSTGRES_HOST: exam-postgres
       EXAM_DATA_DIR: /app/data
       SQLITE_PATH: /app/data/local_exam_store_v7.sqlite3
+      REDIS_URL: ${REDIS_URL:-redis://exam-redis:6379/0}
     ports:
       - "${HOST_PORT:-8473}:8000"
     cap_add:
@@ -60,6 +61,8 @@ services:
       exam-mysql:
         condition: service_healthy
       exam-postgres:
+        condition: service_healthy
+      exam-redis:
         condition: service_healthy
     logging:
       driver: json-file
@@ -138,6 +141,25 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+
+  exam-redis:
+    image: valkey/valkey:9.2-alpine
+    container_name: exam-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
 
 volumes:
   exam_data:

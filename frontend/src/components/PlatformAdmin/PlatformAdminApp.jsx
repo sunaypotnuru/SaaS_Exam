@@ -34,6 +34,8 @@ import {
 import { facultyApi, platformApi, tokens } from '../../services/api';
 import { Empty, Modal } from '../Faculty/common';
 import CustomSelect from '../Common/CustomSelect';
+import TurnstileWidget from '../Common/TurnstileWidget';
+import { useBranding } from '../../hooks/useBranding';
 import AddCollegeWizard from './AddCollegeWizard';
 import TenantOnboardingEditor from './TenantOnboardingEditor';
 import {
@@ -80,18 +82,21 @@ function fmtTime(iso) {
 }
 
 function PlatformLogin({ onLogin, notice = '' }) {
+  const { branding } = useBranding() || {};
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
     setBusy(true);
     try {
-      const res = await facultyApi.login(email, password);
+      const res = await facultyApi.login(email, password, turnstileToken);
       if (res?.faculty?.role !== 'SUPER_ADMIN' || res?.faculty?.tenant_id) {
         throw new Error('Platform console requires a Super Admin account.');
       }
@@ -99,6 +104,7 @@ function PlatformLogin({ onLogin, notice = '' }) {
       onLogin(res.faculty);
     } catch (ex) {
       setErr(ex.message || 'Sign in failed.');
+      setTurnstileReset((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -156,6 +162,12 @@ function PlatformLogin({ onLogin, notice = '' }) {
             </button>
           </div>
         </label>
+        <TurnstileWidget
+          enabled={Boolean(branding?.turnstile_enabled)}
+          siteKey={branding?.turnstile_site_key || ''}
+          resetKey={turnstileReset}
+          onToken={setTurnstileToken}
+        />
         <button type="submit" disabled={busy} className="f-btn f-btn-primary f-btn-block">
           {busy ? 'Signing in…' : <>Sign in to ExamProctor <ArrowRight size={16} /></>}
         </button>
