@@ -9691,12 +9691,12 @@ async def ws_faculty(websocket: WebSocket):
         return
 
     def _ws_slot_ok(slot_obj: Optional[Dict[str, Any]]) -> bool:
-        if slot_obj and eff_tid and slot_obj.get("tenant_id") and slot_obj.get("tenant_id") != eff_tid:
+        if not slot_obj:
+            return False
+        if eff_tid and slot_obj.get("tenant_id") and slot_obj.get("tenant_id") != eff_tid:
             return False
         if user_role in ("SUPER_ADMIN", "ADMIN", "EXAM_DEPT"):
             return True
-        if not slot_obj:
-            return False
         invigs = [
             str(x).strip().lower()
             for x in (slot_obj.get("assigned_invigilators") or [])
@@ -10231,7 +10231,10 @@ if _vendor_dir.exists():
 def spa(full_path: str = ""):
     # Guard against intercepting undefined API or WebSocket endpoints with the React SPA fallback.
     # Checks both exact ("api", "ws") and path-prefixed ("api/", "ws/") prefixes.
-    if full_path in ("api", "ws") or full_path.startswith(("api/", "ws/")):
+    if (
+        full_path in ("api", "ws", "docs", "redoc", "openapi.json")
+        or full_path.startswith(("api/", "ws/", "docs/", "redoc/"))
+    ):
         raise HTTPException(404, "Not found")
     candidate = (REACT_DIST_DIR / full_path).resolve()
     try:
