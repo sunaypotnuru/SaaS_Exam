@@ -389,7 +389,7 @@ body.theme-contrast .f-login-card .f-btn-primary:hover:not(:disabled) {
 .f-secrets { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .f-secret { display: inline-flex; align-items: center; gap: 6px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 3px 4px 3px 10px; font-size: .76rem; } .f-secret span { color: #64748b; font-weight: 700; } .f-secret code { font-family: var(--font-mono); }
 .f-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--l-border); margin-bottom: 16px; }
-.f-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; border: none; background: transparent; color: #475569; font-weight: 700; font-size: .84rem; border-bottom: 2px solid transparent; white-space: nowrap; }
+.f-tabs button { display: inline-flex; align-items: center; gap: 4px; padding: 9px 7px; border: none; background: transparent; color: #475569; font-weight: 700; font-size: .76rem; border-bottom: 2px solid transparent; white-space: nowrap; }
 .f-tabs button:hover { color: #0f172a; } .f-tabs button.on { color: var(--ep-primary-dark, #1d4ed8); border-bottom-color: var(--ep-primary, #2563eb); }
 .f-tabs button em { font-style: normal; background: #fee2e2; color: #b91c1c; border-radius: 999px; padding: 0 7px; font-size: .68rem; }
 .f-tabs.small button { padding: 8px 10px; font-size: .78rem; }

@@ -27,6 +27,7 @@ function Secret({ label, value, onReveal, revealing, field }) {
   const [show, setShow] = useState(false);
   const [copied, setCopied] = useState(false);
   const toggle = async () => {
+    if (revealing && !value) return;
     if (!show && !value && onReveal) {
       const ok = await onReveal();
       if (!ok) return;
@@ -48,7 +49,7 @@ function Secret({ label, value, onReveal, revealing, field }) {
   };
   return (
     <div className="f-secret"><span>{label}</span><code>{show && value ? value : (revealing ? '...' : '••••••••')}</code>
-      <button className="f-icon-btn" onClick={toggle} title={show ? "Hide" : "Reveal"}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+      <button className="f-icon-btn" onClick={toggle} disabled={revealing && !value} title={show ? "Hide" : "Reveal"}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>
       {show && value && (
         <button className="f-icon-btn" onClick={copyVal} title={copied ? 'Copied!' : `Copy ${label} password`}>
           <Copy size={12} color={copied ? '#10b981' : undefined} />
@@ -77,6 +78,7 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
   const [deleting, setDeleting] = useState(false);
   const [passwords, setPasswords] = useState(null);
   const [revealing, setRevealing] = useState(false);
+  const revealPromiseRef = useRef(null);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [broadcastAudio, setBroadcastAudio] = useState(false);
@@ -152,18 +154,24 @@ function SlotDetailPageInner({ slotId, tab, focusRoll, go, user }) {
 
   const doReveal = async () => {
     if (passwords) return passwords;
+    if (revealPromiseRef.current) return revealPromiseRef.current;
     setRevealing(true);
-    try {
-      const res = await facultyApi.revealPasswords(slotId);
-      setPasswords(res);
-      toast('Passwords revealed & logged in audit trail.', 'success', 4000);
-      return res;
-    } catch (e) {
-      toast(e.message, 'error');
-      return null;
-    } finally {
-      setRevealing(false);
-    }
+    const p = (async () => {
+      try {
+        const res = await facultyApi.revealPasswords(slotId);
+        setPasswords(res);
+        toast('Passwords revealed & logged in audit trail.', 'success', 4000);
+        return res;
+      } catch (e) {
+        toast(e.message, 'error');
+        return null;
+      } finally {
+        revealPromiseRef.current = null;
+        setRevealing(false);
+      }
+    })();
+    revealPromiseRef.current = p;
+    return p;
   };
 
   if (error) return <div className="f-page"><button className="f-link" onClick={() => go('slots')}><ArrowLeft size={14} /> Back to slots</button><div className="f-alert" style={{ marginTop: 12 }}>{error}</div></div>;

@@ -1319,7 +1319,7 @@ export default function StudentPortalDashboard() {
 
               <form className="stu-pcard" onSubmit={handleChangePassword}>
                 <h3 style={{ marginTop: 0 }}>Change Account Password</h3>
-                <p className="stu-portal-muted" style={{ fontSize: '.84rem', marginTop: 0 }}>
+                <p className="stu-portal-muted" style={{ fontSize: '.84rem', marginTop: 0, marginBottom: 14 }}>
                   Changes take effect immediately across both your Student Portal login and upcoming enrolled exams, and are visible in the Faculty Directory.
                 </p>
                 {pwFeedback.text && (
@@ -1437,7 +1437,7 @@ export default function StudentPortalDashboard() {
                   <h3 style={{ margin: 0 }}>Start {launchModal.exam_title}</h3>
                   <button type="button" className="stu-icon-btn" aria-label="Close launch modal" disabled={launchBusy} onClick={() => !launchBusy && setLaunchModal(null)}><X size={18} /></button>
                 </div>
-                <p className="stu-portal-muted" style={{ fontSize: '.84rem', marginTop: 0 }}>
+                <p className="stu-portal-muted" style={{ fontSize: '.84rem', marginTop: 0, marginBottom: 14 }}>
                   Enter the Exam Entry Password announced by your invigilator to enter fullscreen ExamProctor lockdown mode.
                 </p>
                 {launchPerms && !launchPerms.requiredReady && (
