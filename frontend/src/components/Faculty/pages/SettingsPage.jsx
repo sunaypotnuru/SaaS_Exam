@@ -96,7 +96,7 @@ function Profile({ user, setUser, onLogout }) {
   const [picBusy, setPicBusy] = useState(false);
   const avatarInputRef = useRef(null);
   const { branding: profBranding } = useBranding() || {};
-  const avatarsDisabled = !isSuperAdmin && profBranding?.avatars_enabled === false;
+  const avatarsDisabled = Boolean(user?.tenant_id) && profBranding?.avatars_enabled === false;
 
   const initials = ((user?.full_name || user?.email || 'F')
     .replace(/^(prof|dr|assoc\.?\s*prof|asst\.?\s*prof|mr|ms|mrs)\.?\s+/i, '')
