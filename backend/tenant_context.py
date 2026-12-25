@@ -431,7 +431,6 @@ def validate_safe_image_url(
         if "@" in authority:
             raise ValueError(f"{field_name} must not contain embedded URL credentials.")
         return val
-    # Allow relative safe static path (e.g. /uai-logo.jpg) without traversal
     if val.startswith("/") and not val.startswith("//") and ".." not in val and not any(ch in val for ch in ('"', "'", "<", ">")):
         return val
     raise ValueError(f"{field_name} must be a PNG/JPEG/WebP data URL or https:// URL.")

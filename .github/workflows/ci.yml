@@ -531,7 +531,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $BuildVer = if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -match "^v?([0-9]+\.[0-9]+\.[0-9]+)") { $Matches[1] } else { "1.0.${{ github.run_number }}" }
+          $BuildVer = if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -match "^v?([0-9]+\.[0-9]+\.[0-9]+)") { $Matches[1] } else { $p = [Math]::Max(1, ([int]"${{ github.run_number }}" - 39)); "1.0.$p" }
           python -m venv .venv_build
           .\.venv_build\Scripts\python.exe -m pip install --upgrade pip
           .\.venv_build\Scripts\pip.exe install PySide6 PySide6-Addons psutil pywin32 certifi requests nuitka ordered-set zstandard
@@ -704,7 +704,7 @@ jobs:
           fi
           BUILD_VER="${GITHUB_REF_NAME#v}"
           if [ "${{ github.ref_type }}" != "tag" ] || ! printf '%s' "$BUILD_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            BUILD_VER="1.0.${{ github.run_number }}"
+            _EP_PATCH=$(( ${{ github.run_number }} - 39 )); [ "$_EP_PATCH" -lt 1 ] && _EP_PATCH=1; BUILD_VER="1.0.${_EP_PATCH}"
           fi
           TARGET="${{ matrix.build_target }}"
           python3 -m pip install --retries 5 --timeout 30 --upgrade pip
@@ -903,7 +903,7 @@ jobs:
           if [[ "$REF_NAME" == v* ]]; then
             APP_VER="${REF_NAME#v}"
           else
-            APP_VER="1.0.${{ github.run_number }}"
+            _EP_PATCH=$(( ${{ github.run_number }} - 39 )); [ "$_EP_PATCH" -lt 1 ] && _EP_PATCH=1; APP_VER="1.0.${_EP_PATCH}"
           fi
           APP_VER="$APP_VER" COMMIT_SHA="${{ github.sha }}" RUN_ID="${{ github.run_id }}" RUN_NUM="${{ github.run_number }}" python3 - <<'PY'
           import datetime, hashlib, json, os, pathlib

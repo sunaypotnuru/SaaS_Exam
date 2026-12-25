@@ -663,7 +663,11 @@ def test_direct_lab_login_removed_and_single_window_frontend_wiring():
         assert 'WixInternalUIBootstrapperApplication' in bnd_fac
         assert 'CREATE_DESKTOP_SHORTCUT' in ui_wxs
         assert 'Privacy Policy' in lic_rtf
-        assert (ROOT / "installer" / "assets" / "logo.jpeg").is_file()
+        assert (ROOT / "installer" / "assets" / "examproctor-logo-source.png").is_file()
+        assert (ROOT / "installer" / "assets" / "ExamProctor.png").is_file()
+        assert (ROOT / "installer" / "assets" / "ExamProctor.ico").is_file()
+        assert not (ROOT / "installer" / "assets" / "logo.jpeg").exists()
+        assert not (ROOT / "frontend" / "public" / "uai-logo.jpg").exists()
 
 
 def test_windows_pipe_dacl_grants_authenticated_users_and_blocks_remote():

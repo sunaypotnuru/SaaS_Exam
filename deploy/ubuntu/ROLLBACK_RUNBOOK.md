@@ -6,13 +6,11 @@ Use this runbook to roll back an application release, desktop installer bundle, 
 
 ## 1. Desktop Installer Rollback
 
-Rollback copies are kept gitignored on Desktop A:
-- `backups/release-assets-1.0.13/` (previous baseline)
-- `backups/release-assets-1.0.15/` (pre-Prompt-4 baseline)
+Fresh **`1.0.1`** baseline assets live in `release-assets/` (all prior `1.0.13`/`1.0.15`/`1.0.20` archives purged after `1.0.1` verification). Before future `1.0.2+` refreshes, back up `release-assets/` to `backups/release-assets-<prev-ver>/`:
 
 To roll back installers:
 ```powershell
-Copy-Item C:\exam-portal\backups\release-assets-1.0.15\* C:\exam-portal\release-assets\ -Force
+Copy-Item C:\exam-portal\backups\release-assets-<prev-ver>\* C:\exam-portal\release-assets\ -Force
 Get-Content C:\exam-portal\release-assets\SHA256SUMS.txt
 docker compose restart exam-server
 ```
