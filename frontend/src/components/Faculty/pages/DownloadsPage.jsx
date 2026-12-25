@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download, Monitor, Laptop, ShieldCheck, ShieldAlert, CheckCircle2, Wrench, Apple,
 } from 'lucide-react';
 import { useToast } from '../facultyUtils';
 import {
-  detectPlatform, detectMacArch, detectNativeRuntime, facultyApi, studentApi,
+  detectPlatform, detectMacArch, detectNativeRuntime, facultyApi, studentApi, fetchAppVersion,
 } from '../../../services/api';
 
 function DownloadCard({ title, badge, items, busyKey, onDownload }) {
@@ -59,9 +59,19 @@ function DownloadCard({ title, badge, items, busyKey, onDownload }) {
 export default function DownloadsPage({ user }) {
   const toast = useToast();
   const [busyKey, setBusyKey] = useState('');
+  const [facVersion, setFacVersion] = useState('');
+  const [stuVersion, setStuVersion] = useState('');
   const plat = detectPlatform();
   const macArch = plat === 'macos' ? detectMacArch() : '';
   const { isFacultyNative } = detectNativeRuntime();
+
+  useEffect(() => {
+    let cancelled = false;
+    const osKey = plat === 'macos' ? 'macos' : 'windows';
+    fetchAppVersion(osKey, 'faculty', macArch).then((v) => { if (!cancelled && v) setFacVersion(v); });
+    fetchAppVersion(osKey, 'student', macArch).then((v) => { if (!cancelled && v) setStuVersion(v); });
+    return () => { cancelled = true; };
+  }, [plat, macArch]);
   const detectedOsLabel = plat === 'macos'
     ? `macOS (${macArch === 'x86_64' ? 'Intel x86_64' : 'Apple Silicon arm64'})`
     : plat === 'linux'
@@ -242,7 +252,7 @@ export default function DownloadsPage({ user }) {
                 `ExamProctor Faculty (${detectedOsLabel})`
               )}
             >
-              <Download size={15} /> {busyKey === 'quick-fac' ? 'Downloading…' : `Quick Download Faculty (${plat === 'macos' ? 'macOS' : 'Windows'})`}
+              <Download size={15} /> {busyKey === 'quick-fac' ? 'Downloading…' : `Quick Download Faculty (${plat === 'macos' ? 'macOS' : 'Windows'}${facVersion ? ` · v${facVersion}` : ''})`}
             </button>
           )}
         </div>
@@ -251,14 +261,14 @@ export default function DownloadsPage({ user }) {
       <div className="f-grid2" style={{ gap: 16, alignItems: 'start', marginBottom: 16 }}>
         <DownloadCard
           title="ExamProctor Faculty Desktop"
-          badge="Windows & macOS"
+          badge={facVersion ? `v${facVersion} · Windows & macOS` : 'Windows & macOS'}
           items={facultyItems}
           busyKey={busyKey}
           onDownload={trigger}
         />
         <DownloadCard
           title="ExamProctor Student Kiosk"
-          badge="Required for Students"
+          badge={stuVersion ? `v${stuVersion} · Required for Students` : 'Required for Students'}
           items={studentItems}
           busyKey={busyKey}
           onDownload={trigger}

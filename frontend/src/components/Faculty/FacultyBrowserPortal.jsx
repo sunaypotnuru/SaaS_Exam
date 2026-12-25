@@ -5,7 +5,7 @@ import {
   Monitor, Moon, Radio, RefreshCw, Search, ShieldCheck, Sun, User, Users, Wifi, WifiOff, X,
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
-import { detectPlatform, facultyApi, syncDesktopChrome } from '../../services/api';
+import { detectPlatform, facultyApi, fetchAppVersion, syncDesktopChrome } from '../../services/api';
 import useFacultySocket from '../../hooks/useFacultySocket';
 import { backdropDismissHandlers } from '../../utils/backdropDismiss';
 import { compressImageToDataUrl } from '../../utils/imageUpload';
@@ -82,6 +82,16 @@ export default function FacultyBrowserPortal({ user, setUser, onLogout }) {
 
   const [page, setPage] = useState('download');
   const [slotTab, setSlotTab] = useState('live');
+  const [appVersion, setAppVersion] = useState('');
+
+  useEffect(() => {
+    if (page !== 'download') return undefined;
+    let cancelled = false;
+    fetchAppVersion(os === 'macos' ? 'macos' : 'windows', 'faculty').then((v) => {
+      if (!cancelled && v) setAppVersion(v);
+    });
+    return () => { cancelled = true; };
+  }, [page, os]);
   const [portalDark, setPortalDark] = useState(() => {
     try { return localStorage.getItem('uai_portal_theme') === 'dark'; } catch { return false; }
   });
@@ -572,7 +582,7 @@ export default function FacultyBrowserPortal({ user, setUser, onLogout }) {
                       }}
                       className="stu-pbtn primary"
                     >
-                      <Download size={16} /> Download ExamProctor Faculty ({os === 'macos' ? 'macOS' : 'Windows x64'})
+                      <Download size={16} /> Download ExamProctor Faculty ({os === 'macos' ? 'macOS' : 'Windows x64'}{appVersion ? ` · v${appVersion}` : ''})
                     </a>
                   )}
                 </div>

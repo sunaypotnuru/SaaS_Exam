@@ -8,7 +8,7 @@ import ExamLogo from '../Common/ExamLogo';
 import TurnstileWidget from '../Common/TurnstileWidget';
 import { useBranding } from '../../hooks/useBranding';
 import { useLoginBgStyle } from '../../hooks/useLoginBgStyle';
-import { detectNativeRuntime, detectPlatform, studentApi, syncDesktopChrome, tokens } from '../../services/api';
+import { detectNativeRuntime, detectPlatform, fetchAppVersion, studentApi, syncDesktopChrome, tokens } from '../../services/api';
 import { backdropDismissHandlers } from '../../utils/backdropDismiss';
 import { checkDesktopPermissions, PERMISSION_LABELS, requestDesktopPermissions, warmMediaStreams } from '../../utils/permissionPreflight';
 import { compressImageToDataUrl } from '../../utils/imageUpload';
@@ -120,7 +120,17 @@ export default function StudentPortalDashboard() {
   const [picBusy, setPicBusy] = useState(false);
   const [picFeedback, setPicFeedback] = useState({ type: '', text: '' });
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
+  const [appVersion, setAppVersion] = useState('');
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (portalPage !== 'download') return undefined;
+    let cancelled = false;
+    fetchAppVersion(os === 'macos' ? 'macos' : 'windows', 'student').then((v) => {
+      if (!cancelled && v) setAppVersion(v);
+    });
+    return () => { cancelled = true; };
+  }, [portalPage, os]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -944,7 +954,7 @@ export default function StudentPortalDashboard() {
                     onClick={(e) => handleInstallerDownload(e, os)}
                     className="stu-pbtn primary"
                   >
-                    <Download size={16} /> Download ExamProctor ({os === 'macos' ? 'macOS' : os === 'linux' ? 'Linux' : 'Windows x64'})
+                    <Download size={16} /> Download ExamProctor ({os === 'macos' ? 'macOS' : os === 'linux' ? 'Linux' : 'Windows x64'}{appVersion ? ` · v${appVersion}` : ''})
                   </a>
                 </div>
               </div>

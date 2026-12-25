@@ -860,9 +860,9 @@ export default function StudentMCQView({
         <div className="mcq-header-left" style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
           <ExamLogo size={32} showText={false} />
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: '.95rem', color: mcqColors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <h1 style={{ margin: 0, fontWeight: 700, fontSize: '.95rem', color: mcqColors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {state.slot?.exam_title || 'Objective MCQ Examination'}
-            </div>
+            </h1>
             <div style={{ fontSize: '.75rem', color: mcqColors.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {branding?.institution_name ? `${branding.institution_name} · ` : ''}Set {state.assigned_set?.replace('SET_', '')} · {state.slot?.exam_lab_id}
             </div>
@@ -1380,7 +1380,7 @@ export default function StudentMCQView({
           </div>
 
           {/* Quick Filter Pills */}
-          <div style={{ display: 'flex', gap: 4, marginBottom: 12, overflowX: 'auto', paddingBottom: 2 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 12 }}>
             {[
               ['all', `All (${totalCount})`],
               ['answered', `Answered (${answeredCount})`],
@@ -1391,9 +1391,14 @@ export default function StudentMCQView({
                 key={k}
                 onClick={() => setPaletteFilter(k)}
                 style={{
-                  padding: '3px 8px',
-                  borderRadius: 4,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: 26,
+                  padding: '4px 8px',
+                  borderRadius: 5,
                   fontSize: '.72rem',
+                  lineHeight: 1.1,
                   fontWeight: 600,
                   cursor: 'pointer',
                   border: paletteFilter === k ? `1px solid ${mcqColors.accent}` : `1px solid ${mcqColors.border}`,

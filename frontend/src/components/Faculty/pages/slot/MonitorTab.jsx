@@ -126,6 +126,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
   // Periodic photo refresh for webcam grid every 30 seconds
   useEffect(() => {
+    if (!slot?.enable_camera_proctoring) return undefined;
     if (['COMPLETED', 'ARCHIVED', 'DELETED'].includes(slot?.status)) return undefined;
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -134,7 +135,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
       setSnapErrors({});
     }, 30000);
     return () => clearInterval(t);
-  }, [slot?.status]);
+  }, [slot?.status, slot?.enable_camera_proctoring]);
 
   useLiveEvent((m) => {
     if (m.event === 'directory_changed') {
@@ -482,7 +483,7 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
           <button className="f-btn sm" onClick={() => { reload(); toast('Monitor refreshed', 'info'); }} title="Refresh live student cards">
             <RefreshCw size={13} /> Refresh
           </button>
-          {viewMode === 'webcam' && (
+          {viewMode === 'webcam' && Boolean(slot?.enable_camera_proctoring) && (
             <button className="f-btn sm" onClick={() => { setBaseSnapTime(Date.now()); setSnapTimes({}); setSnapErrors({}); }} title="Refresh all webcam frames">
               <Camera size={13} /> Refresh Cams
             </button>
@@ -545,7 +546,12 @@ export default function MonitorTab({ slot, focusRoll, go, editor, user }) {
 
                 {viewMode === 'webcam' && (
                   <div className="f-cand-thumb">
-                    {c.status === 'REGISTERED' && !c.login_count ? (
+                    {!slot?.enable_camera_proctoring ? (
+                      <div className="thumb-fallback" style={{ display: 'flex' }}>
+                        <Camera size={26} style={{ opacity: 0.45 }} />
+                        <span>Camera proctoring OFF</span>
+                      </div>
+                    ) : c.status === 'REGISTERED' && !c.login_count ? (
                       <div className="thumb-fallback" style={{ display: 'flex' }}>
                         <Camera size={26} style={{ opacity: 0.5 }} />
                         <span>Not logged in yet</span>

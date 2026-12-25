@@ -164,7 +164,7 @@ test('Prompt 5 DPDP UI controls, API helpers, and CandidateDrawer identity refre
   assert.match(stuPage, /dpdpRollConfirm\.trim\(\)\.toUpperCase\(\)/);
   assert.match(portal, /Download My Data/);
   assert.match(portal, /portalDownloadMyData/);
-  assert.match(drawer, /if \(tab !== 'identity'\) return undefined;/);
+  assert.match(drawer, /if \(tab !== 'identity' \|\| !slot\?\.enable_camera_proctoring\) return undefined;/);
   assert.match(monitor, /aria-label="Filter candidates by question set"/);
   assert.match(monitor, /aria-label="Sort candidates"/);
   assert.match(anom, /aria-label="Filter anomalies by minimum severity"/);

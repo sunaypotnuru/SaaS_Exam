@@ -504,6 +504,23 @@ function _triggerBlobDownload(blob, disposition, fallbackName = 'download') {
   return filename;
 }
 
+export async function fetchAppVersion(osName = 'windows', role = 'student', arch = '') {
+  try {
+    const cleanOs = osName === 'macos' ? 'macos' : 'windows';
+    const effArch = _resolveInstallerArch(cleanOs, arch);
+    const params = [`os_name=${enc(cleanOs)}`, `role=${enc(role === 'faculty' ? 'faculty' : 'student')}`];
+    if (effArch) params.push(`arch=${enc(effArch)}`);
+    const res = await fetch(`${API}/kiosk/app-manifest?${params.join('&')}`, { cache: 'no-store' });
+    if (!res.ok) return '';
+    const data = await res.json();
+    if (!data || data.available === false) return '';
+    const ver = String(data.version || '').trim();
+    return ver && ver !== '0.0.0' ? ver : '';
+  } catch {
+    return '';
+  }
+}
+
 export const studentApi = {
   login: (body) => request(null, 'POST', '/student/login', body),
   bootstrapLogin: (body) => request(null, 'POST', '/student/bootstrap-login', body),

@@ -403,13 +403,13 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
   }, [slot.id, roll]);
 
   useEffect(() => {
-    if (tab !== 'identity') return undefined;
+    if (tab !== 'identity' || !slot?.enable_camera_proctoring) return undefined;
     const t = setInterval(() => {
       setSnapErrors((prev) => ({ ...prev, [`latest-${roll}-${snapTime}`]: false }));
       setSnapTime(Date.now());
     }, 60000);
     return () => clearInterval(t);
-  }, [tab, roll, snapTime]);
+  }, [tab, roll, snapTime, slot?.enable_camera_proctoring]);
 
   const c = info?.candidate;
   const files = (info?.files || []).filter((f) => !f.is_directory);
@@ -1346,7 +1346,7 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                 Real-time photo monitoring. Permanent baseline registration photo is kept on the left; right photo refreshes automatically every 60 seconds.
               </p>
             </div>
-            <button className="f-btn sm" onClick={() => setSnapTime(Date.now())} title="Fetch latest live webcam frame">
+            <button className="f-btn sm" disabled={!slot?.enable_camera_proctoring} onClick={() => setSnapTime(Date.now())} title={slot?.enable_camera_proctoring ? 'Fetch latest live webcam frame' : 'Camera proctoring is OFF for this slot'}>
               <RefreshCw size={13} /> Refresh live photo
             </button>
           </div>
@@ -1359,11 +1359,16 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                 <span className="f-tag" style={{ background: '#1e3a8a', color: '#bfdbfe' }}>Permanent Reference</span>
               </div>
               <div
-                onClick={() => !snapErrors[`first-${roll}`] && setZoomSnap({ kind: 'first', label: 'Baseline Snapshot (Exam Start)', path: facultyApi.candSnapshotUrl(slot.id, roll, 'first', roll) })}
-                title="Click to inspect full-size photo"
-                style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'zoom-in' }}
+                onClick={() => slot?.enable_camera_proctoring && !snapErrors[`first-${roll}`] && setZoomSnap({ kind: 'first', label: 'Baseline Snapshot (Exam Start)', path: facultyApi.candSnapshotUrl(slot.id, roll, 'first', roll) })}
+                title={slot?.enable_camera_proctoring ? 'Click to inspect full-size photo' : 'Camera proctoring OFF'}
+                style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: slot?.enable_camera_proctoring ? 'zoom-in' : 'default' }}
               >
-                {snapErrors[`first-${roll}`] ? (
+                {!slot?.enable_camera_proctoring ? (
+                  <div className="snap-fallback-first f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
+                    <Camera size={34} style={{ opacity: 0.5 }} />
+                    <span style={{ fontSize: '.85rem' }}>Camera proctoring is turned off for this slot.</span>
+                  </div>
+                ) : snapErrors[`first-${roll}`] ? (
                   <div className="snap-fallback-first f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
                     <Camera size={34} style={{ opacity: 0.6 }} />
                     <span style={{ fontSize: '.85rem' }}>Baseline snapshot not recorded yet.<br />Appears once candidate opens exam IDE.</span>
@@ -1393,11 +1398,16 @@ function CandidateDrawerInner({ slot, roll, onClose, onChanged, editor, user, in
                 <span className="f-tag" style={{ background: '#064e3b', color: '#a7f3d0' }}>Updated Every 60s</span>
               </div>
               <div
-                onClick={() => !snapErrors[`latest-${roll}-${snapTime}`] && setZoomSnap({ kind: 'latest', label: 'Live Snapshot (Real-Time)', path: facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime) })}
-                title="Click to inspect full-size photo"
-                style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'zoom-in' }}
+                onClick={() => slot?.enable_camera_proctoring && !snapErrors[`latest-${roll}-${snapTime}`] && setZoomSnap({ kind: 'latest', label: 'Live Snapshot (Real-Time)', path: facultyApi.candSnapshotUrl(slot.id, roll, 'latest', snapTime) })}
+                title={slot?.enable_camera_proctoring ? 'Click to inspect full-size photo' : 'Camera proctoring OFF'}
+                style={{ width: '100%', height: 260, background: '#0f172a', borderRadius: 6, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: slot?.enable_camera_proctoring ? 'zoom-in' : 'default' }}
               >
-                {snapErrors[`latest-${roll}-${snapTime}`] ? (
+                {!slot?.enable_camera_proctoring ? (
+                  <div className="snap-fallback-latest f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
+                    <Camera size={34} style={{ opacity: 0.5 }} />
+                    <span style={{ fontSize: '.85rem' }}>Camera proctoring is turned off for this slot.</span>
+                  </div>
+                ) : snapErrors[`latest-${roll}-${snapTime}`] ? (
                   <div className="snap-fallback-latest f-muted" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16, textAlign: 'center' }}>
                     <Camera size={34} style={{ opacity: 0.6 }} />
                     <span style={{ fontSize: '.85rem' }}>Waiting for student webcam stream...<br />Frame uploads automatically.</span>
