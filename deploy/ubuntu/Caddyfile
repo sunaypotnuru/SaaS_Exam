@@ -6,7 +6,7 @@
 	email {$ACME_EMAIL:ops@example.com}
 }
 
-*.{$BASE_DOMAIN:10.0.11.155.sslip.io} {
+{$BASE_DOMAIN:10.0.11.155.sslip.io}, *.{$BASE_DOMAIN:10.0.11.155.sslip.io} {
 	# Uncomment and configure DNS-01 provider module for automatic wildcard TLS:
 	# tls {
 	#     dns cloudflare {env.CLOUDFLARE_API_TOKEN}

@@ -21,6 +21,11 @@ services:
       - caddy_data:/data
       - caddy_config:/config
       - caddy_logs:/var/log/caddy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       exam-server:
         condition: service_healthy
@@ -32,50 +37,132 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: examproctor-cloud:v2-multitenant
+    image: examproctor-cloud:v1
     container_name: ep-server
     restart: unless-stopped
-    # Expose ONLY internally to Caddy (no direct 8473 exposure on public NIC)
     expose:
       - "8000"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 90s
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
     environment:
-      SERVER_HOST: "0.0.0.0"
-      SERVER_PORT: "8000"
-      WEB_CONCURRENCY: "1"
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-3}
+      MAX_CONCURRENT_PASSWORD_HASHES: ${MAX_CONCURRENT_PASSWORD_HASHES:-2}
+      REDIS_URL: ${REDIS_URL:-redis://exam-redis:6379/0}
       FORCE_HTTPS: "true"
       TRUST_PROXY_HEADERS: "true"
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       MULTI_TENANT_STRICT: "true"
+      ENABLE_API_DOCS: "false"
+      SEED_DEFAULT_ADMIN: "false"
       BASE_DOMAIN: ${BASE_DOMAIN}
       ADMIN_SUBDOMAIN: ${ADMIN_SUBDOMAIN:-admin}
       ALLOWED_BASE_DOMAINS: ${ALLOWED_BASE_DOMAINS}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      PUBLIC_SITE_ALLOW_INDEXING: ${PUBLIC_SITE_ALLOW_INDEXING:-false}
       DB_BACKEND: ${DB_BACKEND:-supabase}
       SUPABASE_URL: ${SUPABASE_URL}
-      SUPABASE_KEY: ${SUPABASE_KEY}
-      SESSION_SECRET: ${SESSION_SECRET}
-      EVIDENCE_HMAC_KEY: ${EVIDENCE_HMAC_KEY}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY}
+      APP_SECRET_KEY: ${APP_SECRET_KEY}
+      EXAM_HMAC_SECRET: ${EXAM_HMAC_SECRET}
       PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL}
       PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD}
       PLATFORM_ADMIN_NAME: ${PLATFORM_ADMIN_NAME:-Platform Founder}
       BILLING_UNIT_PAISE: ${BILLING_UNIT_PAISE:-10000}
       GST_RATE_BPS: ${GST_RATE_BPS:-1800}
       DEFAULT_SEMESTER_CODE: ${DEFAULT_SEMESTER_CODE:-2026-ODD}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-12}
+      STU_IP_RATE_LIMIT: ${STU_IP_RATE_LIMIT:-1500}
+      FACULTY_IDLE_TIMEOUT_MINUTES: ${FACULTY_IDLE_TIMEOUT_MINUTES:-120}
+      SLOW_QUERY_THRESHOLD_MS: ${SLOW_QUERY_THRESHOLD_MS:-250}
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_APPLY_TO_NATIVE: ${TURNSTILE_APPLY_TO_NATIVE:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SALES_INQUIRY_TO_EMAIL: ${SALES_INQUIRY_TO_EMAIL:-}
+      SELLER_LEGAL_NAME: ${SELLER_LEGAL_NAME:-}
+      SELLER_GSTIN: ${SELLER_GSTIN:-}
+      SELLER_ADDRESS: ${SELLER_ADDRESS:-}
+      SELLER_STATE_CODE: ${SELLER_STATE_CODE:-}
+      SELLER_SAC_CODE: ${SELLER_SAC_CODE:-998315}
+      SELLER_AUTHORIZED_SIGNATORY: ${SELLER_AUTHORIZED_SIGNATORY:-}
+      SELLER_BANK_ACCOUNT_NAME: ${SELLER_BANK_ACCOUNT_NAME:-}
+      SELLER_BANK_NAME: ${SELLER_BANK_NAME:-}
+      SELLER_BANK_ACCOUNT_NO: ${SELLER_BANK_ACCOUNT_NO:-}
+      SELLER_BANK_IFSC: ${SELLER_BANK_IFSC:-}
+      SELLER_BANK_BRANCH: ${SELLER_BANK_BRANCH:-}
+      SELLER_BANK_UPI: ${SELLER_BANK_UPI:-}
       MYSQL_HOST: exam-mysql
-      POSTGRES_HOST: exam-postgres
+      MYSQL_PORT: "3306"
+      MYSQL_ROOT_USER: root
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      POSTGRES_HOST: exam-postgres
+      POSTGRES_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-examadmin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-examlab}
     volumes:
       - exam_data:/app/data
       - ../../release-assets:/app/release-assets:ro
+    tmpfs:
+      - /tmp:size=1g,noexec,nosuid,nodev
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 20s
+      start_period: 25s
     depends_on:
-      - exam-mysql
-      - exam-postgres
+      exam-redis:
+        condition: service_healthy
+      exam-mysql:
+        condition: service_started
+      exam-postgres:
+        condition: service_started
+    networks:
+      - ep_internal
+
+  exam-redis:
+    image: valkey/valkey:9.2-alpine
+    container_name: ep-redis
+    restart: unless-stopped
+    mem_limit: 192m
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - ep_internal
 
@@ -83,23 +170,43 @@ services:
     image: mariadb:11.4
     container_name: ep-mysql
     restart: unless-stopped
+    command:
+      - "--max-connections=800"
+      - "--max-statement-time=60"
+      - "--log-bin-trust-function-creators=1"
+      - "--lower-case-table-names=1"
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_general_ci"
+      - "--skip-name-resolve"
+      - "--innodb-buffer-pool-size=1G"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     volumes:
       - mysql_data:/var/lib/mysql
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - ep_internal
 
   exam-postgres:
-    image: postgres:16-alpine
+    image: postgres:16.14-alpine
     container_name: ep-postgres
     restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=600", "-c", "statement_timeout=60000", "-c", "shared_buffers=512MB"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-examadmin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: exam_sandbox
+      POSTGRES_DB: ${POSTGRES_DB:-examlab}
     volumes:
       - pg_data:/var/lib/postgresql/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - ep_internal
 
