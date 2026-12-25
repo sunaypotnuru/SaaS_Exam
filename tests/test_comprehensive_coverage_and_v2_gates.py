@@ -689,8 +689,8 @@ if (chr.rt.isStudentNative || chr.rt.isFacultyNative || chr.br.allowed) process.
     assert "isUnsupportedMobile" in fac_view_src
     assert "Download Apps" in fac_sidebar_src and "navGo('downloads')" in fac_sidebar_src
     assert "ExamProctor Faculty Desktop" in downloads_src and "ExamProctor Student Kiosk" in downloads_src
-    fac_portal_src = (ROOT / "frontend" / "src" / "components" / "Faculty" / "FacultyBrowserPortal.jsx").read_text(encoding="utf-8")
-    assert "My Exam Slots" in fac_portal_src and "Profile & Password" in fac_portal_src and "facultyApi.changePassword" in fac_portal_src
+    settings_src = (ROOT / "frontend" / "src" / "components" / "Faculty" / "pages" / "SettingsPage.jsx").read_text(encoding="utf-8")
+    assert "facultyApi.changePassword" in settings_src and "ExamProctor Faculty Desktop" in downloads_src
 
 
 def test_student_faculty_runtime_and_installer_isolation():

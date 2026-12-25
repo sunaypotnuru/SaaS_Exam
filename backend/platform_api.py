@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import re
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -70,7 +72,23 @@ from tenant_context import (
     validate_branding_patch,
 )
 
-APP_VER = os.environ.get("APP_VERSION", "1.0.20")
+def _resolve_app_version() -> str:
+    env_ver = os.environ.get("APP_VERSION", "").strip()
+    if env_ver:
+        return env_ver
+    try:
+        meta_path = Path(__file__).resolve().parent.parent / "release-assets" / "release-meta.json"
+        if meta_path.is_file():
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            ver = str(data.get("version") or "").strip()
+            if ver:
+                return ver
+    except Exception:
+        pass
+    return "0.0.0"
+
+
+APP_VER = _resolve_app_version()
 BOOT_TIME = time.time()
 _PLATFORM_ADMIN_LOCK = threading.Lock()
 _DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -410,7 +428,7 @@ def platform_health(user=Depends(_platform_guard)):
     return {
         "status": "ok" if (db_ok and not monitor_stale and data_writable) else "degraded",
         "version": APP_VER,
-        "migration_version": "009",
+        "migration_version": "011",
         "database": repo.name,
         "database_ok": db_ok,
         "data_dir_writable": data_writable,
@@ -483,7 +501,7 @@ def get_platform_config(user=Depends(_platform_guard)):
         "new_tenant_default_false_keys": sorted(NEW_TENANT_DEFAULT_FALSE_KEYS),
         "audit_roles": ["SUPER_ADMIN", "ADMIN", "EXAM_DEPT", "FACULTY", "INVIGILATOR", "STUDENT"],
         "app_version": APP_VER,
-        "migration_version": "009",
+        "migration_version": "011",
     }
 
 

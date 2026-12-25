@@ -4,7 +4,7 @@ import WebcamCapture from './WebcamCapture';
 import ExamLogo from '../Common/ExamLogo';
 import ErrorBoundary from '../Common/ErrorBoundary';
 import { lazyRetry } from '../../utils/lazyRetry';
-import { studentApi, draftStore, tokens, syncDesktopChrome, detectPlatform, detectBrowser, deviceFingerprint, detectVirtualMachine } from '../../services/api';
+import { studentApi, draftStore, tokens, syncDesktopChrome, detectPlatform, detectBrowser, deviceFingerprint, detectVirtualMachine, fetchAppVersion } from '../../services/api';
 import useStudentSocket from '../../hooks/useStudentSocket';
 import { voiceAnnouncer } from '../../services/voice';
 import '../../styles/student.css';
@@ -48,6 +48,15 @@ export default function StudentApp() {
   const [agentSanitized, setAgentSanitized] = useState(true);
   const [closeAttempted, setCloseAttempted] = useState(false);
   const [browserCheck, setBrowserCheck] = useState(() => detectBrowser());
+  const [appVersion, setAppVersion] = useState('');
+  useEffect(() => {
+    if (browserCheck?.allowed) return undefined;
+    let cancelled = false;
+    fetchAppVersion(detectPlatform() === 'macos' ? 'macos' : 'windows', 'student').then((v) => {
+      if (!cancelled && v) setAppVersion(v);
+    });
+    return () => { cancelled = true; };
+  }, [browserCheck?.allowed]);
   const stateRef = useRef(null);
   const lastAnomalyTierRef = useRef(0);
   const lastAnomalyAlertRef = useRef({ sig: '', at: 0 });
@@ -1165,7 +1174,7 @@ export default function StudentApp() {
                     studentApi.downloadInstaller('macos', 'arm64').catch((err) => pushProctorToast(err?.message || 'Installer download failed.', 'err'));
                   }}
                 >
-                  Download Mac Apple Silicon (M1–M4)
+                  Download Mac Apple Silicon (M1–M4){appVersion ? ` · v${appVersion}` : ''}
                 </a>
                 <a
                   className="stu-btn stu-btn-ghost"
@@ -1176,7 +1185,7 @@ export default function StudentApp() {
                     studentApi.downloadInstaller('macos', 'x86_64').catch((err) => pushProctorToast(err?.message || 'Installer download failed.', 'err'));
                   }}
                 >
-                  Download Mac Intel (x86_64)
+                  Download Mac Intel (x86_64){appVersion ? ` · v${appVersion}` : ''}
                 </a>
               </>
             ) : (
@@ -1189,7 +1198,7 @@ export default function StudentApp() {
                   studentApi.downloadInstaller(os).catch((err) => pushProctorToast(err?.message || 'Installer download failed.', 'err'));
                 }}
               >
-                Download ExamProctor ({os === 'linux' ? 'Linux' : 'Windows'})
+                Download ExamProctor ({os === 'linux' ? 'Linux' : 'Windows'}{appVersion ? ` · v${appVersion}` : ''})
               </a>
             )}
           </div>

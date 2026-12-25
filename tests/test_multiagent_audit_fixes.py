@@ -77,7 +77,7 @@ def test_macos_component_plists_allow_same_version_overwrite():
 
 def test_platform_health_reports_migration_003():
     txt = (ROOT / "backend" / "platform_api.py").read_text(encoding="utf-8")
-    assert '"migration_version": "009"' in txt
+    assert '"migration_version": "011"' in txt
 
 
 def test_student_portal_cross_tenant_bola_guard_present():

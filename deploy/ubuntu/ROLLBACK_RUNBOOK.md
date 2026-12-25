@@ -6,7 +6,7 @@ Use this runbook to roll back an application release, desktop installer bundle, 
 
 ## 1. Desktop Installer Rollback
 
-Fresh **`1.0.1`** baseline assets live in `release-assets/` (all prior `1.0.13`/`1.0.15`/`1.0.20` archives purged after `1.0.1` verification). Before future `1.0.2+` refreshes, back up `release-assets/` to `backups/release-assets-<prev-ver>/`:
+**`1.0.2`** baseline assets live in `release-assets/` (all prior `1.0.13`/`1.0.15`/`1.0.20` archives purged). Before future refreshes, back up `release-assets/` to `backups/release-assets-<prev-ver>/`:
 
 To roll back installers:
 ```powershell
@@ -14,7 +14,7 @@ Copy-Item C:\exam-portal\backups\release-assets-<prev-ver>\* C:\exam-portal\rele
 Get-Content C:\exam-portal\release-assets\SHA256SUMS.txt
 docker compose restart exam-server
 ```
-Clients already running a newer version will **not** be forced to downgrade because `/api/kiosk/app-manifest` enforces no-downgrade semver comparison. **One-time note:** If a test workstation previously installed `1.0.20`, uninstall it before installing the clean `1.0.1` baseline (installers intentionally refuse downgrades).
+Clients already running a newer version will **not** be forced to downgrade because `/api/kiosk/app-manifest` enforces no-downgrade semver comparison. **One-time note:** If a test workstation previously installed `1.0.20`, uninstall it before installing `1.0.2` (installers intentionally refuse downgrades).
 
 ## 2. Docker Server Image Rollback
 

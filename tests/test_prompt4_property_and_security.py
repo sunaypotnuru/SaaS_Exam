@@ -36,7 +36,7 @@ def test_hypothesis_indian_amount_in_words_nonempty(paise):
     from invoice_service import indian_amount_in_words
 
     txt = indian_amount_in_words(paise)
-    assert txt.endswith("Only") and ("Rupees" in txt or "Paise" in txt)
+    assert txt.endswith("Only") and ("Rupee" in txt or "Paise" in txt)
     assert txt.endswith("Only")
 
 

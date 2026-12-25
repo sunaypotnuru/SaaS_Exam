@@ -412,12 +412,6 @@ def test_default_maximized_startup_and_password_eye_toggles():
         assert "pwVis[key]" in pw_change_block
         assert "<EyeOff" in pw_change_block and "<Eye " in pw_change_block
 
-        fac_portal = (fe / "components" / "Faculty" / "FacultyBrowserPortal.jsx").read_text(encoding="utf-8")
-        assert "setPwVis" in fac_portal
-        fac_pw_block = fac_portal.split("onSubmit={handlePasswordChange}")[1].split("Update Faculty Password")[0]
-        assert "pwVis[key]" in fac_pw_block
-        assert "<EyeOff" in fac_pw_block and "<Eye " in fac_pw_block
-
         settings_src = (fe / "components" / "Faculty" / "pages" / "SettingsPage.jsx").read_text(encoding="utf-8")
         sec_block = settings_src.split("function Security")[1].split("function Preferences")[0]
         assert "pwVis[key]" in sec_block
@@ -474,8 +468,8 @@ def test_native_os_windowing_bounds_macos_space_guard_and_responsive_ui():
         assert "renderSideBySide: wideDiff" in sim_src
         stu_portal = (fe / "components" / "Student" / "StudentPortalDashboard.jsx").read_text(encoding="utf-8")
         assert "stu-conn-pill" in stu_portal
-        fac_portal = (fe / "components" / "Faculty" / "FacultyBrowserPortal.jsx").read_text(encoding="utf-8")
-        assert "stu-conn-pill" in fac_portal
+        fac_view = (fe / "components" / "Faculty" / "FacultyView.jsx").read_text(encoding="utf-8")
+        assert "f-conn-pill" in fac_view
 
 
 def test_macos_space_guard_defers_kiosk_until_fullscreen_exits(tmp_path):

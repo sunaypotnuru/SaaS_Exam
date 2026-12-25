@@ -95,6 +95,8 @@ function Profile({ user, setUser, onLogout }) {
   const [busy, setBusy] = useState(false);
   const [picBusy, setPicBusy] = useState(false);
   const avatarInputRef = useRef(null);
+  const { branding: profBranding } = useBranding() || {};
+  const avatarsDisabled = !isSuperAdmin && profBranding?.avatars_enabled === false;
 
   const initials = ((user?.full_name || user?.email || 'F')
     .replace(/^(prof|dr|assoc\.?\s*prof|asst\.?\s*prof|mr|ms|mrs)\.?\s+/i, '')
@@ -217,11 +219,20 @@ function Profile({ user, setUser, onLogout }) {
         <div style={{ flex: '1 1 200px', minWidth: 0 }}>
           <div style={{ fontWeight: 750, fontSize: '1rem', color: '#0f172a' }}>{user?.full_name || 'Faculty'}</div>
           <div style={{ fontSize: '.82rem', color: '#64748b', overflowWrap: 'anywhere' }}>{user?.email}</div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={handlePhotoSelected} />
-            <button type="button" className="f-btn sm" disabled={picBusy} onClick={() => avatarInputRef.current?.click()}>
+            <button
+              type="button"
+              className="f-btn sm"
+              disabled={picBusy || avatarsDisabled}
+              title={avatarsDisabled ? 'Profile photos are disabled for this college' : undefined}
+              onClick={() => avatarInputRef.current?.click()}
+            >
               <Camera size={13} /> {picBusy ? 'Saving…' : user?.profile_pic_b64 ? 'Change Photo' : 'Upload Photo'}
             </button>
+            {avatarsDisabled && (
+              <span className="f-sub" style={{ fontSize: '.78rem' }}>Profile photos are disabled for this college.</span>
+            )}
             {user?.profile_pic_b64 && (
               <button type="button" className="f-btn sm" disabled={picBusy} onClick={handlePhotoRemoved}>
                 Remove

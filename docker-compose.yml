@@ -30,7 +30,7 @@ services:
       UVICORN_WORKERS: ${UVICORN_WORKERS:-3}
       MAX_CONCURRENT_PASSWORD_HASHES: ${MAX_CONCURRENT_PASSWORD_HASHES:-2}
     ports:
-      - "${HOST_PORT:-8473}:8000"
+      - "127.0.0.1:${HOST_PORT:-8473}:8000"
     cap_drop:
       - ALL
     cap_add:

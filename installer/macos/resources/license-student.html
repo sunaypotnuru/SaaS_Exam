@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ExamProctor End-User License Agreement &amp; Privacy Notice</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Helvetica, Arial, sans-serif; color: #1d1d1f; background: #ffffff; font-size: 12px; line-height: 1.48; margin: 14px; }
+h1 { font-size: 15px; font-weight: 600; margin: 0 0 4px 0; color: #111827; }
+h2 { font-size: 12.5px; font-weight: 600; margin: 12px 0 4px 0; color: #1f2937; }
+p { margin: 4px 0; }
+ul { margin: 4px 0 6px 18px; padding: 0; }
+li { margin: 3px 0; }
+.meta { font-size: 11px; color: #4b5563; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<h1>ExamProctor End-User License Agreement, Privacy Policy &amp; Permissions</h1>
+<p class="meta">ExamProctor &mdash; Secure Student Examination Desktop &amp; Recovery Daemon (Publisher details: configure before public launch)</p>
+
+<h2>1. Scope &amp; Institutional Purpose</h2>
+<p>ExamProctor provides a dedicated desktop portal and lockdown examination shell for institutional laboratory coding, SQL, web, and MCQ assessments. Use of ExamProctor is governed by your institution's academic integrity guidelines and the technical disclosures below.</p>
+
+<h2>2. Privacy Notice &mdash; Data Collected &amp; Protected</h2>
+<p>ExamProctor follows data minimization and collects only information required to conduct authentic institutional assessments:</p>
+<ul>
+<li><strong>Portal Identity &amp; Session Records:</strong> Roll Number / institutional account ID, session verification tokens, signed launch tickets, login timestamps, and primary hardware MAC address (<code>X-Device-MAC</code>) used strictly to verify seat identity across NAT/Wi-Fi networks.</li>
+<li><strong>Webcam Verification Snapshots (Live Active Exams Only):</strong> OFF by default. Active only on exam slots where your institution enables camera proctoring (baseline frame at exam start and periodic verification frames reviewed only by authorized invigilators). Systems without cameras are never penalized.</li>
+<li><strong>Audio Speech-Activity Flags (Live Active Exams Only):</strong> OFF by default. Active only on slots where faculty explicitly enables audio monitoring; analyzes vocal-band energy locally and pauses during system/invigilator announcements.</li>
+<li><strong>Workstation Focus &amp; Integrity Signals:</strong> Window focus transitions, prohibited external app closures, unauthorized multi-monitor or virtual display connections, USB storage insertions, and blocked clipboard/shortcut attempts.</li>
+<li><strong>Examination Work:</strong> Source code files, program execution outputs, and MCQ answer responses saved and submitted to your institution's exam server.</li>
+</ul>
+
+<h2>3. Data Controller &amp; Retention (DPDP Rules 2025)</h2>
+<p>Your enrolling institution acts as the Data Controller for academic records, exam submissions, and retention/deletion requests. ExamProctor provides institutional DPDP data export and anonymization tools for authorized administrators. Legal entity, address, and Grievance Officer contact details must be reviewed and populated prior to public commercial launch.</p>
+
+<h2>4. What ExamProctor NEVER Accesses</h2>
+<ul>
+<li>ExamProctor NEVER inspects or uploads personal documents, Desktop/Downloads folders, personal media files, external browser history, saved browser passwords, emails, or non-exam desktop activity.</li>
+<li>Zero background monitoring runs when ExamProctor is closed or while browsing the Student Portal before or after an exam.</li>
+</ul>
+
+<h2>5. Installation, LaunchDaemon &amp; macOS Permissions</h2>
+<p>Administrator authentication is requested to install <code>/Applications/ExamProctor.app</code>, register <code>com.examproctor.daemon</code> (saving a pre-exam recovery checkpoint for automatic restoration on exit, crash, or reboot), and register the <code>examproctor://</code> URL scheme and <code>.examproctor</code> launch ticket handler.</p>
+
+<h2>6. Temporary Live-Exam Safeguards &amp; 5-Minute Offline Failsafe</h2>
+<ul>
+<li>Strictly during an active exam session (reversed on submission, faculty evacuation, or restart), ExamProctor temporarily suspends prohibited external browsers, AI/remote-desktop/screen-recording tools, task-switching shortcuts, external clipboard pasting, extra monitors, and Bluetooth audio devices.</li>
+<li><strong>5-Minute (300s) Server-Offline Auto-Restore Failsafe:</strong> If the exam server becomes unreachable for 5 continuous minutes, ExamProctor automatically restores all OS settings and unlocks your Mac with zero anomaly penalty.</li>
+</ul>
+
+<h2>7. Restoration, Emergency Scripts &amp; Uninstallation</h2>
+<p>Safeguards restore automatically when an exam ends, via <code>examproctor://restore</code>, via the standalone emergency script (<code>ExamProctor_Restore_macOS.sh</code>), or on system restart. Removing the application and unloading <code>com.examproctor.daemon</code> cleanly restores defaults without modifying personal files.</p>
+</body>
+</html>

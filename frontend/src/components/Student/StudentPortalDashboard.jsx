@@ -1299,11 +1299,20 @@ export default function StudentPortalDashboard() {
                     <div className="stu-portal-muted" style={{ fontSize: '.84rem' }}>
                       {student?.roll_number} · {student?.department || 'Department'} · {student?.year || ''}
                     </div>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                       <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={handleAvatarSelected} />
-                      <button type="button" className="stu-pbtn sm primary" disabled={picBusy} onClick={() => fileInputRef.current?.click()}>
+                      <button
+                        type="button"
+                        className="stu-pbtn sm primary"
+                        disabled={picBusy || branding?.avatars_enabled === false}
+                        title={branding?.avatars_enabled === false ? 'Profile photos are disabled for this college' : undefined}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
                         <Camera size={14} /> {picBusy ? 'Saving…' : 'Upload Photo'}
                       </button>
+                      {branding?.avatars_enabled === false && (
+                        <span className="stu-portal-muted" style={{ fontSize: '.78rem' }}>Profile photos are disabled for this college.</span>
+                      )}
                       {student?.profile_pic_b64 && (
                         <button type="button" className="stu-pbtn sm ghost" disabled={picBusy} onClick={handleRemoveAvatar}>
                           Remove

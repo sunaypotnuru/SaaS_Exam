@@ -208,9 +208,7 @@ def test_prompt11_frontend_and_backend_invariants():
     assert "audit_log" in dsm
     assert dsm.count("disabled={busy || dlBusy}") >= 4
 
-    fb = (ROOT / "frontend" / "src" / "components" / "Faculty" / "FacultyBrowserPortal.jsx").read_text(encoding="utf-8")
     sp = (ROOT / "frontend" / "src" / "components" / "Faculty" / "pages" / "SettingsPage.jsx").read_text(encoding="utf-8")
-    assert "from './facultyDefaults'" in fb
     assert "from '../facultyDefaults'" in sp
     assert "DEFAULT_YEARS" in sp
 

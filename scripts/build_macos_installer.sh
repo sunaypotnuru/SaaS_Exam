@@ -415,10 +415,22 @@ if [ "$BUILD_TARGET" = "all" ] || [ "$BUILD_TARGET" = "student" ]; then
     --install-location "/" \
     "$COMPONENT_PKG"
 
+  DIST_STUDENT="$WORK_DIR/dist-student.xml"
+  sed -e "s/__VERSION__/${VERSION}/g" -e "s/__ARCH__/${ARCH}/g" \
+    "$REPO_ROOT/installer/macos/distribution-student.xml" > "$DIST_STUDENT"
   if [ -n "${INSTALLER_SIGN_IDENTITY:-}" ]; then
-    productbuild --package "$COMPONENT_PKG" --sign "$INSTALLER_SIGN_IDENTITY" "$FINAL_PKG"
+    productbuild \
+      --distribution "$DIST_STUDENT" \
+      --resources "$REPO_ROOT/installer/macos/resources" \
+      --package-path "$WORK_DIR" \
+      --sign "$INSTALLER_SIGN_IDENTITY" \
+      "$FINAL_PKG"
   else
-    productbuild --package "$COMPONENT_PKG" "$FINAL_PKG"
+    productbuild \
+      --distribution "$DIST_STUDENT" \
+      --resources "$REPO_ROOT/installer/macos/resources" \
+      --package-path "$WORK_DIR" \
+      "$FINAL_PKG"
   fi
 
   # Student DMG wraps ONLY the .pkg installer + instructions (prevent bypassing LaunchDaemon)
@@ -538,10 +550,22 @@ if [ "$BUILD_TARGET" = "all" ] || [ "$BUILD_TARGET" = "faculty" ]; then
     --install-location "/" \
     "$FAC_COMP_PKG"
 
+  DIST_FACULTY="$WORK_DIR/dist-faculty.xml"
+  sed -e "s/__VERSION__/${VERSION}/g" -e "s/__ARCH__/${ARCH}/g" \
+    "$REPO_ROOT/installer/macos/distribution-faculty.xml" > "$DIST_FACULTY"
   if [ -n "${INSTALLER_SIGN_IDENTITY:-}" ]; then
-    productbuild --package "$FAC_COMP_PKG" --sign "$INSTALLER_SIGN_IDENTITY" "$FAC_PKG"
+    productbuild \
+      --distribution "$DIST_FACULTY" \
+      --resources "$REPO_ROOT/installer/macos/resources" \
+      --package-path "$WORK_DIR" \
+      --sign "$INSTALLER_SIGN_IDENTITY" \
+      "$FAC_PKG"
   else
-    productbuild --package "$FAC_COMP_PKG" "$FAC_PKG"
+    productbuild \
+      --distribution "$DIST_FACULTY" \
+      --resources "$REPO_ROOT/installer/macos/resources" \
+      --package-path "$WORK_DIR" \
+      "$FAC_PKG"
   fi
 
   FAC_DMG_STAGE="$WORK_DIR/dmg_stage_faculty"

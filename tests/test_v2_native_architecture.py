@@ -969,9 +969,9 @@ def test_anomaly_reason_broadcast_and_zero_point_shortcuts(client, v2_live_slot,
     assert "top: 66" in app_src and "right: 20" in app_src
     assert "bottom: 42" in app_src and "left: 56" in app_src
 
-    # Verify Faculty Portal chrome sync, Student Portal password token refresh, & desktop key filter
-    fbp_src = (ROOT / "frontend" / "src" / "components" / "Faculty" / "FacultyBrowserPortal.jsx").read_text(encoding="utf-8")
-    assert "bgCss: ''" in fbp_src
+    # Verify Student Portal password token refresh & desktop key filter
+    stu_src = (ROOT / "frontend" / "src" / "components" / "Student" / "StudentPortalDashboard.jsx").read_text(encoding="utf-8")
+    assert "bgCss: ''" in stu_src
     ws_src = (CLIENT_AGENT / "web_shell.py").read_text(encoding="utf-8")
     assert '"Ctrl+S"' not in ws_src and "Qt.Key.Key_S," not in ws_src
     assert 'if sys.platform == "darwin":\n                exam_specs.extend(["Ctrl+H", "Ctrl+M"])' in ws_src

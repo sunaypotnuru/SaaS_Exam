@@ -1,7 +1,7 @@
 <WixLocalization Culture="en-us" Language="1033" xmlns="http://wixtoolset.org/schemas/v4/wxl">
   <String Id="Caption" Value="[WixBundleName] Setup" />
   <String Id="Title" Value="[WixBundleName]" />
-  <String Id="Subtitle" Value="Universal Ai University — Secure Student Examination Runtime" />
+  <String Id="Subtitle" Value="ExamProctor — Secure Student Examination Runtime" />
   <String Id="CheckingForUpdatesLabel" Value="Checking for updates" />
   <String Id="UpdateButton" Value="&amp;Update to v[WixStdBAUpdateAvailable]" />
   <String Id="InstallVersion" Value="Version [WixBundleVersion]" />

@@ -1346,7 +1346,7 @@ def _prompt_workspace_url(app_role: str = "student") -> str:
     title = "ExamProctor Faculty — Select College" if app_role == "faculty" else "ExamProctor — Select College"
     prompt = (
         "Enter your college's ExamProctor portal URL\n"
-        "(e.g. uai.10.0.11.155.sslip.io or https://college.domain.com):"
+        "(e.g. https://college.example.edu or http://college.10.0.11.155.sslip.io):"
     )
     while True:
         text, ok = QInputDialog.getText(None, title, prompt, QLineEdit.Normal, last_url)

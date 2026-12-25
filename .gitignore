@@ -52,8 +52,6 @@ markdown_files/
 MULTI_TENANT_AUDIT_REPORT.md
 *_REPORT.md
 *_HANDBOOK.md
-.env.old-main.bak
-reset_and_init_supabase_once.sql
 MULTITENANT_*.md
 POST_EXAM_INTEGRATION_REPORT.md
 FINAL_PRE_CUTOVER_AUDIT_REPORT.md

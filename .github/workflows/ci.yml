@@ -1015,7 +1015,7 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Apply supabase_schema.sql and migration 010 idempotently
+      - name: Apply supabase_schema.sql x2 and migration 010/011 idempotently
         env:
           PGPASSWORD: ci_ephemeral_pg_password
         run: |
@@ -1028,13 +1028,17 @@ jobs:
           END $$;
           SQL
           psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 -f supabase_schema.sql
+          psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 -f supabase_schema.sql
           psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 -f migrations/010_rename_draft_fix.sql
+          psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 -f migrations/011_schema_parity_and_fk_idx.sql
           psql -h 127.0.0.1 -U postgres -d examproctor_ci -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           DECLARE
             v_rls_off INT;
             v_pol INT;
             v_def TEXT;
+            v_sac TEXT;
+            v_idx INT;
           BEGIN
             SELECT COUNT(*) INTO v_rls_off FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
               WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity;
@@ -1044,6 +1048,16 @@ jobs:
             SELECT pg_get_functiondef('public.rename_candidate_draft(text,text,text,text,jsonb)'::regprocedure) INTO v_def;
             IF position('DELETE FROM public.code_drafts' in v_def) > position('INSERT INTO public.code_drafts' in v_def) THEN
               RAISE EXCEPTION 'rename_candidate_draft must DELETE before INSERT';
+            END IF;
+            SELECT column_default INTO v_sac FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'tenant_invoices' AND column_name = 'sac_code';
+            IF v_sac IS NULL OR position('998315' in v_sac) = 0 THEN
+              RAISE EXCEPTION 'Expected sac_code default 998315, got %', v_sac;
+            END IF;
+            SELECT COUNT(*) INTO v_idx FROM pg_indexes
+              WHERE schemaname = 'public' AND indexname = 'idx_code_snapshots_slot_roll';
+            IF v_idx <> 1 THEN
+              RAISE EXCEPTION 'Missing idx_code_snapshots_slot_roll';
             END IF;
           END $$;
           SQL

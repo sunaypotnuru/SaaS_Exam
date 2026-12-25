@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   User,
   Mail,
@@ -21,7 +21,7 @@ import {
 import ExamLogo from '../Common/ExamLogo';
 import TurnstileWidget from '../Common/TurnstileWidget';
 import { useBranding } from '../../hooks/useBranding';
-import { unlockApi, studentApi } from '../../services/api';
+import { unlockApi, studentApi, detectPlatform, fetchAppVersion } from '../../services/api';
 
 export default function UnlockPortal() {
   const { branding } = useBranding();
@@ -35,6 +35,15 @@ export default function UnlockPortal() {
   const [error, setError] = useState(null);
   const [verifiedData, setVerifiedData] = useState(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [appVersion, setAppVersion] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAppVersion(detectPlatform() === 'macos' ? 'macos' : 'windows', 'student').then((v) => {
+      if (!cancelled && v) setAppVersion(v);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const navigateTo = (path) => {
     if (window.history && window.history.pushState) {
@@ -783,10 +792,10 @@ export default function UnlockPortal() {
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: '.74rem', color: '#475569', background: '#f8fafc', padding: '8px 10px', borderRadius: 6, border: '1px solid #f1f5f9' }}>
                     <span>App missing? Re-install natively:</span>
                     <a href={studentApi.installerUrl('windows')} download onClick={(e) => { e.preventDefault(); setError(''); studentApi.downloadInstaller('windows').catch((err) => setError(err?.message || 'Download failed')); }} style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Download size={12} /> Windows
+                      <Download size={12} /> Windows{appVersion ? ` (v${appVersion})` : ''}
                     </a>
                     <a href={studentApi.installerUrl('macos')} download onClick={(e) => { e.preventDefault(); setError(''); studentApi.downloadInstaller('macos').catch((err) => setError(err?.message || 'Download failed')); }} style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Download size={12} /> macOS
+                      <Download size={12} /> macOS{appVersion ? ` (v${appVersion})` : ''}
                     </a>
                     <span style={{ color: '#94a3b8', fontSize: '.7rem', alignSelf: 'center' }}>(Linux desktop client not supported; server/Docker only)</span>
                   </div>

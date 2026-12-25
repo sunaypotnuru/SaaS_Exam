@@ -143,7 +143,7 @@ def test_platform_config_and_admin_branding_preserves_staged_assets(client):
     cj = cfg.json()
     assert "allowed_sac_codes" in cj and "998315" in cj["allowed_sac_codes"]
     assert cj["entitlement_count"] >= 20
-    assert cj["migration_version"] == "009"
+    assert cj["migration_version"] == "011"
 
     slug = f"wtest-{uuid.uuid4().hex[:6]}"
     ct = client.post(

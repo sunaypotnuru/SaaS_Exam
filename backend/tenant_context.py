@@ -535,6 +535,7 @@ def format_public_branding(tenant: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "login_bg_mode": (t.get("login_bg_mode") or "default") if allow_bg else "default",
         "login_bg_url": (t.get("login_bg_url") or "") if allow_bg else "",
         "login_bg_color": (t.get("login_bg_color") or "") if allow_bg else "",
+        "avatars_enabled": bool(feats.get("student_avatars", True)),
         "status": effective_tenant_status(t),
         "raw_status": t.get("status") or "ACTIVE",
         "contract_expired": is_contract_expired(t),

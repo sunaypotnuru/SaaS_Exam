@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import ExamLogo from '../Common/ExamLogo';
 import { useBranding } from '../../hooks/useBranding';
-import { studentApi, detectNativeRuntime, detectPlatform, detectVirtualMachine, PLATFORM_META, syncDesktopChrome } from '../../services/api';
+import { studentApi, detectNativeRuntime, detectPlatform, detectVirtualMachine, fetchAppVersion, PLATFORM_META, syncDesktopChrome } from '../../services/api';
 import { voiceAnnouncer } from '../../services/voice';
 import { checkDesktopPermissions, PERMISSION_LABELS, requestDesktopPermissions, warmMediaStreams } from '../../utils/permissionPreflight';
 
@@ -18,7 +18,7 @@ const AGENT_BLURB = {
 /** Step-by-step instructions per operating system. */
 const stepsFor = (os, _roll, isDark) => ({
   windows: [
-    <><b>Install Once:</b> If ExamProctor is not installed on this Windows PC yet, click <b>Install ExamProctor</b> to download and run the signed desktop installer.</>,
+    <><b>Install Once:</b> If ExamProctor is not installed on this Windows PC yet, click <b>Install ExamProctor</b> to download and run the official desktop installer.</>,
     <><b>Launch ExamProctor App:</b> Click <b>Launch ExamProctor App</b> above. Your browser will ask to open <code>examproctor://</code> directly inside the locked ExamProctor desktop shell (use <b>Download .examproctor</b> as a fallback launch file).</>,
     <><b>Background App Check:</b> Unauthorized background tools are terminated cleanly and multi-monitor displays are blacked out automatically.</>,
     <><b>Workstation Lock:</b> The status badge turns <b style={{ color: isDark ? '#4ade80' : '#15803d' }}>AGENT CONNECTED</b> inside the ExamProctor shell, enabling the start button below.</>,
@@ -105,6 +105,14 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
   const cycleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
+  const [appVersion, setAppVersion] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    fetchAppVersion(os === 'macos' ? 'macos' : 'windows', 'student').then((v) => {
+      if (!cancelled && v) setAppVersion(v);
+    });
+    return () => { cancelled = true; };
+  }, [os]);
 
   const handleLaunchApp = async () => {
     setError('');
@@ -329,7 +337,7 @@ export default function PreExamBriefing({ state, agentOnline, agentSanitized = t
                 }}
                 title="Download and install the native ExamProctor desktop application"
               >
-                <Download size={14} /> Install ExamProctor
+                <Download size={14} /> Install ExamProctor{appVersion ? ` (v${appVersion})` : ''}
               </a>
               {os === 'macos' && (
                 <>
