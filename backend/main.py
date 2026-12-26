@@ -10065,8 +10065,10 @@ def _monitor_tick(scan_deadlines: bool) -> None:
                 or is_cand_evac
                 or is_session_reset
             ):
-                if (cand and cand.get("status") in _ended_statuses) or is_session_reset or is_cand_evac:
+                if (cand and cand.get("status") in _ended_statuses) or is_session_reset:
                     presence.clear_candidate(slot_id, roll)
+                elif is_cand_evac:
+                    presence.clear_candidate(slot_id, roll, keep_evacuated=True)
                 continue
             if cand.get("status") != "ACTIVE" or cand.get("is_paused"):
                 continue  # Candidate is still REGISTERED or paused for viva/inspection; do not penalise

@@ -160,7 +160,7 @@ class Presence:
             pass
         return False
 
-    def clear_candidate(self, slot_id: str, roll: str) -> None:
+    def clear_candidate(self, slot_id: str, roll: str, keep_evacuated: bool = False) -> None:
         key = self._k(slot_id, roll)
         with self._lock:
             self._browser.pop(key, None)
@@ -170,9 +170,14 @@ class Presence:
             self._browser_fs.pop(key, None)
             self._agent.pop(key, None)
             self._agent_info.pop(key, None)
-            self._evacuated.pop(key, None)
+            evac_active = bool(keep_evacuated and self._evacuated.get(key))
+            if not evac_active:
+                self._evacuated.pop(key, None)
             self.reported_browser.pop(key, None)
             self.reported_agent.pop(key, None)
+        if evac_active:
+            self._sync_shared(key, {"evac": True, "a_ts": 0, "b_online": False})
+            return
         try:
             from shared_state import presence_delete
 
