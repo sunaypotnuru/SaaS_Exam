@@ -799,10 +799,10 @@ def linux_key_policy(code: int, ctrl: bool, shift: bool, alt: bool, meta: bool, 
         return ("DEVTOOLS_ATTEMPT", "DevTools shortcut blocked (OS)", "Developer tools are prohibited.")
     # Allow F2 (rename in IDE) and F5 (refresh in browser) for exam functionality
     # Explicitly block all other function keys except F2 and F5
-    if code in (K["F1"], K["F3"], K["F4"], K["F6"], K["F7"], K["F8"], K["F9"], K["F10"], K["F11"], K["F12"]):
-        return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     if shift and code == K["F10"]:
         return (_BLK, "Context menu blocked", "Context menu is disabled.")
+    if code in (K["F1"], K["F3"], K["F4"], K["F6"], K["F7"], K["F8"], K["F9"], K["F10"], K["F11"], K["F12"]):
+        return ("FUNCTION_KEY_ATTEMPT", "Function key blocked (OS)", "Function keys are disabled.")
     if ctrl and code == K["TAB"]:
         return (_BLK, "Ctrl+Tab blocked", "Switching tabs is not allowed.")
     if ctrl and code in (K["PAGEUP"], K["PAGEDOWN"]):

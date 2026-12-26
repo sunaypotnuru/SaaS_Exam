@@ -2366,14 +2366,14 @@ def _keyboard_proc(n_code, w_param, l_param):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Space blocked", "System menu is disabled.")
             elif vk == VK["RETURN"] and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Enter blocked", "Display switching is disabled.")
+            elif ctrl and alt and not _down(VK["RMENU"]) and (vk in (VK["F12"], VK["F11"], VK["F8"], VK["UP"], VK["DOWN"], VK["LEFT"], VK["RIGHT"]) or ord("0") <= vk <= ord("9")):
+                return 1
             elif (vk in (VK["LEFT"], VK["RIGHT"])) and alt:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Arrow history navigation blocked", "History navigation is disabled.")
             elif alt and vk == VK["HOME"]:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Alt+Home blocked", "Homepage navigation is disabled.")
             elif alt and not ctrl and not _down(VK["RMENU"]) and vk in (ord("Z"), ord("R")):
                 blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", f"Alt+{chr(vk)} (GPU overlay shortcut) blocked", "Screen overlay shortcuts are prohibited.")
-            elif ctrl and alt and not _down(VK["RMENU"]) and (vk in (VK["F12"], VK["F11"], VK["F8"], VK["UP"], VK["DOWN"], VK["LEFT"], VK["RIGHT"]) or ord("0") <= vk <= ord("9")):
-                return 1  # Swallow Intel graphics and display orientation hotkeys silently without anomaly
             elif win:
                 if shift and vk == ord("S"):
                     blocked = ("SCREENSHOT_ATTEMPT_BLOCKED", "Win+Shift+S blocked", "Screenshots are prohibited.")
@@ -2423,14 +2423,13 @@ def _keyboard_proc(n_code, w_param, l_param):
             elif 0x7C <= vk <= 0x87:
                 # OEM / Copilot / hardware multimedia keys (F13-F24): swallow silently without false anomaly
                 return 1
+            elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
+                blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
             elif VK["F1"] <= vk <= VK["F12"]:
                 f_num = vk - VK["F1"] + 1
                 blocked = ("FUNCTION_KEY_ATTEMPT", f"Function key F{f_num} pressed (OS)", f"Function key F{f_num} is disabled.")
             elif (alt and not _down(VK["RMENU"]) and vk == ord("D")) or (ctrl and not alt and vk in (ord("L"), ord("E"), ord("K"))):
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Address bar / search shortcut blocked", "Navigation is disabled.")
-            # 5. Context menu key and Shift+F10
-            elif vk == VK["APPS"] or (shift and vk == VK["F10"]):
-                blocked = ("KEYBOARD_TRAP_BLOCKED", "Context menu blocked", "Context menu is disabled.")
             # 6. Tab switching and browser navigation shortcuts
             elif vk == VK["TAB"] and ctrl:
                 blocked = ("KEYBOARD_TRAP_BLOCKED", "Ctrl+Tab blocked", "Switching tabs is not allowed.")
@@ -3034,8 +3033,11 @@ class Watchdog:
                     if "suspended" in low_body or "module_disabled" in low_body or self._hb_403_count >= 5:
                         print(f"[AGENT] Server denied heartbeat (HTTP 403) — stopping cleanly: {err_body[:160]}")
                         self._clean_exit = True
+                        self.enforcing = False
+                        self._exam_started = False
                         self._flush_final()
                         self.stop()
+                        self._terminate_kiosk_browser("session_denied")
                         return
                     time.sleep(min(30.0, 4.0 * self._hb_403_count))
                     continue
@@ -3070,7 +3072,7 @@ class Watchdog:
                         return
                     time.sleep(5)
                     continue
-                if exc.code in (400, 403):
+                if exc.code == 400:
                     self._reset_offline_failsafe()
                 elif exc.code >= 500:
                     now_mono = time.monotonic()
@@ -3567,7 +3569,7 @@ class Watchdog:
                         try:
                             scsi_path = rf"HARDWARE\DEVICEMAP\Scsi\Scsi Port {port}\Scsi Bus {bus}\Target Id {target}\Logical Unit Id 0"
                             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, scsi_path) as key:
-                                disk_id = str(winreg.QueryValueEx(key, "Identifier")[0]).lower()
+                                disk_id = " ".join(str(winreg.QueryValueEx(key, "Identifier")[0]).lower().split())
                                 if "vbox" in disk_id:
                                     return f"VirtualBox Disk ({disk_id})"
                                 if "vmware" in disk_id:
@@ -3748,8 +3750,11 @@ class Watchdog:
                 mac_candidates = [f"{uuid.getnode():012x}".lower()]
                 if psutil is not None:
                     try:
+                        link_fams = {f for f in (getattr(psutil, "AF_LINK", None), getattr(socket, "AF_PACKET", None)) if f is not None}
                         for _iface, addrs in psutil.net_if_addrs().items():
                             for addr in addrs:
+                                if link_fams and getattr(addr, "family", None) not in link_fams:
+                                    continue
                                 if getattr(addr, "address", None):
                                     clean_m = re.sub(r"[^0-9a-f]", "", addr.address.lower())
                                     if len(clean_m) == 12 and clean_m not in mac_candidates:
