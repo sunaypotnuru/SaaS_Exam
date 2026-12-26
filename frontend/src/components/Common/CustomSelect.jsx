@@ -231,7 +231,7 @@ export default function CustomSelect({
           ref={menuRef}
           className={`csel-menu csel-portal-menu${floatPos?.openUp ? ' up' : ''}`}
           style={{
-            ...(floatPos?.style || { position: 'fixed', top: -9999, left: -9999, zIndex: 3200 }),
+            ...(floatPos?.style || { position: 'fixed', top: -9999, left: -9999, zIndex: 12000 }),
             ...(menuMinWidth ? { minWidth: menuMinWidth } : {}),
             visibility: floatPos ? 'visible' : 'hidden',
           }}

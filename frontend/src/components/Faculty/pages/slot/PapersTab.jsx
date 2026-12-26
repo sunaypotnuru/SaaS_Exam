@@ -478,16 +478,16 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
                       const closed = collapsedDirs.has(dNode.path);
                       return (
                         <div key={`d:${dNode.path}`}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: `4px 6px 4px ${6 + depth * 12}px`, fontSize: '.8rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }} onClick={() => toggleDir(dNode.path)}>
+                          <div className="f-tree-dir-row" style={{ paddingLeft: `${8 + depth * 12}px` }} onClick={() => toggleDir(dNode.path)}>
                             {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                            {closed ? <Folder size={13} color="#3b82f6" /> : <FolderOpen size={13} color="#2563eb" />}
-                            <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dNode.name}</span>
+                            {closed ? <Folder size={14} color="#3b82f6" /> : <FolderOpen size={14} color="#2563eb" />}
+                            <span className="mono f-tree-name">{dNode.name}</span>
                             {!frozen && !testsOnly && (
-                              <span style={{ display: 'inline-flex', gap: 2 }} onClick={(e) => e.stopPropagation()}>
-                                <button type="button" className="f-icon-btn" style={{ width: 20, height: 20 }} title="New file in folder" onClick={() => addFile(dNode.path)}><FilePlus size={11} /></button>
-                                <button type="button" className="f-icon-btn" style={{ width: 20, height: 20 }} title="New subfolder" onClick={() => addFolder(dNode.path)}><FolderPlus size={11} /></button>
-                                <button type="button" className="f-icon-btn" style={{ width: 20, height: 20 }} title="Rename folder" onClick={() => setRenameTarget({ from: dNode.path, to: dNode.path, isDir: true })}><Pencil size={11} /></button>
-                                <button type="button" className="f-icon-btn danger" style={{ width: 20, height: 20 }} title="Delete folder" onClick={() => removeFile(dNode.path, true)}><Trash2 size={11} /></button>
+                              <span className="f-tree-actions" onClick={(e) => e.stopPropagation()}>
+                                <button type="button" className="f-icon-btn" title="New file in folder" onClick={() => addFile(dNode.path)}><FilePlus size={12} /></button>
+                                <button type="button" className="f-icon-btn" title="New subfolder" onClick={() => addFolder(dNode.path)}><FolderPlus size={12} /></button>
+                                <button type="button" className="f-icon-btn" title="Rename folder" onClick={() => setRenameTarget({ from: dNode.path, to: dNode.path, isDir: true })}><Pencil size={12} /></button>
+                                <button type="button" className="f-icon-btn danger" title="Delete folder" onClick={() => removeFile(dNode.path, true)}><Trash2 size={12} /></button>
                               </span>
                             )}
                           </div>
@@ -497,14 +497,22 @@ function PaperSetEditor({ slot, active, initialSet, frozen, testsOnly, canEdit =
                     })}
                     {node.files.sort((a, b) => a.file_path.localeCompare(b.file_path)).map((f) => {
                       const base = f.file_path.split('/').pop();
+                      const activeFile = file === f.file_path;
                       return (
-                        <div key={`f:${f.file_path}`} style={{ display: 'flex', alignItems: 'center', paddingLeft: `${depth * 12}px` }}>
-                          <button type="button" className={file === f.file_path ? 'on' : ''} style={{ flex: 1, minWidth: 0 }} onClick={() => setFile(f.file_path)}>
-                            <span className="mono" title={f.file_path}>{base}</span>
-                            <small>{f.read_only ? 'read-only' : 'editable by student'}</small>
+                        <div key={`f:${f.file_path}`} className={`f-tree-file-row${activeFile ? ' on' : ''}`} style={{ paddingLeft: `${10 + depth * 12}px` }}>
+                          <button type="button" className="f-tree-file-btn" onClick={() => setFile(f.file_path)} title={f.file_path}>
+                            <span className="f-tree-file-top">
+                              <FileText size={13} style={{ flexShrink: 0, opacity: 0.75 }} />
+                              <span className="mono f-tree-name">{base}</span>
+                            </span>
+                            <span className={`f-tree-badge${f.read_only ? ' ro' : ' rw'}`}>
+                              {f.read_only ? 'Read-only' : 'Editable'}
+                            </span>
                           </button>
                           {!frozen && !testsOnly && (
-                            <button type="button" className="f-icon-btn" style={{ width: 22, height: 22, marginRight: 2 }} title="Rename file" onClick={() => setRenameTarget({ from: f.file_path, to: f.file_path, isDir: false })}><Pencil size={11} /></button>
+                            <span className="f-tree-actions">
+                              <button type="button" className="f-icon-btn" title="Rename file" onClick={() => setRenameTarget({ from: f.file_path, to: f.file_path, isDir: false })}><Pencil size={12} /></button>
+                            </span>
                           )}
                         </div>
                       );

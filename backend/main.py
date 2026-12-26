@@ -10369,6 +10369,30 @@ def spa(full_path: str = "", request: Request = None):
         or full_path.startswith(("api/", "ws/", "docs/", "redoc/"))
     ):
         raise HTTPException(404, "Not found")
+    if full_path in ("favicon.png", "favicon.ico", "apple-touch-icon.png"):
+        _fav_mode, tenant_fav, _fav_err = resolve_host(request.headers.get("host", ""))
+        if _fav_mode == "tenant" and isinstance(tenant_fav, dict):
+            fav_src = str(tenant_fav.get("favicon_url") or "").strip()
+            m_fav = re.match(r"^data:(image/(?:png|jpeg|webp|x-icon|vnd\.microsoft\.icon));base64,(.+)$", fav_src, re.IGNORECASE | re.DOTALL)
+            if m_fav:
+                try:
+                    import base64 as _b64
+                    raw_fav = _b64.b64decode(m_fav.group(2))
+                    return Response(
+                        content=raw_fav,
+                        media_type=m_fav.group(1).lower(),
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+                    )
+                except Exception:
+                    pass
+        if full_path == "favicon.ico":
+            fallback_fav = (REACT_DIST_DIR / "favicon.png").resolve()
+            if fallback_fav.is_file() and fallback_fav.is_relative_to(REACT_DIST_DIR.resolve()):
+                return FileResponse(
+                    fallback_fav,
+                    media_type="image/png",
+                    headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+                )
     candidate = (REACT_DIST_DIR / full_path).resolve()
     try:
         if (

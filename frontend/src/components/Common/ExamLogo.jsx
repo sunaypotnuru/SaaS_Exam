@@ -2,7 +2,7 @@ import React from 'react';
 import { useBranding } from '../../hooks/useBranding';
 import { DEFAULT_BRANDING } from '../../context/brandingConstants';
 
-export default function ExamLogo({ size = 32, showText = true, isLight = null, banner = false, customBranding = null }) {
+export default function ExamLogo({ size = 32, showText = true, isLight = null, banner = false, sidebar = false, customBranding = null }) {
   const { branding: contextBranding } = useBranding();
   const branding = customBranding || contextBranding || {};
   const logoSrc = (branding.logo_url || '').trim();
@@ -37,6 +37,73 @@ export default function ExamLogo({ size = 32, showText = true, isLight = null, b
           boxShadow: '0 2px 8px rgba(0, 0, 0, 0.14)',
         }}
       />
+    );
+  }
+
+  if (sidebar && logoSrc) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', minWidth: 0, userSelect: 'none' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignSelf: 'flex-start',
+            width: 'auto',
+            maxWidth: '100%',
+            minHeight: `${Math.max(44, size + 8)}px`,
+            maxHeight: '58px',
+            borderRadius: '10px',
+            overflow: 'hidden',
+            backgroundColor: '#ffffff',
+            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.16)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: '1px solid rgba(226, 232, 240, 0.95)',
+            padding: '5px',
+            boxSizing: 'border-box',
+          }}
+        >
+          <img
+            src={logoSrc}
+            alt={`${institutionName || portalTitle} Logo`}
+            style={{
+              height: `${Math.max(36, size + 6)}px`,
+              maxHeight: '48px',
+              width: 'auto',
+              maxWidth: '100%',
+              objectFit: 'contain',
+              display: 'block',
+            }}
+          />
+        </div>
+        {showText && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span style={{
+                fontWeight: 800,
+                fontSize: '0.86rem',
+                letterSpacing: '-0.01em',
+                lineHeight: 1.25,
+                color: effectiveLight ? '#0f172a' : '#ffffff',
+                overflowWrap: 'anywhere',
+              }}>
+                {institutionName || portalTitle}
+              </span>
+              <span style={{
+                fontSize: '0.6rem',
+                fontWeight: 800,
+                background: '#059669',
+                color: '#ffffff',
+                padding: '1px 5px',
+                borderRadius: '4px',
+                letterSpacing: '0.03em',
+                flexShrink: 0,
+              }}>
+                {shortName}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
     );
   }
 

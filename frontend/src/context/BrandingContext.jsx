@@ -164,24 +164,17 @@ export function BrandingProvider({ children }) {
   useEffect(() => {
     if (typeof document === 'undefined' || _isPublicShowcaseHost()) return;
     const icon = (branding?.favicon_url || branding?.logo_url || '').trim();
-    let iconEl = document.querySelector('link[rel="icon"]');
-    if (icon) {
-      if (!iconEl) {
-        iconEl = document.createElement('link');
-        iconEl.setAttribute('rel', 'icon');
-        document.head.appendChild(iconEl);
-      }
-      iconEl.setAttribute('href', icon);
-      iconEl.removeAttribute('type');
-    } else {
-      if (!iconEl) {
-        iconEl = document.createElement('link');
-        iconEl.setAttribute('rel', 'icon');
-        document.head.appendChild(iconEl);
-      }
-      iconEl.setAttribute('href', '/favicon.png');
-      iconEl.setAttribute('type', 'image/png');
-    }
+    const targetHref = icon || '/favicon.png';
+    const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);/i.exec(targetHref);
+    const targetType = mimeMatch ? mimeMatch[1] : (targetHref.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+    document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]').forEach((el) => el.remove());
+    ['icon', 'shortcut icon', 'apple-touch-icon'].forEach((rel) => {
+      const link = document.createElement('link');
+      link.setAttribute('rel', rel);
+      if (rel !== 'apple-touch-icon') link.setAttribute('type', targetType);
+      link.setAttribute('href', targetHref);
+      document.head.appendChild(link);
+    });
   }, [branding?.favicon_url, branding?.logo_url]);
 
   const setBrandingState = useCallback((newValues) => {

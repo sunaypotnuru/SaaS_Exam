@@ -249,12 +249,20 @@ export default function DeleteSlotModal({ slot, onClose, onConfirmDelete, busy }
           {downloadedZip ? (
             <div className="f-info ok" style={{ marginBottom: 0 }}>
               <CheckCircle2 size={16} />
-              <span>Full archive ZIP download initiated. You can now safely delete the slot to reclaim Supabase space.</span>
+              <span>
+                {willArchive
+                  ? 'Full archive ZIP download initiated. You can now safely archive the slot while preserving records and billing.'
+                  : 'Full archive ZIP download initiated. You can now safely delete the draft slot.'}
+              </span>
             </div>
           ) : requiresArchivePrompt ? (
             <div className="f-alert" style={{ marginBottom: 0 }}>
               <AlertTriangle size={16} />
-              <span><b>Notice:</b> You have not downloaded the archive ZIP. Deleting this slot will permanently destroy all records with no backup.</span>
+              <span>
+                {willArchive
+                  ? <><b>Notice:</b> You have not downloaded the archive ZIP. Archiving will hide this slot from the active list while retaining records, audit log, and billing history.</>
+                  : <><b>Notice:</b> You have not downloaded the archive ZIP. Deleting this slot will permanently destroy all records with no backup.</>}
+              </span>
             </div>
           ) : null}
 

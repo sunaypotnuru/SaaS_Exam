@@ -81,11 +81,11 @@ export default function Sidebar({ page, go, user, connected, onLogout, mobileOpe
 
   return (
     <aside className={`f-sidebar${mobileOpen ? ' open' : ''}`}>
-      <div className="f-brand" onClick={() => navGo('slots')}>
-        <ExamLogo size={38} showText={false} isLight={false} />
+      <div className={`f-brand${branding?.logo_url ? ' f-brand-stacked' : ''}`} onClick={() => navGo('slots')}>
+        <ExamLogo size={38} showText={Boolean(branding?.logo_url)} sidebar={Boolean(branding?.logo_url)} isLight={false} />
         <div>
-          <b>{branding?.portal_title || "Online Examination System"}</b>
-          <span>{branding?.institution_name ? `${branding.institution_name} • ` : ''}{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : user?.role === 'EXAM_DEPT' ? 'Exam Department' : 'Faculty Command Center'}</span>
+          {!branding?.logo_url && <b>{branding?.portal_title || "Online Examination System"}</b>}
+          <span>{!branding?.logo_url && branding?.institution_name ? `${branding.institution_name} • ` : ''}{user?.role === 'INVIGILATOR' ? 'Invigilator Portal' : user?.role === 'EXAM_DEPT' ? 'Exam Department' : 'Faculty Command Center'}</span>
         </div>
       </div>
       <nav className="f-nav">

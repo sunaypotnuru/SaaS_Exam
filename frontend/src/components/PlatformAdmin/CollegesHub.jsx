@@ -576,13 +576,13 @@ export default function CollegesHub({
               </div>
               {wsAdmins.length === 0 ? <Empty text="No college ADMIN accounts yet." /> : (
                 <div className="f-table-wrap" style={{ marginBottom: 14 }}>
-                  <table className="f-table">
-                    <thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Action</th></tr></thead>
+                  <table className="f-table" style={{ tableLayout: 'fixed', width: '100%' }}>
+                    <thead><tr><th style={{ width: '36%' }}>Email</th><th style={{ width: '28%' }}>Name</th><th style={{ width: '17%' }}>Status</th><th style={{ width: '19%' }}>Action</th></tr></thead>
                     <tbody>
                       {wsAdmins.map((ad) => (
                         <tr key={ad.id}>
-                          <td className="mono">{ad.email}</td>
-                          <td><b>{ad.full_name}</b></td>
+                          <td className="mono" style={{ fontSize: '.78rem', wordBreak: 'break-all' }}>{ad.email}</td>
+                          <td style={{ overflowWrap: 'anywhere' }}><b>{ad.full_name}</b></td>
                           <td><span className={`ep-status-pill ${ad.is_active ? 'active' : 'suspended'}`}>{ad.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
                           <td>
                             <button
@@ -831,11 +831,33 @@ export default function CollegesHub({
                   }}
                 />
                 {hasLogo ? (
-                  <img
-                    src={t.logo_url}
-                    alt={`${heading} logo`}
-                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
-                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 44,
+                      left: 20,
+                      right: 20,
+                      bottom: 92,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <img
+                      src={t.logo_url}
+                      alt={`${heading} logo`}
+                      style={{
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                        objectFit: 'contain',
+                        background: '#ffffff',
+                        borderRadius: 12,
+                        padding: '10px 14px',
+                        boxShadow: '0 8px 20px -8px rgba(15, 23, 42, 0.32)',
+                      }}
+                    />
+                  </div>
                 ) : (
                   <div
                     style={{
@@ -887,10 +909,10 @@ export default function CollegesHub({
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: 'rgba(255,255,255,.16)', color: '#fff' }}>
-                      {t.slot_count ?? 0} slots
+                      {t.slot_count ?? 0} {(t.slot_count ?? 0) === 1 ? 'slot' : 'slots'}
                     </span>
                     <span style={{ fontSize: '.7rem', fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: 'rgba(255,255,255,.16)', color: '#fff' }}>
-                      {t.student_count ?? 0} students
+                      {t.student_count ?? 0} {(t.student_count ?? 0) === 1 ? 'student' : 'students'}
                     </span>
                     <span style={{ marginLeft: 'auto', display: 'inline-flex', borderRadius: 4, overflow: 'hidden', border: '1px solid rgba(255,255,255,.35)' }} title={`Primary ${c.primary} · Accent ${c.accent}`}>
                       <span style={{ width: 9, height: 13, background: c.sidebar_bg }} />

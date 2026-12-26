@@ -931,6 +931,8 @@ function EditFacultyModal({ targetUser, currentUser, designations, departments, 
   return (
     <div
       className="f-modal-bg"
+      role="dialog"
+      aria-modal="true"
       style={{
         position: 'fixed',
         inset: 0,
@@ -1119,6 +1121,8 @@ function ResetPasswordModal({ targetUser, onClose, onSaved }) {
   return (
     <div
       className="f-modal-bg"
+      role="dialog"
+      aria-modal="true"
       style={{
         position: 'fixed',
         inset: 0,

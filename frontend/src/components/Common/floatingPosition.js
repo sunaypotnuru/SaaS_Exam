@@ -15,7 +15,7 @@ export function computeFloatingPosition(triggerRect, menuWidth, menuHeight, alig
     minWidth: Math.round(Math.min(triggerRect.width, vw - margin * 2)),
     maxWidth: Math.round(vw - margin * 2),
     maxHeight: Math.round(maxHeight),
-    zIndex: 3200,
+    zIndex: 12000,
     ...(openUp
       ? { bottom: Math.round(vh - triggerRect.top + gap), top: 'auto' }
       : { top: Math.round(triggerRect.bottom + gap), bottom: 'auto' }),

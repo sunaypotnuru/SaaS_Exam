@@ -57,7 +57,7 @@ function AvatarBadge({ student, size = 38 }) {
         width: size,
         height: size,
         borderRadius: '50%',
-        background: 'linear-gradient(135deg, #2563eb, #0284c7)',
+        background: 'linear-gradient(135deg, var(--ep-primary, #2563eb), var(--ep-accent, #0284c7))',
         color: '#fff',
         fontWeight: 800,
         fontSize: Math.max(12, Math.round(size * 0.36)),
@@ -721,7 +721,7 @@ export default function StudentPortalDashboard() {
               <span className="stu-portal-muted">Device still restricted after an unexpected crash? </span>
               <a
                 href="/unlock"
-                style={{ color: '#2563eb', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: 24, whiteSpace: 'nowrap' }}
+                style={{ color: 'var(--ep-primary, #2563eb)', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: 24, whiteSpace: 'nowrap' }}
                 onClick={(e) => {
                   if (window.history && window.history.pushState) {
                     e.preventDefault();
@@ -838,7 +838,7 @@ export default function StudentPortalDashboard() {
     <div className={`stu-shell${portalDark ? ' dark' : ''}`}>
       <aside className="stu-sidebar">
         <div className="stu-sbrand" onClick={() => setPortalPage(isStudentNative ? 'overview' : 'download')}>
-          <ExamLogo size={34} showText isLight={false} />
+          <ExamLogo size={34} showText sidebar isLight={false} />
           <div className="stu-sbrand-role">Student Portal</div>
         </div>
 
@@ -934,7 +934,7 @@ export default function StudentPortalDashboard() {
           {/* -------------------- DOWNLOAD GATE (External Browsers) -------------------- */}
           {portalPage === 'download' && (
             <div style={{ display: 'grid', gap: 18 }}>
-              <div className="stu-pcard" style={{ borderLeft: '4px solid #2563eb' }}>
+              <div className="stu-pcard" style={{ borderLeft: '4px solid var(--ep-primary, #2563eb)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 18, flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                     <AvatarBadge student={student} size={62} />
@@ -1036,7 +1036,7 @@ export default function StudentPortalDashboard() {
                 </div>
                 <div className="stu-pkpi" onClick={() => { setExamTab('upcoming'); setPortalPage('exams'); }}>
                   <span>Upcoming / Enrolled</span>
-                  <strong style={{ color: '#2563eb' }}>{exams.upcoming.length}</strong>
+                  <strong style={{ color: 'var(--ep-primary, #2563eb)' }}>{exams.upcoming.length}</strong>
                   <small>Scheduled drafts awaiting launch</small>
                 </div>
                 <div className="stu-pkpi" onClick={() => { setExamTab('completed'); setPortalPage('exams'); }}>
@@ -1072,7 +1072,7 @@ export default function StudentPortalDashboard() {
                     Live / Online Now <span className="stu-tab-cnt">{filteredExams.live.length}</span>
                   </button>
                   <button type="button" className={examTab === 'upcoming' ? 'on' : ''} onClick={() => setExamTab('upcoming')}>
-                    <span className="stu-tab-dot" style={{ background: '#3b82f6' }} />
+                    <span className="stu-tab-dot" style={{ background: 'var(--ep-primary, #3b82f6)' }} />
                     Upcoming / Enrolled <span className="stu-tab-cnt">{filteredExams.upcoming.length}</span>
                   </button>
                   <button type="button" className={examTab === 'completed' ? 'on' : ''} onClick={() => setExamTab('completed')}>

@@ -41,12 +41,15 @@ export default function FacultyConfirmModal({
   const isDanger = confirmStyle === 'danger';
   const iconColor = isDanger ? '#ef4444' : '#f59e0b';
   const iconBg = isDanger ? '#fee2e2' : '#fef3c7';
-  const btnBg = isDanger ? '#dc2626' : '#2563eb';
+  const btnBg = isDanger ? '#dc2626' : 'var(--ep-primary, #2563eb)';
 
   return (
     <div
       ref={bgRef}
       className="f-modal-bg"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       style={{
         position: 'fixed',
         inset: 0,

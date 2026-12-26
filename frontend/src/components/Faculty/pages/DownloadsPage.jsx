@@ -226,10 +226,10 @@ export default function DownloadsPage({ user }) {
         </span>
       </div>
 
-      <section className="f-card" style={{ borderLeft: '4px solid #2563eb', marginBottom: 16 }}>
+      <section className="f-card" style={{ borderLeft: '4px solid var(--ep-primary, #2563eb)', marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ width: 42, height: 42, borderRadius: 10, background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: 42, height: 42, borderRadius: 10, background: 'color-mix(in srgb, var(--ep-primary, #2563eb) 10%, #ffffff)', color: 'var(--ep-primary, #2563eb)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <ShieldCheck size={22} />
             </div>
             <div>
